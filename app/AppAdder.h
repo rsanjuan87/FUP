@@ -12,6 +12,7 @@
 #include <QtCore/qjsonobject.h>
 #include <QDir>
 #include <QThread>
+#include <atomic>
 
 #include "models/launcherinfo.h"
 #include "Defs.h"
@@ -31,7 +32,7 @@ public:
     // void setList(QStringList out){
     //     this->out = out;
     // }
-    bool kill = false;
+    std::atomic_bool kill{false};
     void stop();;
 
     void processStrJson(QString str);

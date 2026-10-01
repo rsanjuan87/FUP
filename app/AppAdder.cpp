@@ -2,6 +2,8 @@
 
 #include "AppAdder.h"
 
+#include <QElapsedTimer>
+
 AppAdder::AppAdder(Config *config, QString deviceId, QString jsonFilePath, QObject* parent)
     : QThread(parent)
 {
@@ -10,7 +12,7 @@ AppAdder::AppAdder(Config *config, QString deviceId, QString jsonFilePath, QObje
     this->filePath = jsonFilePath;
 }
 
-void AppAdder::stop() { kill = true; }
+void AppAdder::stop() { kill.store(true); }
 
 void AppAdder::processStrJson(QString str){
     launchers.clear();
@@ -19,17 +21,17 @@ void AppAdder::processStrJson(QString str){
     QFileInfo ifn(filePath);
     QString remoteFupIconsDir = ifn.dir().path() + "/icons/";
     for (auto &&it : map) {
-        if (kill) return;
+        if (kill.load()) return;
         QString pckg = it["LAUNCHER_PKG"];
         QString label = it["LAUNCHER_LABEL"];
         QString launch = it["LAUNCHER_ACTY"];
         getIcon(remoteFupIconsDir + pckg);
-        if (kill) return;
+        if (kill.load()) return;
         LauncherInfo* info = new LauncherInfo(pckg, launch, label);
         //signaler.installOn(btn);
         launchers.insert(info);
         emit addLauncher(info);
-        if (kill) return;
+        if (kill.load()) return;
     }
     if(!launchers.isEmpty()){
         emit launchersSet(launchers);
@@ -129,6 +131,19 @@ void AppAdder::getIcon(QString remotePath){
     QDir().mkpath(localFolderIconPath);
     QFileInfo remoteInfo(remotePath);
     QFile file(localFolderIconPath + "/" + remoteInfo.fileName());
+    auto waitForAdb = [this, &p]() {
+        QElapsedTimer timer;
+        timer.start();
+        while (p.state() != QProcess::NotRunning) {
+            if (kill.load() || timer.elapsed() >= 2000) {
+                p.kill();
+                p.waitForFinished(100);
+                return false;
+            }
+            p.waitForFinished(100);
+        }
+        return !kill.load();
+    };
     //check if exists and same size in bits
     if(file.exists()){
         QStringList params;
@@ -136,7 +151,8 @@ void AppAdder::getIcon(QString remotePath){
                << "run-as " + Defs::KEY_PACKAGE_ID +
                       " ls -la " + remotePath;
         p.start(config->adbPath(),params);
-        p.waitForFinished();
+        if (!waitForAdb())
+            return;
         QString out = QString(p.readAll());
         while(out.contains("  ")){
             out = out.replace("  ", " ");
@@ -160,7 +176,8 @@ void AppAdder::getIcon(QString remotePath){
     params << "-s" << id << "shell" << "run-as "+ Defs::KEY_PACKAGE_ID+" cat " + remotePath;
     // qDebug() << "get icon";
     p.start(config->adbPath(),params);
-    p.waitForFinished();
+    if (!waitForAdb())
+        return;
     QByteArray  out = p.readAll();
 #ifdef Q_OS_WIN
     out = out.replace("\r\n", "\n");
@@ -187,6 +204,13 @@ void AppAdder::run(){
     QStringList params;
     params << "-s" << id << "shell" << "run-as"<<  Defs::KEY_PACKAGE_ID <<"cat" << filePath;
     p.start(config->adbPath(), params);
+    while (p.state() != QProcess::NotRunning) {
+        if (kill.load()) {
+            p.kill();
+            break;
+        }
+        p.waitForFinished(100);
+    }
     p.waitForFinished();
     QString str = p.readAll();
     // processStrJson(str);

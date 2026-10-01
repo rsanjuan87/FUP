@@ -16,7 +16,10 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QApplication>
+#include <QPointer>
+#include <QSignalBlocker>
 #include <QScreen>
+#include <QTimer>
 #include <QMessageBox>
 
 bool isDarkTheme() {
@@ -72,6 +75,10 @@ void MainWindow::init(){
     connect(devicesManager, &DevicesManager::deviceAdded, this, &MainWindow::addDevice);
     connect(devicesManager, &DevicesManager::deviceUpdated, this, &MainWindow::addDevice);
     connect(devicesManager, &DevicesManager::deviceRemoved, this, &MainWindow::removeDevice);
+    connect(devicesManager, &DevicesManager::deviceDisconected,
+            this, &MainWindow::diconectDevice, Qt::UniqueConnection);
+    connect(devicesManager, &DevicesManager::appClosed,
+            this, &MainWindow::appClosedSlot, Qt::UniqueConnection);
 
     connect(devicesManager, &DevicesManager::addLauncher, this, &MainWindow::addLauncherSlot);
     connect(devicesManager, &DevicesManager::launchersClearred, this, &MainWindow::launchersClearredSlot);
@@ -86,6 +93,8 @@ void MainWindow::loadDevices(){
 }
 
 void MainWindow::addDevice(Device* dev){
+    if (dev == nullptr)
+        return;
     updateNotifStatus();
     QIcon icon(":/imgs/status/"+dev->status());
     for (int i = 0; i < ui->devices->count(); i++) {
@@ -100,19 +109,24 @@ void MainWindow::addDevice(Device* dev){
 }
 
 void MainWindow::removeDevice(QString id){
-    int c = ui->devices->count();
-    for (int i = 0; i < c; ++i) {
+    const bool wasCurrent = currentDeviceId == id;
+    for (int i = 0; i < ui->devices->count(); ++i) {
         QString _id = ui->devices->itemData(i).toString();
         if(_id == id){
+            const QSignalBlocker blocker(ui->devices);
             ui->devices->removeItem(i);
             devicesManager->deviceRemovedSlot(id);
             break;
         }
     }
 
-    if(currentDeviceId == id){
-        if (c > 0){
+    if(wasCurrent){
+        ui->actionCast_main_screen->setChecked(false);
+        ui->actionCast_virtual_desktop_size_screen->setChecked(false);
+        ui->actionSound->setChecked(false);
+        if (ui->devices->count() > 0){
             currentDeviceId = ui->devices->itemData(0).toString();
+            ui->devices->setCurrentIndex(0);
         }else{
             currentDeviceId = "";
         }
@@ -152,23 +166,26 @@ void MainWindow::removeDevice(QString id){
 
 void MainWindow::connectCurrentDevice()
 {
-    if(!currentDeviceId.isEmpty() && !devicesManager->isEmpty() ){
-        devicesManager->get(currentDeviceId)->connectDevice();
-        // reloadLaunchers();
-    }
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
+    device->connectDevice();
+    // reloadLaunchers();
 }
 
 
 void MainWindow::requestAction(QString action, std::function<void(QProcess*)> onAdbFinished){
-    if(currentDeviceId.isEmpty() && !devicesManager->isEmpty() ){
-        return devicesManager->get(currentDeviceId)->requestAction(action, onAdbFinished);
-    }
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
+    return device->requestAction(action, onAdbFinished);
 }
 
 void MainWindow::requestAction(QString action, QMap<QString, QString> extras, std::function<void(QProcess*)> onAdbFinished) {
-    if(currentDeviceId.isEmpty() && !devicesManager->isEmpty() ){
-        return devicesManager->get(currentDeviceId)->requestAction(action, extras, onAdbFinished);
-    }
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
+    return device->requestAction(action, extras, onAdbFinished);
 }
 
 
@@ -237,47 +254,45 @@ void MainWindow::reloadLaunchers(){
 }
 
 void MainWindow::loadLaunchers(){
-    if(currentDeviceId.isEmpty()){
+    Device *device = currentDevice();
+    if (device == nullptr)
         return;
-    }
     // appsLayout = new WrapLayout(0);
     // ui->appListLayout->insertLayout(0, appsLayout);
-    connect(currentDevice(), &Device::addLauncher, this, &MainWindow::addLauncherSlot);
-    connect(currentDevice(), &Device::launchersClearred, this, &MainWindow::launchersClearredSlot);
-    connect(currentDevice(), &Device::deviceDisconected, this, &MainWindow::diconectDevice);
-    connect(currentDevice(), &Device::appClosed, this, &MainWindow::appClosedSlot);
-    launchersSetSlot(currentDevice()->launchers(), currentDeviceId);
+    launchersSetSlot(device->launchers(), currentDeviceId);
 }
 
-void MainWindow::appClosedSlot(QString pkgid){
+void MainWindow::appClosedSlot(Device *device, QString pkgid){
+    if (device == nullptr || device != currentDevice())
+        return;
     if(pkgid == Defs::ActionMainScreen){
         ui->actionCast_main_screen->setChecked(false);
     }else if(pkgid == Defs::ActionVirtualDesktop){
         ui->actionCast_virtual_desktop_size_screen->setChecked(false);
     }else{
-        currentDevice()->stopScrcpy(pkgid);
+        device->stopScrcpy(pkgid);
     }
-    if(config.coherenceMode && currentDevice()->scrcpyCount() <= 1){
-        currentDevice()->castAudioStop();
+    if(config.coherenceMode && device->scrcpyCount() <= 1){
+        device->castAudioStop();
         ui->actionSound->setChecked(false);
     }
 }
 
 void MainWindow::launchersSetSlot(QSet<LauncherInfo*> launchers, QString deviceId){
-    if(deviceId != currentDevice()->id()){
+    Device *device = currentDevice();
+    if (device == nullptr || deviceId != device->id())
         return;
-    }
     foreach (LauncherInfo *info, launchers) {
         addLauncherSlot(info, deviceId);
     }
 }
 
 void MainWindow::addLauncherSlot(LauncherInfo* info, QString id){
+    Device *device = currentDevice();
+    if (device == nullptr || id != device->id())
+        return;
     QString iconPath = Defs::localIconsPath(id)+info->pkgId;
     QIcon icon(iconPath);
-    if(id != currentDevice()->id()){
-        return;
-    }
     for (int i = 0; i < appsLayout->count(); i++) {
         auto item = appsLayout->itemAt(i);
         QWidget* btn = item->widget();
@@ -308,11 +323,12 @@ void MainWindow::addLauncherSlot(LauncherInfo* info, QString id){
 
 
 void MainWindow::onAppClick(QWidget *w){
-
-    if(currentDeviceId.isEmpty() || devicesManager->isEmpty() ){
+    if (w == nullptr)
         return;
-    }
 
+    QPointer<Device> device = currentDevice();
+    if (device.isNull())
+        return;
 
     QString pkgId = w->property(Defs::KEY_GET_PACKAGES.toUtf8()).toString();
     QString actyId = w->property(Defs::KEY_GET_LAUNCHERS.toUtf8()).toString();
@@ -325,100 +341,168 @@ void MainWindow::onAppClick(QWidget *w){
     QString label = actyLabel;
     if(config.coherenceMode){
         label = actyLabel;
-        currentDevice()->castAudioStart();
-        ui->actionSound->setChecked(true);
     }else{
-        label = currentDevice()->model();
+        label = device->model();
         id = Defs::ActionMainScreen;
         ui->actionSound->setChecked(true);
     }
 
 
-    try{
-        QProcess::ProcessState status = currentDevice()->scrcpyStatus(id);
-        QString screenId = "0";
-        if(status != QProcess::Running){
-            currentDevice()->stopScrcpy(id);
-            QStringList screens = currentDevice()->screens();
-            currentDevice()->runScrcpy(id, label);
-            QStringList screens1 = currentDevice()->screens();
-            if (screens.length() == 0){
-                QMessageBox::critical(this, "Error", "Error getting displays on "+currentDevice()->id());
-                return;
+    auto isCurrentDevice = [this, device]() {
+        return !device.isNull() && currentDevice() == device.data();
+    };
+    auto reportDisplayFailure = [this, device, id]() {
+        if (!device.isNull()) {
+            device->stopScrcpy(id);
+            if (config.coherenceMode) {
+                device->castAudioStop();
+                ui->actionSound->setChecked(false);
             }
-                while(screens.length() >= screens1.length() ){
-                    screens1 = currentDevice()->screens();
-                }
-                screenId = screens1.last();
-        }else{
-            currentDevice()->raiseWindow(id, label);
-            screenId = currentDevice()->screenId(id);
+            QMessageBox::critical(this, "Error",
+                                  "Error creating a display on " + device->id());
+        } else {
+            QMessageBox::critical(this, "Error", "Error creating a display");
+        }
+    };
+    auto launchOnDisplay = [this, device, pkgId, actyId, isCurrentDevice](
+                               const QString &screenId) {
+        if (!isCurrentDevice())
+            return;
+
+        if (config.coherenceMode) {
+            device->castAudioStart();
+            ui->actionSound->setChecked(true);
         }
 
-        ///resend app to de window
-
-        // devices[currentDeviceIndex]->runInAdb("monkey -p " + Defs::KEY_PACKAGE_ID + "  -c android.intent.category.LAUNCHER 1", [this, pkgId, actyId](QProcess* p){
-        // QString out = QString(p.readAll()).remove("\r");
-
-        QMap<QString, QString> extras;
-        extras.insert("package", pkgId);
-        extras.insert("activity", actyId);
-        if(!config.coherenceMode){
-            screenId = "0";
-            currentDevice()->runInAdb(
-                "am start --display " + screenId + " -n " + pkgId + "/" +
+        const QString targetScreenId =
+            config.coherenceMode ? screenId : QStringLiteral("0");
+        if (!config.coherenceMode) {
+            device->runInAdb(
+                "am start --display " + targetScreenId + " -n " + pkgId + "/" +
                     actyId,
-                [this, pkgId, screenId, actyId](QProcess *p) {
+                [device, pkgId, targetScreenId, actyId,
+                 isCurrentDevice](QProcess *p) {
+                    if (!isCurrentDevice())
+                        return;
                     QString out = QString(p->readAll()).remove("\r");
                     if (out.contains("Exception") || out.contains("Error")) {
-                        currentDevice()->runInAdb(
-                            "am start --display " + screenId + " -n " +
+                        device->runInAdb(
+                            "am start --display " + targetScreenId + " -n " +
                             Defs::KEY_PACKAGE_ID + "/.MainActivity" +
-                            // " -f 0x04000000"+
                             " --es package " + pkgId +
                             " --es activity " + actyId +
-                            " --es display " + screenId);
+                            " --es display " + targetScreenId);
                     }
                 });
-        }else{
-        // requestAction(Defs::KEY_LAUCH_ACTIVITY, extras, [this, pkgId, actyId](QProcess* p){
-        // QString out = QString(p.readAll()).remove("\r");
-        // currentDevice()->runInAdb("am start --display " + screenId + " -n "+pkgId+"/"+actyId, [this, pkgId, screenId, actyId](QProcess* p){
-            // QString out = QString(p->readAll()).remove("\r");
-            // if (out.contains("Exception") || out.contains("Error")){
-                currentDevice()->runInAdb("am start --display " + screenId + " -n "+Defs::KEY_PACKAGE_ID+"/.MainActivity"+
-                                          // " -f 0x04000000"+
-                                          " --es package "+ pkgId +
-                                          " --es activity " + actyId +
-                                          " --es display "+ screenId );
-            // }
-        // });
-        // });
-        // });
+        } else {
+            device->runInAdb("am start --display " + targetScreenId + " -n " +
+                             Defs::KEY_PACKAGE_ID + "/.MainActivity" +
+                             " --es package " + pkgId +
+                             " --es activity " + actyId +
+                             " --es display " + targetScreenId);
         }
-    }catch(QException e){
-        qDebug() << e.what();
+    };
+
+    auto waitForDisplay = [this, device, id, isCurrentDevice,
+                           reportDisplayFailure, launchOnDisplay](
+                              QPointer<QProcess> process) {
+        const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 5000;
+        QPointer<QTimer> pollTimer = new QTimer(this);
+        pollTimer->setInterval(100);
+        connect(pollTimer, &QTimer::timeout, this,
+                [device, id, deadline, pollTimer, isCurrentDevice,
+                 reportDisplayFailure, launchOnDisplay, process] {
+                    if (!isCurrentDevice()) {
+                        if (!device.isNull() && !process.isNull() &&
+                            device->scrcpyProcessFor(id) == process.data())
+                            device->stopScrcpy(id);
+                        if (!pollTimer.isNull())
+                            pollTimer->deleteLater();
+                        return;
+                    }
+                    QProcess *currentProcess = device->scrcpyProcessFor(id);
+                    if (process.isNull()) {
+                        if (currentProcess != nullptr)
+                            pollTimer->deleteLater();
+                        else {
+                            pollTimer->deleteLater();
+                            reportDisplayFailure();
+                        }
+                        return;
+                    }
+                    if (currentProcess != process.data()) {
+                        pollTimer->deleteLater();
+                        return;
+                    }
+                    const QString screenId = device->screenId(id);
+                    if (!screenId.isEmpty() && screenId != "0") {
+                        pollTimer->deleteLater();
+                        launchOnDisplay(screenId);
+                        return;
+                    }
+                    if (device->scrcpyStatus(id) == QProcess::NotRunning ||
+                        QDateTime::currentMSecsSinceEpoch() >= deadline) {
+                        pollTimer->deleteLater();
+                        reportDisplayFailure();
+                    }
+                });
+        pollTimer->start();
+    };
+
+    QProcess::ProcessState status = device->scrcpyStatus(id);
+    if (status != QProcess::Running) {
+        device->stopScrcpy(id);
+        if (id == Defs::ActionMainScreen) {
+            device->runScrcpy(id, label);
+            launchOnDisplay(QStringLiteral("0"));
+            return;
+        }
+        device->runScrcpy(id, label);
+        waitForDisplay(device->scrcpyProcessFor(id));
+        return;
     }
+
+    if (!isCurrentDevice())
+        return;
+    if (config.coherenceMode &&
+        (device->screenId(id).isEmpty() || device->screenId(id) == "0")) {
+        waitForDisplay(device->scrcpyProcessFor(id));
+        return;
+    }
+    device->raiseWindow(id, label);
+    launchOnDisplay(device->screenId(id));
+
 }
 
 void MainWindow::diconectDevice(QString id){
+    const bool wasCurrent = currentDeviceId == id;
     devicesManager->diconectDevice(id);
-    int index = 0;
-    for (; index < ui->devices->count(); index++) {
-        if(ui->devices->itemData(index) == id){
-            ui->devices->removeItem(index);
-            break;
+    {
+        const QSignalBlocker blocker(ui->devices);
+        int index = 0;
+        for (; index < ui->devices->count(); index++) {
+            if(ui->devices->itemData(index) == id){
+                ui->devices->removeItem(index);
+                break;
+            }
         }
     }
-    if(currentDeviceId == id){
+    if(wasCurrent){
         launchersClearredSlot(id);
+        currentDeviceId.clear();
+        ui->actionCast_main_screen->setChecked(false);
+        ui->actionCast_virtual_desktop_size_screen->setChecked(false);
+        ui->actionSound->setChecked(false);
+        if (ui->devices->count() > 0) {
+            currentDeviceId = ui->devices->itemData(0).toString();
+            ui->devices->setCurrentIndex(0);
+        }
     }
 }
 
 Device* MainWindow::currentDevice(){
-    if(currentDeviceId.isEmpty()){
+    if (currentDeviceId.isEmpty() || devicesManager == nullptr)
         return nullptr;
-    }
     return devicesManager->get(currentDeviceId);
 }
 
@@ -430,10 +514,13 @@ void MainWindow::on_devices_activated(int index)
 
 void MainWindow::on_actionCast_main_screen_toggled(bool v)
 {
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
     if(v){
-        currentDevice()->runScrcpy(Defs::ActionMainScreen);
+        device->runScrcpy(Defs::ActionMainScreen);
     }else{
-        currentDevice()->stopScrcpy(Defs::ActionMainScreen);
+        device->stopScrcpy(Defs::ActionMainScreen);
     }
 }
 
@@ -441,18 +528,24 @@ void MainWindow::on_actionCast_main_screen_toggled(bool v)
 
 void MainWindow::on_actionCast_virtual_desktop_size_screen_toggled(bool v)
 {
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
     if(v){
-        currentDevice()->runScrcpy(Defs::ActionVirtualDesktop, "Desktop");
+        device->runScrcpy(Defs::ActionVirtualDesktop, "Desktop");
     }else{
-        currentDevice()->stopScrcpy(Defs::ActionVirtualDesktop);
+        device->stopScrcpy(Defs::ActionVirtualDesktop);
     }
 }
 
 void MainWindow::on_actionSound_toggled(bool v) {
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
     if (v) {
-        currentDevice()->castAudioStart();
+        device->castAudioStart();
     } else {
-        currentDevice()->castAudioStop();
+        device->castAudioStop();
     }
 }
 
@@ -493,12 +586,12 @@ void MainWindow::updateNotifStatus(){
 
 void MainWindow::on_actionNotifications_triggered(bool checked)
 {
-    Device* dev = currentDevice();
-    if(dev == nullptr)
+    QPointer<Device> device = currentDevice();
+    if (device.isNull())
         return;
-    dev->notifHere = !dev->notifHere;
+    device->notifHere = !device->notifHere;
     updateNotifStatus();
-    if(!currentDevice()->allowedAccessNotif() && checked &&
+    if(!device->allowedAccessNotif() && checked &&
         (QMessageBox::question(this, "Notification service",
                                "For this action you need to allow to access to notification on your device") == QMessageBox::Yes)){
 
@@ -510,8 +603,8 @@ void MainWindow::on_actionNotifications_triggered(bool checked)
         w.setProperty(Defs::KEY_GET_LABEL.toUtf8(), "Allow Notifications Access");
         w.setProperty("deviceId", currentDeviceId);
         onAppClick(&w);
-        currentDevice()->requestNotificationsAccess();
+        if (!device.isNull() && currentDevice() == device.data())
+            device->requestNotificationsAccess();
         return;
     }
 }
-

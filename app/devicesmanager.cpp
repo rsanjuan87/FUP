@@ -5,6 +5,10 @@ DevicesManager::DevicesManager(Config *config, QSystemTrayIcon *tray, QObject *p
     // QThread(parent) {
     this->tray = tray;
     this->config = config;
+    connect(&p, &QProcess::finished, this,
+            [this](int exitCode, QProcess::ExitStatus) {
+                readOut(exitCode);
+            });
 }
 
 DevicesManager::~DevicesManager(){
@@ -22,58 +26,63 @@ Device *DevicesManager::get(QString id){
 
 void DevicesManager::diconectDevice(QString id){
     Device* dev = devices.take(id);
+    if (dev == nullptr)
+        return;
     dev->disconnectDevice();
-    // dev->deleteLater();
-    delete dev;
+    dev->deleteLater();
 }
 
 void DevicesManager::start(){
-    p = new QProcess;
-    p->setProcessChannelMode(QProcess::MergedChannels);
+    if (p.state() != QProcess::NotRunning)
+        return;
+
+    p.setProcessChannelMode(QProcess::MergedChannels);
     QStringList params;
     params << "devices" << "-l";
-    connect(p, SIGNAL(finished(int)), this, SLOT(readOut(int)));
-    p->start(config->adbPath(), params);
+    p.start(config->adbPath(), params);
 }
 
 void DevicesManager::readOut(int){
-    QString out = QString(p->readAll()).remove("\r");
-    // p->deleteLater();
+    QString out = QString(p.readAll()).remove("\r");
     QStringList lines = out.split("\n");
     foreach (QString l, lines) {
         if (l.isEmpty() || l.contains("List of devices") || l.contains("* daemon"))
             continue;
-        else{
-            Device* dev = new Device(l, config, tray, parent());
-            connect(dev, &Device::addLauncher, this, &DevicesManager::addLauncherSlot);
-            connect(dev, &Device::launchersClearred, this, &DevicesManager::launchersClearredSlot);
-            connect(dev, &Device::launchersSet, this, &DevicesManager::launchersSetSlot);
+        QString line = l;
+        while (line.contains("  "))
+            line.replace("  ", " ");
+        line = line.trimmed();
 
-            connect(dev, &Device::appClosed, this, &DevicesManager::appClosedSlot);
-
-            connect(dev, &Device::deviceDisconected, this, &DevicesManager::deviceDisconectedSlot);
-            connect(dev, &Device::deviceUpdated, this, &DevicesManager::deviceUpdatedIdSlot);
-
-            QString key = dev->id();
-            try{
-                if(devices.contains(key)){
-                        Device *oldDev = devices.value(key);
-                        if(oldDev->status() == dev->status()) {
-                            continue;
-                        } else {
-                            oldDev->setLine(l);
-                            delete dev;
-                            emit deviceUpdated(dev);
-                        }
-                } else {
-                    //force add on no exists
-                    throw QException();
-                }
-            }catch(QException){
-                devices.insert(key, dev);
-                emit deviceAdded(dev);
+        const QString key = line.split(" ").first();
+        if (devices.contains(key)) {
+            Device *oldDev = devices.value(key);
+            QString newStatus = "offline";
+            if (line.contains(" product:")) {
+                const QStringList prefix =
+                    line.split(" product:").first().split(" ");
+                if (prefix.size() > 1)
+                    newStatus = prefix.at(1);
+            } else if (line.contains(" transport_id:")) {
+                newStatus = line.split(" transport_id:").first().split(" ").last();
             }
+
+            if (oldDev->status() != newStatus)
+                oldDev->setLine(line);
+            continue;
         }
+
+        Device* dev = new Device(line, config, tray, this);
+        connect(dev, &Device::addLauncher, this, &DevicesManager::addLauncherSlot);
+        connect(dev, &Device::launchersClearred, this, &DevicesManager::launchersClearredSlot);
+        connect(dev, &Device::launchersSet, this, &DevicesManager::launchersSetSlot);
+
+        connect(dev, &Device::appClosed, this, &DevicesManager::appClosedSlot);
+
+        connect(dev, &Device::deviceDisconected, this, &DevicesManager::deviceDisconectedSlot);
+        connect(dev, &Device::deviceUpdated, this, &DevicesManager::deviceUpdatedIdSlot);
+
+        devices.insert(key, dev);
+        emit deviceAdded(dev);
     }
     QStringList keys = devices.keys();
     if (!out.isEmpty()) {
@@ -151,7 +160,10 @@ void DevicesManager::launchersSetSlot(QSet<LauncherInfo*> set, QString id){
 }
 
 void DevicesManager::appClosedSlot(QString devId, QString pkgId){
-    emit appClosed(devices.value(devId), pkgId);
+    Device *device = qobject_cast<Device *>(sender());
+    if (device == nullptr)
+        device = devices.value(devId, nullptr);
+    emit appClosed(device, pkgId);
 }
 
 void DevicesManager::deviceDisconectedSlot(QString id){
@@ -159,15 +171,17 @@ void DevicesManager::deviceDisconectedSlot(QString id){
 }
 
 void DevicesManager::deviceUpdatedIdSlot(QString id){
-    emit deviceUpdated(devices.value(id));
+    Device *dev = devices.value(id);
+    if (dev != nullptr)
+        emit deviceUpdated(dev);
 }
 
 void DevicesManager::deviceRemovedSlot(QString id) {
     if(!devices.contains(id))
         return;
     Device *dev = devices.take(id);
-    if (!dev->nulled()) {
+    if (dev != nullptr) {
         dev->disconnectDevice();
-        delete dev;
+        dev->deleteLater();
     }
 }

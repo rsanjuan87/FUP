@@ -63,7 +63,7 @@ protected slots:
 
     void addDevice(Device *dev);
     void removeDevice(QString id);
-    void appClosedSlot(QString pkgid);
+    void appClosedSlot(Device *device, QString pkgid);
 private slots:
     void on_devices_activated(int index);
     void on_actionCast_main_screen_toggled(bool);
