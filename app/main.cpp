@@ -180,9 +180,9 @@ int main(int argc, char *argv[]) {
 
     QString args = argl.join(' ').remove(arg0).trimmed();
 
-    qRegisterMetaType<QList<LauncherInfo*>>("QList<LauncherInfo*>");
-    qRegisterMetaType<QSet<LauncherInfo*>>("QSet<LauncherInfo*>");
-    qRegisterMetaType<QProcess::ExitStatus>("QProcess::ExitStatus");
+    // Qt6: Many types are auto-registered, but we keep these for custom types
+    qRegisterMetaType<QList<LauncherInfo*>>();
+    qRegisterMetaType<QSet<LauncherInfo*>>();
 
     QSystemTrayIcon tray;
     tray.setIcon(QIcon(":tray_light"));

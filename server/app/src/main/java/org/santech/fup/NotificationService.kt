@@ -5,6 +5,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
 class NotificationService : NotificationListenerService() {
+
     private val TAG: String = "NOTIFICATION_CHANNEL"
     private lateinit var context: Context
 
