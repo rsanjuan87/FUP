@@ -7,6 +7,9 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import org.json.JSONArray
+import org.json.JSONObject
 import android.util.Log
 import org.santech.fup.MsgHelper.Companion.drawableToBitmap
 import org.santech.fup.MsgHelper.Companion.saveIcon
@@ -18,37 +21,45 @@ class BroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         try {
             val action = intent.getStringExtra("action")
+            FeedBack.init(context)
             val deviceId = intent.getStringExtra("deviceId")
-            FeedBack.deviceId = deviceId
+            if (!deviceId.isNullOrEmpty()) FeedBack.deviceId = deviceId
             when (action) {
                 Defs.KEY_START_SERVICE -> {
-                    context.startService(Intent(context, NotificationService::class.java))
+                    try {
+                        NotificationListenerService.requestRebind(
+                            ComponentName(context, NotificationService::class.java)
+                        )
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                    }
                 }
 
                 Defs.KEY_STOP_SERVICE -> {
-                    context.startService(Intent(context, NotificationService::class.java))
+                    context.stopService(Intent(context, NotificationService::class.java))
                 }
 
                 Defs.KEY_GET_LAUNCHERS -> {
                     val pm = context.packageManager
-                    val l = mutableListOf<String>()
+                    val arr = JSONArray()
                     val list = MsgHelper.getLauncherApps(context)
-                    val icons = mutableMapOf<String, Drawable>()
                     for (i in list) {
-                        var s = "{"
-//                        val actyName = "${i.activityInfo.packageName}-${i.activityInfo.name}"
                         val pkg = i.activityInfo.packageName
-                        val activity = i.activityInfo.targetActivity
+                        val activity = i.activityInfo.targetActivity ?: i.activityInfo.name
                         val draw: Drawable = i.loadIcon(pm)
-                        icons[pkg] = draw
-                        s += "\"LAUNCHER_LABEL\": \"${i.loadLabel(pm)}\","
-                        s += "\"LAUNCHER_ACTY\": \"${activity}\","
-                        s += "\"LAUNCHER_PKG\": \"${pkg}\""
-                        s += "}"
-                        l.add(s)
-                        saveIcon(context, pkg, draw)
+                        arr.put(
+                            JSONObject()
+                                .put("LAUNCHER_LABEL", i.loadLabel(pm).toString())
+                                .put("LAUNCHER_ACTY", activity)
+                                .put("LAUNCHER_PKG", pkg)
+                        )
+                        try {
+                            saveIcon(context, pkg, draw)
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                        }
                     }
-                    val text = "[" + l.joinToString(",") + "]"
+                    val text = arr.toString()
                     val notifStatus = isNotificationServiceEnabled(context)
                     FeedBack.i.postLaunchers(text, notifStatus)
 //                    postLaunchers(text, icons, notifStatus)
@@ -78,32 +89,31 @@ class BroadcastReceiver : BroadcastReceiver() {
                 }
 
                 Defs.KEY_GET_PACKAGE_INFO -> {
-                    val pkg = intent.getStringExtra("package")!!
+                    val pkg = intent.getStringExtra("package") ?: return
                     val pm = context.packageManager
                     val appInfo = pm.getApplicationInfo(pkg, 0)
                     val appLabel = pm.getApplicationLabel(appInfo).toString()
-                    val appIcon = pm.getApplicationIcon(appInfo)
-                    var s = "{"
-                    s += "\"APP_LABEL\": \"${appLabel}\","
-                    s += "\"APP_PKG\": \"${pkg}\""
-                    s += "}"
+                    val s = JSONObject()
+                        .put("APP_LABEL", appLabel)
+                        .put("APP_PKG", pkg)
+                        .toString()
                     MsgHelper.print(context, Defs.KEY_GET_PACKAGE_INFO, s)
                 }
 
                 Defs.KEY_LAUCH_ACTIVITY -> {
                     val pm = context.packageManager
-                    val pkg = intent.getStringExtra("package")!!
+                    val pkg = intent.getStringExtra("package") ?: return
                     val appInfo = pm.getApplicationInfo(pkg, 0)
                     val appIcon = pm.getApplicationIcon(appInfo)
                     NotificationService.updater?.updateApp(pkg, appIcon)
-//                    val appLabel = pm.getApplicationLabel(appInfo).toString()
-                    var acty = intent.getStringExtra("activity")!!
+                    var acty = intent.getStringExtra("activity")
                     val i = Intent()
-                    if (acty.isEmpty() || acty == "null") {
+                    if (acty.isNullOrEmpty() || acty == "null") {
                         i.action = Intent.ACTION_MAIN
                         i.addCategory(Intent.CATEGORY_LAUNCHER)
-                        acty = pm.getLaunchIntentForPackage(pkg)?.component?.className!!
+                        acty = pm.getLaunchIntentForPackage(pkg)?.component?.className
                     }
+                    if (acty.isNullOrEmpty()) return
                     i.component = ComponentName(pkg, acty)
                     i.flags = Intent.FLAG_ACTIVITY_NEW_TASK
                     context.startActivity(i)
@@ -112,9 +122,7 @@ class BroadcastReceiver : BroadcastReceiver() {
 
                 Defs.KEY_GET_NOTIFICATIONS_STATUS -> {
                     val status = isNotificationServiceEnabled(context)
-                    val body = "{ " +
-                            "\"notifStatus\": \"$status\"," +
-                            " }"
+                    val body = JSONObject().put("notifStatus", status.toString()).toString()
                     FeedBack.i.postNotifStatus(body)
                 }
 

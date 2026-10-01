@@ -6,7 +6,7 @@ import java.io.File
 class Defs {
     companion object {
         val KEY_NOTIFICACTION_CHANNEL = "NOTIFICATION_CHANNEL"
-        val KEY_PACKAGE_ID = "org.santech.notifyme"
+        val KEY_PACKAGE_ID = "org.santech.fup"
         val KEY_GET_PACKAGES = "fup:packages"
         val KEY_GET_LAUNCHERS = "fup:get_launchers"
         val KEY_GET_PACKAGE_INFO = "fup:packages_info"

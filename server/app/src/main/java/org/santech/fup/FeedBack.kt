@@ -1,5 +1,6 @@
 package org.santech.fup
 
+import android.content.Context
 import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import retrofit2.Call
@@ -38,7 +39,7 @@ interface ApiService {
     ): Call<String>
 
     @POST("launcher-icon")
-    @Headers("Content-Type: image/ong")
+    @Headers("Content-Type: image/png")
     fun postImageLauncher(
         @Header("deviceId") deviceId: String,
         @Header("pkgId") pkgId: String,
@@ -69,7 +70,27 @@ object RetrofitClient {
 class FeedBack {
 
     companion object {
-        var deviceId: String? = null
+        private const val PREFS = "fup_prefs"
+        private const val PREF_DEVICE_ID = "deviceId"
+
+        @Volatile
+        private var memDeviceId: String? = null
+        private var prefs: android.content.SharedPreferences? = null
+
+        var deviceId: String?
+            get() = memDeviceId ?: prefs?.getString(PREF_DEVICE_ID, null)?.also { memDeviceId = it }
+            set(value) {
+                if (value.isNullOrEmpty()) return
+                memDeviceId = value
+                prefs?.edit()?.putString(PREF_DEVICE_ID, value)?.apply()
+            }
+
+        fun init(context: Context) {
+            if (prefs == null) {
+                prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            }
+        }
+
         var i = FeedBack()
     }
 

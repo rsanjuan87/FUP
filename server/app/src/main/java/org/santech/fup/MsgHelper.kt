@@ -18,6 +18,7 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.compose.ui.graphics.Color
 import androidx.core.graphics.drawable.toBitmap
+import org.json.JSONObject
 import org.santech.fup.NotificationService.Companion.updater
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -61,38 +62,39 @@ class MsgHelper {
             }
 
             try {
-                updater!!.updateApp("Post: " + sbn.packageName, draw)
+                updater?.updateApp("Post: " + sbn.packageName, draw)
             } catch (e: Exception) {
                 e.printStackTrace()
             }
-            var text = ""// sbn.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+            var text = ""
             try {
-                text = sbn.notification.tickerText.toString()
+                text = sbn.notification.tickerText?.toString() ?: ""
             } catch (e: Exception) {
                 e.printStackTrace()
             }
             if (text.isBlank())
-                text = sbn.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+                text = sbn.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
             var title = sbn.notification.extras.getString(Notification.EXTRA_TITLE)
             if (title.isNullOrBlank())
-                title = getPkgName(context, sbn.packageName)
+                title = getPkgName(context, sbn.packageName) ?: sbn.packageName
             val channelId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                sbn.notification.channelId
+                sbn.notification.channelId ?: ""
             } else {
                 ""
             }
-            val body = "{" +
-                    "\"status\": \"$status\" \t," +
-                    "\"NID\": \"${sbn.id}\" \t," +
-                    "\"MSG\": \"${text}\" \t," +
-                    "\"PKGID\": \"${sbn.packageName}\" \t," +
-                    "\"PKGNAME\": \"${title}\" \t," +
-                    "\"category\": \"${sbn.notification.category}\" \t," +
-                    "\"chanel\": \"${channelId}\" \t," +
-                    "\"icon\": \"${iconName}\" \t," +
-                    "\"end\": \"end\" \t" +
-                    "}";
+            val body = JSONObject()
+                .put("status", status)
+                .put("NID", sbn.id.toString())
+                .put("MSG", text)
+                .put("PKGID", sbn.packageName)
+                .put("PKGNAME", title)
+                .put("category", sbn.notification.category ?: "")
+                .put("chanel", channelId)
+                .put("icon", iconName)
+                .put("end", "end")
+                .toString()
 //            print(context, tag, body)
+            FeedBack.init(context)
             FeedBack.i.postNotification("[$body]")
         }
 
