@@ -12,6 +12,7 @@ class NotificationService : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         context = applicationContext
+        FeedBack.init(context)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {

@@ -42,7 +42,8 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        NotificationService().setListener(this)
+        NotificationService.updater = this
+        FeedBack.init(applicationContext)
         setContent {
             FUPTheme {
                 // A surface container using the 'background' color from the theme
@@ -129,34 +130,44 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
 
             val acty = intent.getStringExtra("activity")
 
-            var i = Intent()
-            if (acty.isNullOrEmpty() || acty == "null") {
-                i = packageManager.getLaunchIntentForPackage(pkg)!!
-            } else {
-                i.action = Intent.ACTION_MAIN
-                i.addCategory(Intent.CATEGORY_LAUNCHER)
-                i.component = ComponentName(pkg, acty)
-            }
-
             handled = false
 
             val options = ActivityOptions.makeBasic()
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                val displayId = intent.getStringExtra("display") ?: "0"
-                options.setLaunchDisplayId(displayId.toInt())
-                i.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                val displayId = intent.getStringExtra("display")?.toIntOrNull() ?: 0
+                options.setLaunchDisplayId(displayId)
             }
+            val bundle = options.toBundle()
 
-            startActivity(i, options.toBundle())
+            if (!acty.isNullOrEmpty() && acty != "null") {
+                try {
+                    val i = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_LAUNCHER)
+                        component = ComponentName(pkg, acty)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    startActivity(i, bundle)
+                    return
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+            // single fallback: default launch intent
+            val fallback = packageManager.getLaunchIntentForPackage(pkg) ?: return
+            fallback.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            startActivity(fallback, bundle)
         } catch (e: PackageManager.NameNotFoundException) {
-            // Manejo de errores si el paquete no se encuentra
             e.printStackTrace()
         } catch (e: Exception) {
-            // Manejo de cualquier otro error inesperado
             e.printStackTrace()
-            intent.putExtra("activity", "null")
-            handleIntent(intent)
         }
+    }
+
+    override fun onDestroy() {
+        if (NotificationService.updater === this) {
+            NotificationService.updater = null
+        }
+        super.onDestroy()
     }
 
 
