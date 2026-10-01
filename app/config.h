@@ -146,9 +146,10 @@ private:
     QString _scrcpyPath = "C:/scrcpy/scrcpy.exe";
     QString _scrpcyServerPath = "C:/scrcpy/scrcpy-server";
 #else
-    QString _adbPath = "/Users/san/Library/Android/sdk/platform-tools/adb";
-    QString _scrcpyPath = "/Users/san/Projects/FUP/app/scrcpy/builddir/app/scrcpy";
-    QString _scrpcyServerPath = "/Users/san/Projects/FUP/app/scrcpy/builddir/server/scrcpy-server";
+    // Empty values fall back to system adb/scrcpy found in PATH (official scrcpy).
+    QString _adbPath = "!adb";
+    QString _scrcpyPath = "!scrcpy";
+    QString _scrpcyServerPath = "!";
 #endif
 
     QString _customScreenSize = "";

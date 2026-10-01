@@ -1,5 +1,7 @@
 #include "config.h"
 #include <QDir>
+#include <QStandardPaths>
+#include <QFileInfo>
 #include <QSettings>
 #include <QtWidgets/qapplication.h>
 
@@ -15,16 +17,24 @@ Config::Config(QObject *parent) : QObject(parent)
     load();
 }
 
+static QString resolveExecutable(const QString &name) {
+    if (name.isEmpty() || QFileInfo(name).isAbsolute()) {
+        return name;
+    }
+    const QString found = QStandardPaths::findExecutable(name);
+    return found.isEmpty() ? name : found;
+}
+
 QString Config::adbPath(bool forRun) {
     if(_adbPath.startsWith("!") && forRun){
-        return adbDefaultPath ;
+        return resolveExecutable(adbDefaultPath);
     }
     return _adbPath;
 }
 
 QString Config::scrcpyPath(bool forRun) {
     if(_scrcpyPath.startsWith("!") && forRun) {
-        return   scrcpyDefaultPath ;
+        return resolveExecutable(scrcpyDefaultPath);
     }
     return _scrcpyPath;
 }

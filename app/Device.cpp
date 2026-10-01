@@ -722,8 +722,10 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
 
 
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert("PATH", env.value("PATH") + ":" +
-                           QFileInfo(config->adbPath()).dir().path());
+    if (QFileInfo(config->adbPath()).isAbsolute()) {
+        env.insert("PATH", env.value("PATH") + QDir::listSeparator() +
+                               QFileInfo(config->adbPath()).dir().path());
+    }
 
     env.insert("SCRCPY_ICON_PATH", Defs::localIconsPath(id()) + "/" + pkgId);
     if (config->coherenceMode) {
@@ -732,7 +734,9 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
             args << "--new-display=" + screenSize;
                               }
     }
-    env.insert("SCRCPY_SERVER_PATH", config->scrcpyServerPath());
+    if (!config->scrcpyServerPath().isEmpty()) {
+        env.insert("SCRCPY_SERVER_PATH", config->scrcpyServerPath());
+    }
 
     scrcpy->setProcessChannelMode(QProcess::MergedChannels);
     QString screenId = "0";
