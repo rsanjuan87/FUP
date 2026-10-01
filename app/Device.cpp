@@ -14,6 +14,7 @@
 #include <QSvgRenderer>
 #include <QPainter>
 #include <QMessageBox>
+#include <QPointer>
 
 #ifdef Q_OS_WIN
     #include <windows.h>
@@ -44,11 +45,12 @@ void Device::init(){
     connect(&logcat, &QProcess::readyReadStandardError, this, &Device::readLogcat);
     connect(&logcat, &QProcess::readyReadStandardOutput, this, &Device::readLogcat);
     connect(&logcat, &QProcess::finished, this, [this]{
-        emit deviceDisconected(id());
+        if (!disconnecting)
+            emit deviceDisconected(id());
     });
 
     if(appAdder == nullptr)
-        appAdder = new AppAdder(config, id(), remoteFupDir()+"/launchers.json", parent());
+        appAdder = new AppAdder(config, id(), remoteFupDir()+"/launchers.json", this);
     connect(appAdder, &AppAdder::addLauncher, this, &Device::addedLauncherSlot);
     connect(appAdder, &AppAdder::launchersClearred, this, &Device::Cleared);
     connect(appAdder, &AppAdder::launchersSet, this, &Device::launchersSetSlot);
@@ -58,20 +60,22 @@ void Device::init(){
     appAdder->start();
     screenSize();
     screenDpi();
-    lastScreenId();
 }
 
 
 
 Device::~Device(){
+    if (appAdder != nullptr && appAdder->isRunning()) {
+        appAdder->stop();
+        appAdder->wait();
+    }
+
     // adb.terminate();
     const QStringList keys = scrcpyProcess.keys();
     for(const QString &key: keys){
         QProcess * p = scrcpyProcess.take(key);
         if(p != nullptr){
-            p->terminate();
-            // p->deleteLater();
-            delete p;
+            p->kill();
         }
     }
     logcat.terminate();
@@ -136,6 +140,9 @@ QString Device::screenSize(QString screenId){
 
 
 QString Device::screenDpi(QString screenId){
+    if (screenId == "0" && !_screenDpi.isEmpty())
+        return _screenDpi;
+
     // if(_dpi.isEmpty()){
         QString _dpi;
         QProcess p;
@@ -155,6 +162,10 @@ QString Device::screenDpi(QString screenId){
         if(_dpi.isEmpty()){
             _dpi = QString(out.split(": ").last().remove("\n"));
         }
+        bool validDpi = false;
+        _dpi.toDouble(&validDpi);
+        if (screenId == "0")
+            _screenDpi = validDpi ? _dpi : QString();
     // }
     return _dpi;
 }
@@ -169,7 +180,8 @@ QStringList Device::screens(){
     p.waitForFinished();
     QString out = QString(p.readAll()).remove("\r");
     if(out.contains("not found")){
-        emit deviceDisconected(id());
+        if (!disconnecting)
+            emit deviceDisconected(id());
         // throw DeviceDisconectedException();
     }
     QSet<int> set;
@@ -221,6 +233,8 @@ void Device::connectDevice(){
     if (this == nullptr || logcat.state() == QProcess::Running) {
         return;
     }
+    disconnecting = false;
+    _screenDpi.clear();
 
     QProcess p;
     p.setProcessChannelMode(QProcess::MergedChannels);
@@ -238,13 +252,17 @@ void Device::connectDevice(){
     //get remote date
 
     QStringList params;
-    params << "reverse" <<( "tcp:"+QString().setNum(Defs::serverPort)) <<( "tcp:"+QString().setNum(Defs::serverPort));
+    params << "-s" << id() << "reverse"
+           << ("tcp:"+QString().setNum(Defs::serverPort))
+           << ("tcp:"+QString().setNum(Defs::serverPort));
     p.start(config->adbPath(), params);
     p.waitForFinished();
 
     p.start(config->adbPath() , QString("-s "+ id() +" shell date +'%m-%d %H:%M:%S.000'").split(" "));
     p.waitForFinished();
     QString time = QString(p.readAll()).remove("\r").replace("\n", "");
+    if (_screenDpi.isEmpty())
+        screenDpi();
     //to connnect logcat with that date
     params.clear();
     // QString("-s "+ id() +" shell logcat -s "+ Defs::KEY_PACKAGE_ID + " -T '"+time+"'").split(" ")
@@ -267,12 +285,8 @@ void Device::connectDevice(){
 void Device::disconnectDevice(){
     if(nulled())
         return;
+    disconnecting = true;
     logcat.terminate();
-    disconnect(&logcat, &QIODevice::readyRead, this, &Device::readLogcat);
-    disconnect(&logcat, &QProcess::readyReadStandardError, this,
-               &Device::readLogcat);
-    disconnect(&logcat, &QProcess::readyReadStandardOutput, this,
-               &Device::readLogcat);
 }
 
 void Device::requestAction(QString action, std::function<void(QProcess*)> onAdbFinished){
@@ -280,7 +294,7 @@ void Device::requestAction(QString action, std::function<void(QProcess*)> onAdbF
 }
 
 void Device::requestAction(QString action, QMap<QString, QString> extras, std::function<void(QProcess*)> onAdbFinished) {
-    QProcess* p = new QProcess(0);
+    QPointer<QProcess> p = new QProcess(this);
     p->setProcessChannelMode(QProcess::MergedChannels);
     QStringList params = QStringList()
                          << "-s" << id() <<"shell" << "am" << "broadcast" << "-a"
@@ -292,13 +306,16 @@ void Device::requestAction(QString action, QMap<QString, QString> extras, std::f
     for (auto it = extras.constBegin(); it != extras.constEnd(); ++it) {
         params << "--es" << it.key() << it.value();
     }
-    QObject::connect(p, &QProcess::finished, this, [this, p, onAdbFinished](int, QProcess::ExitStatus){
+    QObject::connect(p.data(), &QProcess::finished, this,
+                     [this, p, onAdbFinished](int, QProcess::ExitStatus){
         QMetaObject::invokeMethod(this, [p, onAdbFinished]() {
+            if (p.isNull())
+                return;
             if(onAdbFinished != nullptr){
-                onAdbFinished(p);
+                onAdbFinished(p.data());
             }
-            // p->deleteLater();
-            delete p;
+            if (!p.isNull())
+                p->deleteLater();
         }, Qt::QueuedConnection);
     });
     p->start(config->adbPath(), params);
@@ -324,16 +341,19 @@ void Device::readLogcat(){
 void Device::runInAdb(QString shell, std::function<void(QProcess*)> onAdbFinished){
     QStringList params;
     params << "-s" << id() << "shell" << shell;
-    QProcess* p = new QProcess(0);
+    QPointer<QProcess> p = new QProcess(this);
     p->setProcessChannelMode(QProcess::MergedChannels);
 
-    QObject::connect(p, &QProcess::finished, this, [this, p, onAdbFinished](int, QProcess::ExitStatus){
+    QObject::connect(p.data(), &QProcess::finished, this,
+                     [this, p, onAdbFinished](int, QProcess::ExitStatus){
         QMetaObject::invokeMethod(this, [p, onAdbFinished]() {
+            if (p.isNull())
+                return;
             if(onAdbFinished != nullptr){
-                onAdbFinished(p);
+                onAdbFinished(p.data());
             }
-            // p->deleteLater();
-            delete p;
+            if (!p.isNull())
+                p->deleteLater();
         }, Qt::QueuedConnection);
     });
 
@@ -401,10 +421,10 @@ void Device::parseMessages(QStringList out){
             }else if (data.startsWith(Defs::KEY_APP_RESUMED)){
                 QString pkgId = data.remove(Defs::KEY_APP_RESUMED + ", ");
                 if (config->coherenceMode){
-                    QProcess* p = scrcpyProcess.take(pkgId);
-                    if(p != nullptr){
-                        p->terminate();
-                    }
+                    stopScrcpy(pkgId);
+                    if (scrcpyProcess.count() <= 1)
+                        stopScrcpy(Defs::ActionAudio);
+                    emit appClosed(id(), pkgId);
                 }
             }
 
@@ -418,12 +438,14 @@ void Device::loadApps(QString path){
         return;
     }
     appAdder->filePath = path;
+    appAdder->kill.store(false);
     appAdder->start();
 }
 
 
 void Device::deviceDisconectedSlot(){
-    emit deviceDisconected(id());
+    if (!disconnecting)
+        emit deviceDisconected(id());
 }
 
 
@@ -488,11 +510,16 @@ void Device::stopScrcpy(QString pkgId){
     if(scrcpyProcess.contains(pkgId)){
         QProcess *p = scrcpyProcess.take(pkgId);
         if (p != nullptr){
-            p->kill();
-            // p->deleteLater();
-            // delete p;
+            readScrcpyOutput(p, pkgId, true);
+            if (p->state() != QProcess::NotRunning)
+                p->kill();
+            else
+                p->deleteLater();
         }
     }
+    if (pkgId != Defs::ActionAudio && config->coherenceMode &&
+        scrcpyProcess.count() <= 1)
+        stopScrcpy(Defs::ActionAudio);
 }
 
 QPixmap svgToPix(QString path){
@@ -505,7 +532,10 @@ QPixmap svgToPix(QString path){
 }
 
 void Device::raiseWindow(QString pkgid, QString title){
-    return raiseWindow(title, scrcpyProcess.value(pkgid)->processId());
+    QProcess *scrcpy = scrcpyProcess.value(pkgid, nullptr);
+    if (scrcpy == nullptr)
+        return;
+    return raiseWindow(title, scrcpy->processId());
 }
 
 void Device::raiseWindow(QString title, int pid){
@@ -567,7 +597,66 @@ void Device::raiseWindow(QString title, int pid){
 }
 
 QString Device::screenId(QString pkgId){
-    return scrcpyProcess.value(pkgId)->property("screenId").toString();
+    QProcess *scrcpy = scrcpyProcess.value(pkgId, nullptr);
+    if (scrcpy == nullptr)
+        return QString();
+    return scrcpy->property("screenId").toString();
+}
+
+QProcess *Device::scrcpyProcessFor(const QString &pkgId) const
+{
+    return scrcpyProcess.value(pkgId, nullptr);
+}
+
+void Device::readScrcpyOutput(QProcess *scrcpy, QString pkgId, bool flush){
+    if (scrcpy == nullptr)
+        return;
+
+    QByteArray buffered = scrcpy->property("scrcpyOutput").toByteArray();
+    buffered.append(scrcpy->readAll());
+    if (flush && !buffered.endsWith('\n'))
+        buffered.append('\n');
+    const qsizetype lastLineEnd = buffered.lastIndexOf('\n');
+    if (lastLineEnd < 0) {
+        scrcpy->setProperty("scrcpyOutput", buffered);
+        return;
+    }
+
+    const QByteArray completeOutput = buffered.left(lastLineEnd + 1);
+    scrcpy->setProperty("scrcpyOutput", buffered.mid(lastLineEnd + 1));
+    for (const QByteArray &rawLine : completeOutput.split('\n')) {
+        const QString line = QString::fromUtf8(rawLine).remove("\r");
+        if (line.isEmpty())
+            continue;
+        qDebug() << "dev: " + id() + " pkg: " + pkgId + " > " + line;
+
+        if (pkgId == Defs::ActionMainScreen)
+            continue;
+
+        if (line.contains("Virtual display id is ")) {
+            const QString virtualScreenId =
+                line.split("Virtual display id is ").last().trimmed();
+            if (!virtualScreenId.isEmpty() && virtualScreenId != "0") {
+                _lastScreenId = virtualScreenId;
+                scrcpy->setProperty("screenId", virtualScreenId);
+                if (!_screenDpi.isEmpty()) {
+                    const QString dpi =
+                        QString::number(_screenDpi.toDouble() / 2);
+                    runInAdb("wm density " + dpi + " -d " +
+                             virtualScreenId);
+                }
+            }
+        }
+        if (line.contains("Texture: ")) {
+            const QString size = line.split("Texture: ").last().trimmed();
+            config->setScreenSize4Pkg(id(), size, pkgId);
+        }
+        if (line.contains("New size is ")) {
+            const QString size = line.split("New size is ").last()
+                                      .split(" ").first().trimmed();
+            config->setScreenSize4Pkg(id(), size, pkgId);
+        }
+    }
 }
 
 void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString screenSize){
@@ -629,7 +718,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
     mklink.waitForFinished();
     // QString out = mklink.readAll();
 
-    QProcess* scrcpy = new QProcess(0);
+    QProcess* scrcpy = new QProcess(this);
 
 
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -646,59 +735,62 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
     env.insert("SCRCPY_SERVER_PATH", config->scrcpyServerPath());
 
     scrcpy->setProcessChannelMode(QProcess::MergedChannels);
-    QString screenId = QString().setNum(lastScreenId().toInt()+1);
+    QString screenId = "0";
     scrcpy->setProperty("screenId", screenId);
+    scrcpy->setProperty("scrcpyOutput", QByteArray());
     scrcpyProcess.insert(pkgId, scrcpy);
-    connect(scrcpy, &QProcess::finished, this, [this, scrcpy, pkgId](int, QProcess::ExitStatus){
-        QMetaObject::invokeMethod(this, [scrcpy, pkgId, this]() {
-            scrcpyProcess.take(pkgId);
-            QString out = QString(scrcpy->readAll()).remove("\r");
-            for(QString &l: out.split("\n")){
-                if(l.isEmpty())
-                    continue;
-                qDebug() << "dev: "+ id() +" pkg: "+ pkgId +" > "+l;
+    QPointer<QProcess> scrcpyGuard = scrcpy;
+    connect(scrcpy, &QProcess::finished, this,
+            [this, scrcpyGuard, pkgId](int, QProcess::ExitStatus){
+        QMetaObject::invokeMethod(this, [this, scrcpyGuard, pkgId]() {
+            if (scrcpyGuard.isNull())
+                return;
+            QProcess *scrcpy = scrcpyGuard.data();
+            if (scrcpyProcess.value(pkgId, nullptr) != scrcpy) {
+                scrcpy->deleteLater();
+                return;
             }
+
+            readScrcpyOutput(scrcpy, pkgId, true);
+            scrcpyProcess.remove(pkgId);
             qDebug() << scrcpy->exitCode()<< scrcpy->exitStatus();
-            // p->deleteLater();
-            delete scrcpy;
+            if (pkgId != Defs::ActionAudio && config->coherenceMode &&
+                scrcpyProcess.count() <= 1)
+                stopScrcpy(Defs::ActionAudio);
+            scrcpy->deleteLater();
             emit appClosed(id(), pkgId);
         }, Qt::QueuedConnection);
     });
+    connect(scrcpy, &QProcess::errorOccurred, this,
+            [this, scrcpyGuard, pkgId](QProcess::ProcessError) {
+                if (scrcpyGuard.isNull())
+                    return;
+                QProcess *scrcpy = scrcpyGuard.data();
+                if (scrcpyProcess.value(pkgId, nullptr) != scrcpy) {
+                    scrcpy->deleteLater();
+                    return;
+                }
+                if (scrcpy->state() != QProcess::NotRunning)
+                    return;
+                readScrcpyOutput(scrcpy, pkgId, true);
+                scrcpyProcess.remove(pkgId);
+                if (pkgId != Defs::ActionAudio && config->coherenceMode &&
+                    scrcpyProcess.count() <= 1)
+                    stopScrcpy(Defs::ActionAudio);
+                scrcpy->deleteLater();
+                emit appClosed(id(), pkgId);
+            });
 
-    connect(scrcpy, &QProcess::readyRead, this, [this, pkgId]() {
+    connect(scrcpy, &QProcess::readyRead, this,
+            [this, scrcpyGuard, pkgId]() {
         QMetaObject::invokeMethod(
             this,
-            [pkgId, this]() {
-                if (pkgId != Defs::ActionMainScreen) {
-                    QString screenId = "N/A";
-                    QProcess* scr = scrcpyProcess.value(pkgId);
-                    if(scr != nullptr){
-                        QString out = scr->readAll();
-                        for(const QString &l: out.split("\n")){
-                            if(l.isEmpty())
-                                continue;
-                            qDebug() << "dev: "+ id() +" pkg: "+ pkgId +" > "+l;
-                        }
-                        if(out.contains("Virtual display id is ")){
-                            screenId = out.split("Virtual display id is ").last().split("\n").first().remove("\r");
-                            _lastScreenId = screenId;
-                        }
-                        if(out.contains("Texture: ")){
-                            QString size = out.split("Texture: ").last().split("\n").first().trimmed();
-                            config->setScreenSize4Pkg(id(), size, pkgId);
-                        }
-                        //"[server] DEBUG: New size is 816x912 dpi=210\n"
-                        if(out.contains("New size is ")){
-                            QString size = out.split("New size is ").last()
-                                               .split(" ").first()
-                                               .split("\n").first().trimmed();
-                            config->setScreenSize4Pkg(id(), size, pkgId);
-                        }
-                        QString dpi = QString().setNum(screenDpi().toDouble() / 2);
-                        if (screenId != "0" && screenId != "N/A")
-                            runInAdb("wm density " + dpi + " -d " + screenId);
-                    }
-                }
+            [pkgId, scrcpyGuard, this]() {
+                if (scrcpyGuard.isNull())
+                    return;
+                QProcess *scrcpy = scrcpyGuard.data();
+                if (scrcpyProcess.value(pkgId, nullptr) == scrcpy)
+                    readScrcpyOutput(scrcpy, pkgId);
             },
             Qt::QueuedConnection);
     });
@@ -725,47 +817,6 @@ bool Device::nulled(){
 }
 
 QString Device::lastScreenId() {
-    if (_lastScreenId.isEmpty()) {
-        QProcess *p = new QProcess();
-        p->setProcessChannelMode(QProcess::MergedChannels);
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert("PATH", env.value("PATH") + ":" +
-                               QFileInfo(config->adbPath()).dir().path());
-        env.insert("SCRCPY_SERVER_PATH", config->scrcpyServerPath());
-        QStringList l = env.toStringList();
-        QPixmap pixmap(":/refresh");
-        QString path = Defs::localIconsPath(id())+"/refresh";
-        pixmap.save(path, "png");
-        env.insert("SCRCPY_ICON_PATH", path);
-        p->setProcessEnvironment(env);
-
-        p->start(config->scrcpyPath(), {"--new-display=10x10"});
-        while (p->waitForReadyRead()) {
-            // Virtual display id is
-            QString out = p->readAll();
-            for(const QString &l: out.split("\n")){
-                if(l.isEmpty())
-                    continue;
-                qDebug() << "dev: "+ id() +" pkgid: _lastscreen > "+l;
-            }
-            if(out.contains("Virtual display id is ")){
-                _lastScreenId = out.split("Virtual display id is ")
-                .last()
-                    .split("\n")
-                    .first()
-                    .remove("\r");
-                qDebug() << "Last screen found: " +_lastScreenId+" -> ending";
-                p->terminate();
-                p->kill();
-                break;
-            }else{
-                continue;
-            }
-            if(p->state()!= QProcess::Running){
-                break;
-            }
-        }
-    }
     return _lastScreenId;
 }
 

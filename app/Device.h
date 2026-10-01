@@ -12,6 +12,7 @@
 #include <QString>
 #include <QThread>
 #include <QException>
+#include <functional>
 
 #include "AppAdder.h"
 #include "config.h"
@@ -58,6 +59,7 @@ public:
     void processLaunchers(const QString strJson);
     void saveIcon(const QString fileName, const QByteArray body);
     bool checkIcon(const QString fileName, const int size);
+    QProcess *scrcpyProcessFor(const QString &pkgId) const;
     void parseNotif(const QString body, QString deviceId);
     void parseStatus(const QString);
     void requestNotificationsAccess();
@@ -101,6 +103,7 @@ private:
     // QString _dpi;
     QString _fupDir;
     QString _lastScreenId;
+    QString _screenDpi;
 
 
     // QProcess adb;
@@ -113,6 +116,9 @@ private:
     QString _line;
     Config* config;
     bool allowAccessToNotif = false;
+    bool disconnecting = false;
+
+    void readScrcpyOutput(QProcess *scrcpy, QString pkgId, bool flush = false);
 signals:
     void addLauncher(LauncherInfo*, QString );
     void launchersClearred(QString );

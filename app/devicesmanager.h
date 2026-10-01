@@ -60,7 +60,7 @@ signals:
 
     void deviceDisconected(QString);
 private:
-    QProcess *p;
+    QProcess p;
 };
 
 #endif // DEVICESMANAGER_H
