@@ -292,7 +292,7 @@ void Device::requestAction(QString action, QMap<QString, QString> extras, std::f
     for (auto it = extras.constBegin(); it != extras.constEnd(); ++it) {
         params << "--es" << it.key() << it.value();
     }
-    QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, p, onAdbFinished](int, QProcess::ExitStatus){
+    QObject::connect(p, &QProcess::finished, this, [this, p, onAdbFinished](int, QProcess::ExitStatus){
         QMetaObject::invokeMethod(this, [p, onAdbFinished]() {
             if(onAdbFinished != nullptr){
                 onAdbFinished(p);
@@ -327,7 +327,7 @@ void Device::runInAdb(QString shell, std::function<void(QProcess*)> onAdbFinishe
     QProcess* p = new QProcess(0);
     p->setProcessChannelMode(QProcess::MergedChannels);
 
-    QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, p, onAdbFinished](int, QProcess::ExitStatus){
+    QObject::connect(p, &QProcess::finished, this, [this, p, onAdbFinished](int, QProcess::ExitStatus){
         QMetaObject::invokeMethod(this, [p, onAdbFinished]() {
             if(onAdbFinished != nullptr){
                 onAdbFinished(p);
@@ -640,7 +640,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
     if (config->coherenceMode) {
                               if (pkgId != Defs::ActionMainScreen &&
             pkgId != Defs::ActionAudio) {
-            args << "--create-new-display=" + screenSize;
+            args << "--new-display=" + screenSize;
                               }
     }
     env.insert("SCRCPY_SERVER_PATH", config->scrcpyServerPath());
@@ -649,7 +649,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
     QString screenId = QString().setNum(lastScreenId().toInt()+1);
     scrcpy->setProperty("screenId", screenId);
     scrcpyProcess.insert(pkgId, scrcpy);
-    connect(scrcpy, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, scrcpy, pkgId](int, QProcess::ExitStatus){
+    connect(scrcpy, &QProcess::finished, this, [this, scrcpy, pkgId](int, QProcess::ExitStatus){
         QMetaObject::invokeMethod(this, [scrcpy, pkgId, this]() {
             scrcpyProcess.take(pkgId);
             QString out = QString(scrcpy->readAll()).remove("\r");
@@ -739,7 +739,7 @@ QString Device::lastScreenId() {
         env.insert("SCRCPY_ICON_PATH", path);
         p->setProcessEnvironment(env);
 
-        p->start(config->scrcpyPath(), {"--create-new-display=10x10"});
+        p->start(config->scrcpyPath(), {"--new-display=10x10"});
         while (p->waitForReadyRead()) {
             // Virtual display id is
             QString out = p->readAll();

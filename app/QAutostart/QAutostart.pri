@@ -1,5 +1,5 @@
 QT += core 
-CONFIG += c++11
+CONFIG += c++17
 
 HEADERS += $$PWD/qautostart.h
 SOURCES += $$PWD/qautostart.cpp

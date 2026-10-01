@@ -1,10 +1,14 @@
 package org.santech.fup
 
 import android.app.ActivityOptions
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -13,8 +17,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationCompat.Builder
 import androidx.core.graphics.drawable.toBitmap
 import org.santech.fup.ui.theme.FUPTheme
 import java.util.*
@@ -41,36 +48,20 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
                 // A surface container using the 'background' color from the theme
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column {
-//                        Button(onClick = {
-//                            val mNotificationManager: NotificationManager? =
-//                                getSystemService(NOTIFICATION_SERVICE) as NotificationManager?
-//                            val mBuilder: NotificationCompat.Builder =
-//                                NotificationCompat.Builder(this@MainActivity, default_notification_channel_id)
-//                            mBuilder.setContentTitle("My Notification")
-//                            mBuilder.setContentText("Notification Listener Service Example")
-//                            mBuilder.setTicker("Notification Listener Service Example")
-//                            mBuilder.setSmallIcon(R.drawable.ic_launcher_foreground)
-//                            mBuilder.setAutoCancel(true)
-//                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-//                                val importance: Int = NotificationManager.IMPORTANCE_HIGH
-//                                val notificationChannel = NotificationChannel(
-//                                    NOTIFICATION_CHANNEL_ID,
-//                                    "NOTIFICATION_CHANNEL_NAME",
-//                                    importance
-//                                )
-//                                mBuilder.setChannelId(NOTIFICATION_CHANNEL_ID)
-//                                assert(mNotificationManager != null)
-//                                mNotificationManager?.createNotificationChannel(notificationChannel)
+                        Button(onClick = { testNotification() }) {
+                            Text("Create Notification")
+                        }
+                        val notifTF = isNotificationServiceEnabled()
+                        Button(onClick = {
+                            // Verificar acceso al servicio de escucha de notificaciones
+//                            if (!notifTF) {
+                                openNotificationAccessSettings()
+//                            } else {
+                                // El servicio de escucha de notificaciones está habilitado
 //                            }
-//                            assert(mNotificationManager != null)
-//                            val id = System.currentTimeMillis().toInt()
-//                            mNotificationManager?.notify(
-//                                id,
-//                                mBuilder.build()
-//                            )
-//                        }) {
-//                            Text("Create Notification")
-//                        }
+                        }) {
+                            Text("Check Notification Access: $notifTF")
+                        }
 //                        iconBitmap?.let {
 //                            Image(bitmap = it, contentDescription = "App Icon")
 //                        }
@@ -88,17 +79,40 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
                 }
             }
         }
-        // Verificar acceso al servicio de escucha de notificaciones
-//        if (!isNotificationServiceEnabled()) {
-//            openNotificationAccessSettings()
-//        } else {
-//            // El servicio de escucha de notificaciones está habilitado
-//        }
 
-//        this.startService(Intent(this, NotificationService::class.java))
-
+        this.startService(Intent(this, NotificationService::class.java))
 
         handleIntent(intent)
+    }
+
+    private fun testNotification() {
+
+        val mNotificationManager: NotificationManager? =
+            getSystemService(NOTIFICATION_SERVICE) as NotificationManager?
+        val mBuilder: Builder =
+            Builder(this@MainActivity, default_notification_channel_id)
+        mBuilder.setContentTitle("My Notification")
+        mBuilder.setContentText("Notification Listener Service Example")
+        mBuilder.setTicker("Notification Listener Service Example")
+        mBuilder.setSmallIcon(R.drawable.ic_launcher_foreground)
+        mBuilder.setAutoCancel(true)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val importance: Int = NotificationManager.IMPORTANCE_HIGH
+            val notificationChannel = NotificationChannel(
+                NOTIFICATION_CHANNEL_ID,
+                "NOTIFICATION_CHANNEL_NAME",
+                importance
+            )
+            mBuilder.setChannelId(NOTIFICATION_CHANNEL_ID)
+            assert(mNotificationManager != null)
+            mNotificationManager?.createNotificationChannel(notificationChannel)
+        }
+        assert(mNotificationManager != null)
+        val id = System.currentTimeMillis().toInt()
+        mNotificationManager?.notify(
+            id,
+            mBuilder.build()
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -118,7 +132,7 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
             var i = Intent()
             if (acty.isNullOrEmpty() || acty == "null") {
                 i = packageManager.getLaunchIntentForPackage(pkg)!!
-            }else{
+            } else {
                 i.action = Intent.ACTION_MAIN
                 i.addCategory(Intent.CATEGORY_LAUNCHER)
                 i.component = ComponentName(pkg, acty)
@@ -172,11 +186,20 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
                 iconBitmap = null
             }
         }, 1000)
-        if(!handled && intent.extras?.getString("package") != null) {
-            handled=true;
+        if (!handled && intent.extras?.getString("package") != null) {
+            handled = true;
             return;
         }
-        MsgHelper.print(this, Defs.KEY_APP_RESUMED, pkgName ?: "null")
+        try {
+
+            FeedBack.i.postNotifStatus(
+                "{ " +
+                        "\"notifStatus\": \"${isNotificationServiceEnabled()}\"" +
+                        " }"
+            )
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     fun openNotificationAccessSettings() {
