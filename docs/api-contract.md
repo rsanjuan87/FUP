@@ -2,130 +2,145 @@
 
 ## Overview
 
-Desktop acts as HTTP server, Android as client. Communication happens over ADB reverse port forwarding on port 44333 (configurable).
+The desktop application is the HTTP server and the Android companion is the
+client. The server listens on localhost only, on port `44333` by default
+(configurable). Android reaches it through ADB reverse port forwarding; the
+server is not exposed on the local network.
 
-## Endpoints
+## Android-to-Desktop Endpoints
+
+All POST requests require the `deviceId` header. The value must be an Android
+device serial currently known to the desktop application. JSON requests use
+UTF-8 and a normal HTTP `Content-Length` header.
 
 ### POST /notification
 
-**Direction**: Android → Desktop
+Push notification data from Android to the desktop.
 
-**Description**: Push notification data from Android device to desktop.
+**Request body**: JSON array.
 
-**Request Body**:
 ```json
-{
-  "packageName": "com.example.app",
-  "title": "Notification Title",
-  "text": "Notification body text",
-  "timestamp": 1699999999000,
-  "icon": "base64_encoded_png_icon",
-  "actions": [
-    {
-      "title": "Reply",
-      "action": "reply"
-    },
-    {
-      "title": "Dismiss",
-      "action": "dismiss"
-    }
-  ]
-}
+[
+  {
+    "status": "posted",
+    "NID": "42",
+    "MSG": "Notification body text",
+    "PKGID": "com.example.app",
+    "PKGNAME": "Example App",
+    "category": "message",
+    "chanel": "default",
+    "icon": "icon.png",
+    "end": "end"
+  }
+]
 ```
 
-**Response**: `200 OK` (empty body)
+**Response**: `200 OK` with body `received`.
 
-**Error Responses**:
-- `400 Bad Request` — Malformed JSON
-- `500 Internal Server Error` — Processing error
-
----
+**Errors**:
+- `400 Bad Request` — Malformed JSON body.
+- `404 Not Found` — Unknown device.
 
 ### POST /launchers
 
-**Direction**: Android → Desktop
+Push the launcher list and notification permission status.
 
-**Description**: Push launcher list with metadata.
+**Headers**:
+- `notifStatus` — `true` or `false`.
 
-**Request Body**:
+**Request body**: JSON array.
+
+```json
+[
+  {
+    "LAUNCHER_PKG": "com.example.app",
+    "LAUNCHER_ACTY": "com.example.app.MainActivity",
+    "LAUNCHER_LABEL": "Example App"
+  }
+]
+```
+
+**Response**: `200 OK` with body `received`.
+
+**Errors**:
+- `400 Bad Request` — Malformed JSON body.
+- `404 Not Found` — Unknown device.
+
+### POST /launcher-icon
+
+Upload a launcher icon. The desktop returns `204 No Content` when an icon with
+the declared size is already cached, otherwise it stores the uploaded icon.
+
+**Headers**:
+- `pkgId` — Package name, for example `com.example.app`.
+- `originalSize` — Decoded icon size in bytes.
+
+**Request body**: Base64-encoded PNG bytes.
+
+**Responses**:
+- `200 OK` with body `received` — Icon uploaded.
+- `204 No Content` — Matching icon already cached.
+
+**Errors**:
+- `400 Bad Request` — Invalid icon headers or malformed base64 body.
+- `404 Not Found` — Unknown device.
+
+### POST /notifStatus
+
+Report Android notification permission status to the desktop.
+
+**Request body**: JSON object.
+
 ```json
 {
-  "launchers": [
-    {
-      "packageName": "com.example.app",
-      "activityName": "com.example.app.MainActivity",
-      "label": "Example App",
-      "icon": "base64_encoded_png_icon"
-    }
-  ]
+  "notifStatus": "true"
 }
 ```
 
-**Response**: `200 OK` (empty body)
+**Response**: `200 OK` with body `received`.
 
-**Error Responses**:
-- `400 Bad Request` — Malformed JSON
-- `500 Internal Server Error` — Processing error
+**Errors**:
+- `400 Bad Request` — Malformed JSON body.
+- `404 Not Found` — Unknown device.
 
----
+## Desktop Routes
 
-### GET /launcher_icon/{pkg}
-
-**Direction**: Desktop → Android
-
-**Description**: Fetch app icon for a specific package.
-
-**Path Parameters**:
-- `pkg` — Package name (e.g., `com.example.app`)
-
-**Response**: `200 OK` with `Content-Type: image/png`
-
-**Error Responses**:
-- `404 Not Found` — Icon not available
-- `500 Internal Server Error` — Extraction error
-
----
-
-### GET /notifStatus
-
-**Direction**: Desktop → Android
-
-**Description**: Check notification permission status.
-
-**Response**:
-```json
-{
-  "granted": true,
-  "permission": "notification_access"
-}
-```
-
-**Error Responses**:
-- `500 Internal Server Error` — Check error
-
----
+`GET /` and `GET /about` return a plain-text `200 OK` response. `OPTIONS`
+requests return `204 No Content`. These routes are intended for diagnostics;
+the Android client uses the POST endpoints above.
 
 ## Port Forwarding Setup
 
 ```bash
-# Desktop starts HTTP server on port 44333
-# ADB reverse forwarding makes it accessible from Android
+# Desktop listens on localhost:44333.
+# ADB reverse forwarding exposes that listener to Android's localhost.
 adb reverse tcp:44333 tcp:44333
 
 # Verify
 adb reverse --list
 ```
 
+## Protocol Limits and Errors
+
+- Request headers are limited to 64 KiB.
+- Request bodies are limited to 16 MiB.
+- An incomplete request times out after 10 seconds.
+- The server closes the connection after one response.
+- `400 Bad Request` is returned for malformed request syntax, JSON, or bodies.
+- `404 Not Found` is returned for unknown routes and devices.
+- `405 Method Not Allowed` is returned for unsupported methods.
+- `413 Payload Too Large` is returned for oversized requests.
+
 ## JSON Field Conventions
 
-- All field names use camelCase
-- Timestamps are Unix epoch in milliseconds
-- Icons are base64-encoded PNG data
-- Empty strings instead of null for optional fields
+- Field names use camelCase only where defined by the existing Android payload;
+  launcher and notification payloads retain their existing uppercase fields.
+- Timestamps are Unix epoch milliseconds when present.
+- Launcher icons are base64-encoded PNG data.
+- Empty strings are used instead of null for optional fields.
 
 ## Versioning
 
-- API version is not explicitly versioned
-- Backward compatibility is maintained
-- New fields are additive only
-- Breaking changes require coordination between desktop and Android updates
+- The API is not explicitly versioned.
+- New fields should be additive.
+- Breaking changes require coordination between desktop and Android updates.

@@ -3,9 +3,14 @@
 
 #include "Defs.h"
 #include "devicesmanager.h"
+#include <QByteArray>
+#include <QHash>
+#include <QMap>
 #include <QObject>
 #include <QTcpServer>
 #include <QTcpSocket>
+
+class QTimer;
 
 enum class HttpMethod {
     GET,
@@ -35,7 +40,7 @@ class HttpServer : public QTcpServer
     Q_OBJECT
 
 public:
-    HttpServer(QObject *parent = nullptr) : QTcpServer(parent) {}
+    explicit HttpServer(QObject *parent = nullptr) : QTcpServer(parent) {}
     HttpMethod parseMethod(const QString &methodString);
     EndPoints parseEndPoint(const QString &pathString);
 
@@ -49,12 +54,24 @@ protected:
 private slots:
     void readClient();
     void handleGet(QTcpSocket *socket, const QString &path, const QMap<QString, QString> &headers);
-    bool preHandlePost(QTcpSocket *socket, const QString &path, const QMap<QString, QString> &headers);
     void handlePost(QTcpSocket *socket, const QString &path, const QMap<QString, QString> &headers, const QString body);
     void sendResponse(QTcpSocket *socket, const QString &status, const QString &body);
 
 private:
-    DevicesManager *devManager;
+    struct ClientState {
+        QByteArray buffer;
+        QTimer *timeoutTimer = nullptr;
+        bool responded = false;
+    };
+
+    void cleanupClient(QTcpSocket *socket);
+    void sendResponseWithHeaders(QTcpSocket *socket,
+                                 const QString &status,
+                                 const QString &body,
+                                 const QByteArray &additionalHeaders);
+
+    QHash<QTcpSocket*, ClientState> clientStates;
+    DevicesManager *devManager = nullptr;
 };
 
 
