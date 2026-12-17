@@ -10,6 +10,8 @@ public:
     static QString ActionMainScreen;
     static QString ActionVirtualDesktop;
     static QString ActionAudio;
+    /// Audio-only scrcpy of the call audio (experimental "Listen").
+    static QString ActionCallAudio;
 
     static QString KEY_NOTIFICACTION_CHANNEL;
     static QString KEY_PACKAGE_ID;
@@ -32,7 +34,6 @@ public:
 
     static QString KEY_LAUCH_ACTIVITY;
 
-    static QString KEY_APP_RESUMED;
 
     static QString KEY_GET_NOTIFICATIONS_STATUS;
     static QString KEY_GET_REQUEST_NOTIFICATIONS_ACCESS;
@@ -47,7 +48,30 @@ public:
     static QString localIconsPath(const QString id);
     static QString localPath(const QString id);
 
+    /// Turns a device id (an adb serial, which comes from outside) into one safe path component.
+    /// Separators, ':' and control characters become '_' and ".." never survives. The mapping
+    /// is deterministic, so the same serial always gives the same folder.
+    static QString sanitizeDeviceId(const QString &id);
+    /// Creates the folder (and its parents up to the FUP cache root) readable by the owner only.
+    static bool ensurePrivateDir(const QString &path);
+    /// True for a plain file name that cannot leave its folder: no separators, no ':', no
+    /// control characters, not "." or "..".
+    static bool isSafePathComponent(const QString &value);
+    /// Full path of an icon of the device icons folder, or an empty string when the name is
+    /// not a safe component or the file does not exist inside that folder.
+    static QString safeIconFile(const QString &deviceId, const QString &name);
+    /// True for "<width>x<height>" (digits only, nothing else, not even a trailing newline).
+    static bool isValidScreenSize(const QString &value);
+    /// True when a Host header only names this machine (DNS rebinding hardening).
+    static bool isLocalHostHeader(const QString &hostHeader);
+
     static int serverPort;
+    /// Loopback port of the WebSocket command channel (contract v2).
+    static int wsPort;
+
+    // Custom URL scheme used by native launchers: fup://launch?device=<id>&pkg=<package>
+    static QString UrlScheme;
+    static QString UrlHostLaunch;
 };
 
 #endif // DEFS_H

@@ -11,6 +11,7 @@
 #include <QTcpSocket>
 
 class QTimer;
+class Device;
 
 enum class HttpMethod {
     GET,
@@ -31,6 +32,7 @@ enum class EndPoints{
     launchers,
     launcher_icon,
     notification,
+    hello,
     unknown
 };
 
@@ -46,7 +48,8 @@ public:
 
     void setManager(DevicesManager *manager);
 public slots:
-    void start();
+    /// Starts listening on localhost. Returns false when the port is not available.
+    bool start();
 
 protected:
     void incomingConnection(qintptr socketDescriptor) override;
@@ -65,10 +68,18 @@ private:
     };
 
     void cleanupClient(QTcpSocket *socket);
+    /// Checks the pairing token of an Android-to-desktop request (contract v2). Returns true
+    /// when the request may go on. Otherwise the response (401 or 429) was already sent.
+    /// `authenticated` tells whether a valid token was presented.
+    bool authorize(QTcpSocket *socket, Device *dev, const QMap<QString, QString> &headers,
+                   bool *authenticated);
+    void sendJson(QTcpSocket *socket, const QString &status, const QByteArray &json,
+                  const QByteArray &additionalHeaders = QByteArray());
     void sendResponseWithHeaders(QTcpSocket *socket,
                                  const QString &status,
                                  const QString &body,
-                                 const QByteArray &additionalHeaders);
+                                 const QByteArray &additionalHeaders,
+                                 const QByteArray &contentType = "text/plain");
 
     QHash<QTcpSocket*, ClientState> clientStates;
     DevicesManager *devManager = nullptr;

@@ -1,56 +1,48 @@
 #ifndef APPADDER_H
 #define APPADDER_H
 
-
-#include <QtCore/qobjectdefs.h>
-#include <QJsonDocument>
-#include <QMap>
-#include <QProcess>
-
-#include <QJsonDocument>
-#include <QtCore/qjsonarray.h>
-#include <QtCore/qjsonobject.h>
+#include <QByteArray>
 #include <QDir>
-#include <QThread>
-#include <atomic>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QList>
+#include <QMap>
+#include <QObject>
+#include <QSet>
+#include <QString>
 
 #include "models/launcherinfo.h"
 #include "Defs.h"
 #include "config.h"
 
-
-class AppAdder : public QThread{
+/// Holds the launcher list pushed by the Android app and its cached icons for one device.
+/// The LauncherInfo objects are owned by this object: a pointer received through a signal
+/// is valid until the next processStrJson() call or until the AppAdder is destroyed.
+class AppAdder : public QObject
+{
     Q_OBJECT
     Config *config;
-    QStringList out;
     QString id;
 public:
     AppAdder(Config *config, QString deviceId, QString jsonFilePath, QObject* parent);
+    ~AppAdder() override;
 
     QString filePath;
     QSet<LauncherInfo*> launchers;
-    // void setList(QStringList out){
-    //     this->out = out;
-    // }
-    std::atomic_bool kill{false};
-    void stop();;
 
     void processStrJson(QString str);
 
-    void saveIcon(const QString pkgId, const QByteArray body);
+    /// Stores the icon of a package. Returns false when the file could not be written.
+    /// An icon whose bytes are already stored is not rewritten and counts as success.
+    bool saveIcon(const QString pkgId, const QByteArray body);
 
-
-    bool checkIcon(const QString pkgId, const int size);
-
+    /// True when the stored icon of the package has exactly these bytes.
+    bool checkIcon(const QString pkgId, const QByteArray &body);
 
     static QMap<QString, QString> toJson(const QString& jsonString);
 
-
-
     static QList<QMap<QString, QString>> convertirJsonAListaDeMapas(const QString &jsonString);
-
-
-    void getIcon(QString remotePath);
 
 signals:
     void addLauncher(LauncherInfo*);
@@ -59,30 +51,8 @@ signals:
 
     void deviceDiconected();
 
-protected:
-    void run() override;;
-
-    // void updatePackages(QStringList list){
-    //     //starts with package:
-    //     for(int i= 0; i < list.size(); i++){
-    //         QString s = list.at(i);
-    //         QString id = s.replace("package:", "");
-    //         if(s.isEmpty()) continue;
-
-    //         QProcess a;
-    //         a.start(config->adbPath(), QStringList(" shell \"cmd package resolve-activity --brief "+id+" \""));
-    //         a.waitForFinished();
-    //         QString out = QString(a.readAllStandardOutput());
-    //         if(out.contains("No activity found")) continue;
-
-    //         emit addApp(id);
-    //     }
-    // }
-
-
+private:
+    void clearLaunchers();
 };
-
-
-
 
 #endif // APPADDER_H

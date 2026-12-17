@@ -1,103 +1,197 @@
 #include "Defs.h"
-#include <QFileInfo>
-#include <QApplication>
+#include <QIcon>
+#include <QJsonArray>
 #include <QJsonDocument>
-#include "AppAdder.h"
+#include <QJsonObject>
+#include <QJsonValue>
+#include <limits>
 #include "notificationhelper.h"
 
-NotificationHelper::NotificationHelper(QString devId, QSystemTrayIcon *t, Config *config, QString remoteIconPath)
-    :
-    id(devId),
-    remoteIconPath(remoteIconPath),
-    tray(t),
-    config(config)
+namespace {
+constexpr int kMaxElementsPerBatch = 200;
+constexpr int kMaxActiveNotifications = 512;
+constexpr int kMaxActions = 5;
+constexpr int kMaxKeyLength = 1024;
+constexpr int kMaxTextLength = 2000;
+constexpr int kMaxTitleLength = 64;
+
+/// The payload is tolerant: a number or a bool where a string is expected still works.
+QString asString(const QJsonValue &value)
 {
-
-}
-
-void NotificationHelper::parse(QString data, QString deviceId)
-{
-
-    QList<QMap<QString, QString>> list = AppAdder::convertirJsonAListaDeMapas(data);
-
-    for( QMap<QString, QString> it : list){
-        QString id = it["NID"];
-        if(it["status"] == "posted"){
-            //if(!msg.isEmpty())
-
-            QString iconPath = ":/imgs/tray/tray_dark";
-            QString appId = it["PKGID"];
-            QString icon = it["icon"];
-            getIcon(icon);
-            if(QFileInfo::exists(Defs::localIconsPath(deviceId)+icon))
-                iconPath = Defs::localIconsPath(deviceId)+icon;
-            else if(QFileInfo::exists(Defs::localIconsPath(deviceId)+appId))
-                iconPath = Defs::localIconsPath(deviceId)+appId;
-
-            QString msg = it["MSG"];
-            QString appName = it["PKGNAME"];
-            tray->showMessage(appName, msg, QIcon(iconPath));
-
-            notifications.insert(id, data);
-        }else{
-            notifications.remove(id);
-            //TODO should remove notification
-        }
+    switch (value.type()) {
+    case QJsonValue::String:
+        return value.toString();
+    case QJsonValue::Double:
+        return QString::number(static_cast<qint64>(value.toDouble()));
+    case QJsonValue::Bool:
+        return value.toBool() ? QStringLiteral("true") : QStringLiteral("false");
+    default:
+        return QString();
     }
 }
 
+bool asBool(const QJsonValue &value)
+{
+    switch (value.type()) {
+    case QJsonValue::Bool:
+        return value.toBool();
+    case QJsonValue::String:
+        return value.toString() == QLatin1String("true") || value.toString() == QLatin1String("1");
+    case QJsonValue::Double:
+        return value.toDouble() != 0.0;
+    default:
+        return false;
+    }
+}
 
+QList<NotificationHelper::Action> parseActions(const QJsonValue &value)
+{
+    QList<NotificationHelper::Action> actions;
+    if (!value.isArray())
+        return actions;
+    const QJsonArray array = value.toArray();
+    for (const QJsonValue &item : array) {
+        if (actions.size() >= kMaxActions)
+            break;
+        if (!item.isObject())
+            continue;
+        const QJsonObject object = item.toObject();
+        NotificationHelper::Action action;
+        action.index = object.value("index").toInt(-1);
+        if (action.index < 0 || action.index > 1000)
+            continue;
+        action.title = asString(object.value("title")).left(kMaxTitleLength);
+        action.hasReply = asBool(object.value("hasReply"));
+        actions.append(action);
+    }
+    return actions;
+}
+} // namespace
 
+NotificationHelper::NotificationHelper(QString devId, QSystemTrayIcon *t, QObject *parent)
+    : QObject(parent),
+      id(devId),
+      tray(t)
+{
+}
 
-void NotificationHelper::getIcon(QString remotePath){
-    QProcess p;
-    p.setProcessChannelMode(QProcess::MergedChannels);
-    QString localFolderIconPath = Defs::localIconsPath(id);
-    QDir().mkpath(localFolderIconPath);
-    QFileInfo remoteInfo(remotePath);
-    QFile file(localFolderIconPath + "/" + remoteInfo.fileName());
-    //check if exists and same size in bits
-    if(file.exists()){
-        QStringList params;
-        params << "-s" << id << "shell"
-               << "run-as " + Defs::KEY_PACKAGE_ID +
-                      " ls -la " + remotePath;
-        p.start(config->adbPath(),params);
-        p.waitForFinished();
-        QString out = QString(p.readAll());
-        while(out.contains("  ")){
-            out = out.replace("  ", " ");
-        }
-        if(!out.isEmpty()){
-            QStringList spl = out.split(" ");
-            if(spl.length() >= 5){
-                out = spl.at(4);
+void NotificationHelper::parse(const QString &data, const QString &deviceId)
+{
+    const QJsonDocument document = QJsonDocument::fromJson(data.toUtf8());
+    if (!document.isArray())
+        return;
+    int count = 0;
+    const QJsonArray array = document.array();
+    for (const QJsonValue &value : array) {
+        if (++count > kMaxElementsPerBatch)
+            break;
+        if (value.isObject())
+            handleElement(value.toObject(), deviceId);
+    }
+}
+
+void NotificationHelper::handleElement(const QJsonObject &object, const QString &deviceId)
+{
+    const QString status = asString(object.value("status"));
+    const QString key = asString(object.value("key"));
+    const QString nid = asString(object.value("NID"));
+    const QString pkgId = asString(object.value("PKGID"));
+    if (key.size() > kMaxKeyLength || pkgId.size() > kMaxKeyLength)
+        return;
+
+    const QString identity = key.isEmpty()
+            ? deviceId + "/legacy:" + pkgId + ":" + nid
+            : deviceId + "/" + key;
+
+    if (status == QLatin1String("removed")) {
+        if (notifications.remove(identity) > 0)
+            emit notificationRemoved(identity);
+        // The tray balloon of a removed notification cannot be taken back.
+        return;
+    }
+    if (status != QLatin1String("posted"))
+        return;
+
+    // Group summaries only repeat their children.
+    if (asBool(object.value("isGroupSummary")))
+        return;
+
+    Entry entry;
+    entry.actions = parseActions(object.value("actions"));
+    entry.msg = asString(object.value("MSG")).left(kMaxTextLength);
+    // The phone posts empty placeholders (NID 0, MSG "") that carry nothing to show.
+    if (entry.msg.isEmpty() && entry.actions.isEmpty())
+        return;
+
+    entry.identity = identity;
+    entry.key = key;
+    entry.nid = nid;
+    entry.pkgId = pkgId;
+    entry.pkgName = asString(object.value("PKGNAME")).left(kMaxTitleLength * 4);
+    entry.category = asString(object.value("category"));
+    entry.channel = asString(object.value("chanel"));
+    entry.icon = asString(object.value("icon"));
+    entry.postTime = static_cast<qint64>(object.value("postTime").toDouble(0));
+    entry.ongoing = asBool(object.value("ongoing"));
+
+    const auto previous = notifications.constFind(identity);
+    const bool isUpdate = previous != notifications.constEnd();
+    // An update of a notification that is already shown replaces it: it only pops up again
+    // when the text changed. Ongoing notifications (music player, VPN...) never pop up.
+    const bool showToast = !entry.ongoing && (!isUpdate || previous->msg != entry.msg);
+    entry.seq = isUpdate ? previous->seq : nextSeq++;
+
+    // A popup card needs the raw phone key (the actions are addressed with it).
+    Route route = router ? router() : Route::Tray;
+    if (route == Route::Popup && key.isEmpty())
+        route = Route::Tray;
+    entry.popup = showToast && route == Route::Popup;
+
+    if (showToast && route == Route::Tray && tray != nullptr) {
+        // The icon name comes from the phone: only a plain file inside the device icons
+        // folder is ever opened.
+        QString iconPath = Defs::safeIconFile(deviceId, entry.icon);
+        if (iconPath.isEmpty())
+            iconPath = Defs::safeIconFile(deviceId, entry.pkgId);
+        if (iconPath.isEmpty())
+            iconPath = ":/imgs/tray/tray_dark";
+        tray->showMessage(entry.pkgName.isEmpty() ? entry.pkgId : entry.pkgName, entry.msg,
+                          QIcon(iconPath));
+    }
+
+    notifications.insert(identity, entry);
+    if (notifications.size() > kMaxActiveNotifications) {
+        QString oldest;
+        qint64 oldestSeq = std::numeric_limits<qint64>::max();
+        for (auto it = notifications.constBegin(); it != notifications.constEnd(); ++it) {
+            if (it->seq < oldestSeq && it.key() != identity) {
+                oldestSeq = it->seq;
+                oldest = it.key();
             }
         }
-        qint64 sizeBits = out.toInt();
-        if(sizeBits == file.size() && file.size() > 0){
-            return;
-        }else{
-            file.remove();
-        }
+        if (!oldest.isEmpty())
+            notifications.remove(oldest);
     }
+    emit notificationPosted(entry, isUpdate);
+}
 
-    //load
-    QStringList params;
-    params << "-s" << id << "shell" << "run-as "+ Defs::KEY_PACKAGE_ID+" cat " + remotePath;
-    // qDebug() << "get icon";
-    p.start(config->adbPath(),params);
-    p.waitForFinished();
-    QByteArray  out = p.readAll();
-#ifdef Q_OS_WIN
-    out = out.replace("\r\n", "\n");
-#endif
+bool NotificationHelper::find(const QString &identity, Entry *out) const
+{
+    const auto it = notifications.constFind(identity);
+    if (it == notifications.constEnd())
+        return false;
+    if (out != nullptr)
+        *out = *it;
+    return true;
+}
 
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(out);
-        file.close();
-    } else {
-        // Manejar error de apertura de archivo
-    }
+QList<NotificationHelper::Entry> NotificationHelper::active() const
+{
+    return notifications.values();
+}
 
+void NotificationHelper::showInfo(const QString &title, const QString &text)
+{
+    if (tray != nullptr)
+        tray->showMessage(title, text, QSystemTrayIcon::Warning, 8000);
 }

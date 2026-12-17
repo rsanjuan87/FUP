@@ -2,16 +2,34 @@
 
 #include "devicesmanager.h"
 
+#include "pairing_auth.h"
+
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QRegularExpression>
 #include <QTimer>
 
 namespace {
 constexpr qint64 kMaxHeaderBytes = 64 * 1024;
-constexpr qint64 kMaxBodyBytes = 16 * 1024 * 1024;
+/// Largest body of any endpoint (the icon upload); see maxBodyFor().
+constexpr qint64 kMaxBodyBytes = 1024 * 1024;
+constexpr qint64 kMaxIconBodyBytes = 1024 * 1024;
+constexpr qint64 kMaxListBodyBytes = 512 * 1024;
+constexpr qint64 kMaxSmallBodyBytes = 16 * 1024;
 constexpr int kRequestTimeoutMs = 10000;
+constexpr int kMaxConnections = 16;
+
+/// Per-endpoint body limit, so a small request cannot make the server buffer a megabyte.
+qint64 maxBodyFor(const QString &path)
+{
+    if (path == QLatin1String("/launcher-icon"))
+        return kMaxIconBodyBytes;
+    if (path == QLatin1String("/notification") || path == QLatin1String("/launchers"))
+        return kMaxListBodyBytes;
+    return kMaxSmallBodyBytes;
+}
 
 bool isValidHeaderName(const QByteArray &name)
 {
@@ -38,15 +56,6 @@ bool isValidHeaderName(const QByteArray &name)
     }
 
     return true;
-}
-
-bool isSafePathComponent(const QString &value)
-{
-    return !value.isEmpty()
-            && value != "."
-            && value != ".."
-            && !value.contains('/')
-            && !value.contains('\\');
 }
 
 bool decodeBase64(const QString &value, QByteArray &decoded)
@@ -110,14 +119,15 @@ void HttpServer::setManager(DevicesManager *manager)
     devManager = manager;
 }
 
-void HttpServer::start()
+bool HttpServer::start()
 {
     if (!listen(QHostAddress::LocalHost, Defs::serverPort)) {
-        qDebug() << "Could not start the server";
-        throw "Could not start the server";
+        qWarning() << "Could not start the server:" << errorString();
+        return false;
     }
 
     qDebug() << "Server listening on localhost port " << Defs::serverPort;
+    return true;
 }
 
 void HttpServer::incomingConnection(qintptr socketDescriptor)
@@ -125,6 +135,16 @@ void HttpServer::incomingConnection(qintptr socketDescriptor)
     QTcpSocket *socket = new QTcpSocket(this);
     if (!socket->setSocketDescriptor(socketDescriptor)) {
         socket->deleteLater();
+        return;
+    }
+
+    // Bounded number of simultaneous connections: the extra ones get a quick 503.
+    if (clientStates.size() >= kMaxConnections) {
+        socket->write("HTTP/1.1 503 Service Unavailable\r\nX-FUP-Contract: 2\r\n"
+                      "Retry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        socket->disconnectFromHost();
+        connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        QTimer::singleShot(2000, socket, [socket]() { socket->abort(); });
         return;
     }
 
@@ -244,6 +264,18 @@ void HttpServer::readClient()
         headers.insert(key, QString::fromUtf8(line.mid(separator + 1)).trimmed());
     }
 
+    if (!Defs::isLocalHostHeader(headers.value("host"))) {
+        sendResponse(socket, "400 Bad Request", "Invalid Host header");
+        return;
+    }
+
+    // A browser page can reach localhost: any request that names an origin is refused, also
+    // preflights. The phone's client never sends one.
+    if (headers.contains("origin")) {
+        sendResponse(socket, "403 Forbidden", "Cross-origin requests are not allowed");
+        return;
+    }
+
     if (!headers.value("transfer-encoding").isEmpty()) {
         sendResponse(socket, "501 Not Implemented", "Transfer-Encoding is not supported");
         return;
@@ -262,16 +294,16 @@ void HttpServer::readClient()
             sendResponse(socket, "400 Bad Request", "Invalid Content-Length");
             return;
         }
-        if (contentLength > kMaxBodyBytes) {
-            sendResponse(socket, "413 Payload Too Large", "Request body is too large");
-            return;
-        }
     }
 
     const HttpMethod httpMethod = parseMethod(QString::fromLatin1(requestParts.at(0)));
     const QString path = QString::fromUtf8(requestParts.at(1));
     if (path.isEmpty() || !path.startsWith('/')) {
         sendResponse(socket, "400 Bad Request", "Invalid request target");
+        return;
+    }
+    if (contentLength > maxBodyFor(path)) {
+        sendResponse(socket, "413 Payload Too Large", "Request body is too large");
         return;
     }
 
@@ -347,7 +379,32 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
         return;
     }
 
+    bool authenticated = false;
+    if (!authorize(socket, dev, headers, &authenticated))
+        return;
+
     switch (endpoint) {
+    case EndPoints::hello: {
+        QJsonDocument document;
+        if (!parseJson(body, document) || !document.isObject()) {
+            sendResponse(socket, "400 Bad Request", "Malformed hello JSON");
+            return;
+        }
+        const QJsonObject hello = document.object();
+        dev->setPhoneHello(hello.value("contract").toInt(2),
+                           hello.value("appVersion").toString().left(64),
+                           hello.value("sdk").toInt(0),
+                           hello.value("capabilities").toObject());
+        QJsonObject reply;
+        reply.insert("contract", 2);
+        reply.insert("paired", authenticated);
+        // Without a listening WebSocket server the field is left out: the phone stays
+        // in "no command channel" mode.
+        if (devManager->wsPort() != 0)
+            reply.insert("wsPort", static_cast<int>(devManager->wsPort()));
+        sendJson(socket, "200 OK", QJsonDocument(reply).toJson(QJsonDocument::Compact));
+        return;
+    }
     case EndPoints::launchers: {
         qDebug() << "received launchers" << deviceId;
         QJsonDocument document;
@@ -364,21 +421,15 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
     case EndPoints::launcher_icon: {
         qDebug() << "received launcher icon" << deviceId;
         const QString pkgId = headers.value("pkgid");
-        if (!isSafePathComponent(pkgId)) {
+        if (!Defs::isSafePathComponent(pkgId)) {
             sendResponse(socket, "400 Bad Request", "Invalid package id");
             return;
         }
 
         bool originalSizeOk = false;
         const qint64 originalSize = headers.value("originalsize").toLongLong(&originalSizeOk);
-        if (!originalSizeOk || originalSize <= 0 || originalSize > kMaxBodyBytes) {
+        if (!originalSizeOk || originalSize <= 0 || originalSize > kMaxIconBodyBytes) {
             sendResponse(socket, "400 Bad Request", "Invalid originalSize");
-            return;
-        }
-
-        // A cached icon needs no upload, but this check happens after the body is complete.
-        if (dev->checkIcon(pkgId, static_cast<int>(originalSize))) {
-            sendResponse(socket, "204 No Content", "");
             return;
         }
 
@@ -388,7 +439,17 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
             return;
         }
 
-        dev->saveIcon(pkgId, decoded);
+        // The cache check compares the bytes, so it runs after the body is complete. An icon
+        // whose content changed but kept its size is stored again.
+        if (dev->checkIcon(pkgId, decoded)) {
+            sendResponse(socket, "204 No Content", "");
+            return;
+        }
+
+        if (!dev->saveIcon(pkgId, decoded)) {
+            sendResponse(socket, "500 Internal Server Error", "Could not store icon");
+            return;
+        }
         sendResponse(socket, "200 OK", "received");
         return;
     }
@@ -426,6 +487,59 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
     }
 }
 
+bool HttpServer::authorize(QTcpSocket *socket, Device *dev, const QMap<QString, QString> &headers,
+                           bool *authenticated)
+{
+    *authenticated = false;
+    const bool hasTokenHeader = headers.contains("x-fup-token");
+    const QString presented = headers.value("x-fup-token");
+    const bool v2Peer = headers.value("x-fup-contract").toInt() >= 2 || hasTokenHeader;
+    const Device::TokenCheck check = dev->checkToken(presented);
+
+    if (check == Device::TokenCheck::Ok) {
+        // A valid token is accepted even while failures are being counted, so noise from
+        // another app cannot lock the real phone out.
+        dev->markAuthenticated();
+        *authenticated = true;
+        return true;
+    }
+
+    if (dev->legacyWindowOpen()) {
+        // authMode=warn and a device that never authenticated: log and accept.
+        if (dev->shouldLogLegacyRequest())
+            qWarning() << "device" << dev->id() << "sent a request without a valid token"
+                       << "(accepted, authMode=warn)";
+        // A v2 phone that has no (or a stale) token gets it again; v1 phones are left alone.
+        if (v2Peer)
+            dev->sendPair(false);
+        else
+            dev->noteLegacyRequest();
+        return true;
+    }
+
+    const bool blocked = dev->authLimiter().recordFailure();
+    if (blocked) {
+        if (dev->authLimiter().takeWarning())
+            dev->warnTray(QStringLiteral("FUP"),
+                          QStringLiteral("Too many requests with a wrong pairing token from the phone."));
+        sendJson(socket, "429 Too Many Requests", "{\"error\":\"too_many_requests\"}",
+                 "Retry-After: 60\r\n");
+        return false;
+    }
+    dev->sendPair(false);
+    const char *reason = check == Device::TokenCheck::Missing ? "missing_token" : "bad_token";
+    sendJson(socket, "401 Unauthorized",
+             QByteArray("{\"error\":\"unauthorized\",\"reason\":\"") + reason + "\"}");
+    return false;
+}
+
+void HttpServer::sendJson(QTcpSocket *socket, const QString &status, const QByteArray &json,
+                          const QByteArray &additionalHeaders)
+{
+    sendResponseWithHeaders(socket, status, QString::fromUtf8(json), additionalHeaders,
+                            "application/json");
+}
+
 void HttpServer::sendResponse(QTcpSocket *socket, const QString &status, const QString &body)
 {
     sendResponseWithHeaders(socket, status, body, QByteArray());
@@ -434,7 +548,8 @@ void HttpServer::sendResponse(QTcpSocket *socket, const QString &status, const Q
 void HttpServer::sendResponseWithHeaders(QTcpSocket *socket,
                                          const QString &status,
                                          const QString &body,
-                                         const QByteArray &additionalHeaders)
+                                         const QByteArray &additionalHeaders,
+                                         const QByteArray &contentType)
 {
     auto stateIt = clientStates.find(socket);
     if (stateIt == clientStates.end() || stateIt->responded) {
@@ -448,7 +563,8 @@ void HttpServer::sendResponseWithHeaders(QTcpSocket *socket,
     const QByteArray bodyBytes = body.toUtf8();
     const bool noContent = status.startsWith("204 ");
     QByteArray response = "HTTP/1.1 " + status.toUtf8() + "\r\n";
-    response += "Content-Type: text/plain\r\n";
+    response += "Content-Type: " + contentType + "\r\n";
+    response += "X-FUP-Contract: 2\r\n";
     if (!additionalHeaders.isEmpty()) {
         response += additionalHeaders;
     }
@@ -494,5 +610,7 @@ EndPoints HttpServer::parseEndPoint(const QString &pathString)
         return EndPoints::launcher_icon;
     if (pathString == "/notification")
         return EndPoints::notification;
+    if (pathString == "/hello")
+        return EndPoints::hello;
     return EndPoints::unknown;
 }
