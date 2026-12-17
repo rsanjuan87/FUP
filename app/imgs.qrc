@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/">
+        <file>tools_manifest.json</file>
         <file alias="tray_dark">imgs/tray/tray_dark.png</file>
         <file alias="tray_light">imgs/tray/tray_light.png</file>
         <file alias="icon">imgs/icon.png</file>

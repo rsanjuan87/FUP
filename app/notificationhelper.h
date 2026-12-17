@@ -38,13 +38,16 @@ public:
         QString icon;       ///< Icon file name sent by the phone (not a path).
         qint64 postTime = 0;
         bool ongoing = false;
+        bool persistent = false;
+        bool silent = false;
         bool popup = false; ///< Routed to the popup card (the tray message was not shown).
+        bool native = false; ///< Routed to the macOS Notification Center (new or changed text).
         QList<Action> actions;
         qint64 seq = 0;     ///< Insertion order, used to bound the memory.
     };
 
     /// Where a new notification goes. Decided by the device when the notification arrives.
-    enum class Route { Popup, Tray, Silent };
+    enum class Route { Popup, Tray, Native, Silent };
     using Router = std::function<Route()>;
     void setRouter(Router value) { router = std::move(value); }
 

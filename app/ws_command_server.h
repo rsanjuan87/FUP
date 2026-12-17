@@ -23,7 +23,8 @@ class QWebSocketServer;
 ///  - One live connection per device. Protocol pings every 20 s, closed after 2 missed pongs.
 ///  - Desktop to phone: notification_action, dismiss, call_answer, call_reject, call_hangup,
 ///    each with an `id`; the phone answers {"type":"result","id","ok","error?","detail?"}.
-///  - Phone to desktop events: call_state.
+///  - Phone to desktop: events call_state, and the request launch_on_display {package,
+///    activity, displayId} (FUP Desktop shell; answered with a result).
 class WsCommandServer : public QObject
 {
     Q_OBJECT

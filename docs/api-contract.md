@@ -5,9 +5,10 @@ Rationale, alternatives and the rollout order live in
 [decisions_contract_v2.md](decisions_contract_v2.md). Sections marked `[v1]`
 describe behavior that is older and stays valid. Sections marked `[v2]` are
 the v2 additions; the text was aligned with the desktop (`app/server.cpp`,
-`app/ws_command_server.cpp`, `app/pairing_auth.cpp`, `app/Device.cpp`) and the
-Android code (`Pairing.kt`, `Handshake.kt`, `CommandSocket.kt`,
-`CommandDispatcher.kt`, `CallMonitor.kt`, `BroadcastReceiver.kt`). What was only
+`app/ws_command_server.cpp`, `app/pairing_auth.cpp`, `app/Device.cpp`,
+`app/Defs.cpp`) and the Android code (`Pairing.kt`, `Handshake.kt`,
+`CommandSocket.kt`, `CommandDispatcher.kt`, `CallMonitor.kt`,
+`BroadcastReceiver.kt`, `MsgHelper.kt`, `FeedBack.kt`, `desktop/DesktopLauncher.kt`). What was only
 read, not run, is listed at the end of the decisions document.
 
 ## Overview
@@ -25,6 +26,10 @@ v2 adds, without removing anything from v1:
 3. A persistent WebSocket channel (port `44334`, also through `adb reverse`)
    for desktop-to-phone commands and for call events.
 4. Phone call events and commands.
+5. Additive items of 1.1.0 that did not change the contract number: the
+   `POST /wallpaper` endpoint, and the WebSocket request `launch_on_display`
+   (phone to desktop). The desktop reads the identity of a phone (name, brand,
+   model) over `adb`, not over this contract; see "Device identity".
 
 ## Versioning and compatibility [v2]
 
@@ -395,6 +400,58 @@ the same bytes is already cached, otherwise it stores the uploaded icon.
 
 Icons and the launcher list **stay on HTTP** in v2.
 
+### POST /wallpaper [v2, additive]
+
+Upload the phone's wallpaper, which the desktop shows inside the device icon
+(device cards and the Home window). Android sends it after every
+`/hello` that ends in `PAIRED` or `LEGACY`, so the desktop learns it on each
+connect. A v1 desktop answers `404` (unknown route) and Android ignores the
+failure.
+
+**Headers**:
+- `deviceId` — required, as for every POST.
+- `originalSize` — the Android client sends the decoded JPEG size in bytes, but
+  the desktop does **not** read or validate it (unlike `/launcher-icon`).
+- `Content-Type` — Android sends `image/jpeg`. The desktop ignores it: the body
+  is always Base64 text.
+
+**Request body** (max 1 MB, checked against `Content-Length`): Base64 of the
+image bytes, standard alphabet, strict (length a multiple of 4, `=` padding only
+at the end, no line breaks; the Android client uses `NO_WRAP`). The decoded
+bytes must also be 1 MiB or less, so with the 1 MB body limit the image is at
+most about 768 KB. The desktop accepts any image format Qt can decode; Android
+sends a JPEG scaled to 800 px on its long side at quality 80.
+
+**Responses**:
+- `200 OK` with body `received` — stored (new image or different bytes).
+- `204 No Content` — the stored wallpaper has the same bytes; nothing changes.
+
+**Errors**:
+- `400 Bad Request` — `Malformed wallpaper body` (empty, not valid Base64 or
+  decoded size over 1 MiB) or `Invalid wallpaper image` (Qt cannot decode it as
+  an image, or the file could not be written).
+- `401 Unauthorized` — v2: missing or wrong token.
+- `404 Not Found` — Unknown device.
+- `413 Payload Too Large` — Body over 1 MB.
+- `429 Too Many Requests` — v2: too many authentication failures.
+
+Storage and effects on the desktop: the bytes are written atomically to
+`<cache>/org.santech.fup/<deviceId>/wallpaper.jpg` (whatever the image format;
+see `Defs::localWallpaperPath`; the folder is owner-only), and the desktop
+redraws the device card and the Home window of that device. Forgetting the
+device deletes the file.
+
+Android behavior (`MsgHelper.syncWallpaper`): runs after every accepted
+`/hello`, scales the wallpaper and uploads it only when its hash differs from
+the last upload accepted in this process (the hash is kept in memory, so a new
+process uploads again, and the desktop then answers `204`); a `200` or `204`
+counts as sent. It needs `READ_EXTERNAL_STORAGE` / `READ_MEDIA_IMAGES`, which the desktop
+grants with `pm grant` on connect. The Android client drops images over
+1 048 576 **raw** bytes, but the HTTP body is Base64 (4/3 larger), so a JPEG
+between about 768 KB and 1 MB reaches the desktop as a body over 1 MB and gets
+`413`. At 800 px and quality 80 this is not expected in practice; a failed
+upload is tried again after the next `/hello`.
+
 ### POST /notifStatus [v1]
 
 Report Android notification permission status to the desktop.
@@ -532,6 +589,52 @@ app), `timeout` (no `result` after 5 seconds, 3 seconds for call commands),
 The desktop shows the failure to the user. When the WebSocket is down it
 disables the actions in its UI; it does not queue commands.
 
+### launch_on_display (phone to desktop) [v2, additive]
+
+FUP Desktop (the shell the phone app draws on a scrcpy virtual display) cannot
+start activities on a display that the shell user created, so it asks the
+desktop to do it. This is the only **request** that goes from the phone to the
+desktop; the desktop runs
+`adb -s <serial> shell am start --display <displayId> -n <package>/<activity>`.
+
+```json
+{"v":2,"type":"launch_on_display","id":"p-123456789","package":"com.example.app","activity":"com.example.app.MainActivity","displayId":7}
+```
+
+| Field | Rule |
+|-------|------|
+| `package` | Package id: dotted name, each part `[A-Za-z][A-Za-z0-9_]*`, at least two parts (the same check as every package id on the desktop). |
+| `activity` | Class name, absolute (`com.example.app.MainActivity`) or relative to the package (`.MainActivity`); at most 200 characters, parts `[A-Za-z_][A-Za-z0-9_]*` separated by `.` or `$`. |
+| `displayId` | Integer greater than 0. A missing or non-integer value counts as `-1`. |
+| `id` | Optional string. The desktop answers only when it is present (the Android client always sends `p-<nanoTime>`). |
+
+The message is valid only after the `hello` handshake; before it the desktop
+closes the socket with `4400`.
+
+Reply (only when `id` is a string), same `result` shape as the commands but
+without `detail`:
+
+```json
+{"v":2,"type":"result","id":"p-123456789","ok":true}
+{"v":2,"type":"result","id":"p-123456789","ok":false,"error":"bad_display"}
+```
+
+The desktop checks, in this order, and answers with the first failing one:
+
+| `error` | When |
+|---------|------|
+| `no_desktop` | The device has no FUP Desktop window running (no scrcpy process for the virtual desktop, or it is not running). |
+| `bad_display` | `displayId` is not greater than 0, or it is not the display id that scrcpy reported for **this device's own** FUP Desktop window. The desktop never starts activities on other displays. |
+| `bad_request` | `package` or `activity` fails the checks above. |
+
+`ok:true` means only that the `adb` command was started: the desktop does not
+wait for it or read its output, so a missing or non-exported activity is not
+reported. The Android client does not use the reply: by reading
+`CommandSocket.kt` (not run), it treats the `result` as an unknown command and
+answers `result {ok:false, error:"unsupported"}`
+with the same `id`; the desktop drops that answer because it has no pending
+command with that id).
+
 ### Call events (phone to desktop)
 
 ```json
@@ -575,6 +678,14 @@ adb -s <serial> shell pm grant org.santech.fup android.permission.READ_CONTACTS
 adb -s <serial> shell pm grant org.santech.fup android.permission.ANSWER_PHONE_CALLS
 ```
 
+On every connect (`Device::connectDevice`, before the `pair` broadcast) the
+desktop also runs these grants by itself, in one `adb shell` call, together with
+`POST_NOTIFICATIONS`, `READ_EXTERNAL_STORAGE` and `READ_MEDIA_IMAGES` (for the
+wallpaper), `cmd notification allow_listener
+org.santech.fup/org.santech.fup.NotificationService` and
+`cmd deviceidle whitelist +org.santech.fup`. Failures are ignored (some ROMs
+refuse a grant), so the "Call permissions" dialog remains the fallback.
+
 Each is optional: without `READ_PHONE_STATE` no events; without `READ_CALL_LOG`
 no number; without `READ_CONTACTS` no name; without `ANSWER_PHONE_CALLS`
 commands return `permission_denied`. Android reports the current state in
@@ -617,6 +728,24 @@ requests without `Origin` return `204 No Content` (no CORS headers, see above).
 These routes are intended for diagnostics; the Android client uses the POST
 endpoints above.
 
+## Device identity (no endpoint)
+
+The contract has **no endpoint or message that carries the name, brand or model
+of the phone**. The desktop reads them itself over `adb` every time the device
+connects (`Device::refreshIdentity`): one `adb -s <serial> shell` call that
+prints `settings get global device_name` and the properties
+`ro.product.manufacturer`, `ro.product.brand`, `ro.product.model` and
+`ro.product.marketname` (falling back to `ro.product.vendor.marketname` and
+`ro.config.marketing_name`). The value `null` counts as empty. A failed call
+leaves the previous identity unchanged.
+
+The desktop uses it to pick the shown name (a name the user typed, then the
+phone's `device_name`, then the model, then the serial), to look up the brand
+logo, and to name the native launcher folder. `POST /hello` does not repeat it:
+its `appVersion` and `sdk` fields are parsed and then ignored by the desktop,
+which does not show them. The device is always addressed by its adb serial (the
+`deviceId` header).
+
 ## Port Forwarding Setup
 
 ```bash
@@ -636,8 +765,9 @@ restarts. The desktop re-creates both on every device connect.
 
 - Request headers are limited to 64 KiB (`431` above that).
 - Request bodies are limited **per endpoint** (checked against `Content-Length`):
-  `/launcher-icon` 1 MB, `/notification` and `/launchers` 512 KB, every other
-  route (`/hello`, `/notifStatus`) 16 KB. Above the limit: `413`.
+  `/launcher-icon` and `/wallpaper` 1 MB, `/notification` and `/launchers`
+  512 KB, every other route (`/hello`, `/notifStatus`) 16 KB. Above the limit:
+  `413`.
 - An incomplete request times out after 10 seconds.
 - At most 16 simultaneous HTTP connections; the extra ones get `503 Service
   Unavailable` with `Retry-After: 1` and are closed.

@@ -35,9 +35,34 @@ bool Application::parseLaunchUrl(const QUrl &url, QString *deviceId, QString *pk
     return true;
 }
 
+bool Application::parseHomeUrl(const QUrl &url, QString *deviceId)
+{
+    if (!url.isValid() || url.scheme().compare(Defs::UrlScheme, Qt::CaseInsensitive) != 0
+        || url.host().compare(Defs::UrlHostHome, Qt::CaseInsensitive) != 0)
+        return false;
+    const QString device = QUrlQuery(url).queryItemValue("device", QUrl::FullyDecoded);
+    if (device.isEmpty() || device.size() > 256)
+        return false;
+    for (const QChar c : device) {
+        if (c.unicode() < 0x20 || c.unicode() == 0x7f)
+            return false;
+    }
+    *deviceId = device;
+    return true;
+}
+
 bool Application::handleLaunchUrl(const QUrl &url)
 {
     QString deviceId, pkgId;
+    if (parseHomeUrl(url, &deviceId)) {
+        if (lastHomeRequest.isValid() && lastHomeRequest.elapsed() < 1000) {
+            qWarning() << "fup:// home ignored: too many requests";
+            return false;
+        }
+        lastHomeRequest.start();
+        emit homeRequested(deviceId);
+        return true;
+    }
     if (!parseLaunchUrl(url, &deviceId, &pkgId)) {
         qWarning() << "ignoring unsupported open request" << url.scheme();
         return false;

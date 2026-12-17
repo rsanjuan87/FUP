@@ -10,6 +10,19 @@
 #   QT_PREFIX          Qt 5 prefix (default /opt/homebrew/opt/qt@5)
 #   FUP_BUNDLE_PREFIX  bundle id prefix passed to qmake (default org.santech)
 #   FUP_MAKE_DMG=1     also create FUP.dmg in OUT_DIR
+#   FUP_SIGN_IDENTITY  codesign identity (default "-" for ad-hoc signing)
+#   FUP_SKIP_TOOLS_CHECK=1    skip the check of app/tools_manifest.json (see below)
+#   FUP_TOOLS_CHECK_URLS=1    also HEAD every URL of that manifest (needs network and a
+#                             published release; use it right before shipping)
+#
+# adb and scrcpy are NOT bundled: FUP downloads adb (Google platform-tools), the scrcpy
+# client and the scrcpy-server (our fork, rsanjuan87/scrcpy) on first run, using
+# app/tools_manifest.json, which is embedded in the binary as a Qt resource. So this
+# script needs neither Homebrew's scrcpy nor adb, and it checks that
+#   - app/tools_manifest.json is valid and lists every tool for this Mac's architecture
+#   - app/imgs.qrc embeds it
+#   - the bundle contains no adb, scrcpy or scrcpy-server binary
+# See docs/tools_release.md.
 #
 # Writes only inside OUT_DIR / BUILD_DIR. Never opens the app, never runs
 # lsregister (that would register the fup:// handler to a scratch path).
@@ -33,6 +46,68 @@ BUILD="${2:-$OUT/build}"
 mkdir -p "$BUILD"
 BUILD="$(cd "$BUILD" && pwd)"
 case "$BUILD" in "$REPO"/app|"$REPO"/app/*) echo "do not build inside app/" >&2; exit 1;; esac
+
+echo "== tools manifest (app/tools_manifest.json)"
+if [ "${FUP_SKIP_TOOLS_CHECK:-0}" = 1 ]; then
+  echo "skipped (FUP_SKIP_TOOLS_CHECK=1)"
+else
+  case "$(uname -m)" in arm64) TOOLS_KEY=macos-arm64;; *) TOOLS_KEY=macos-x64;; esac
+  python3 -I - "$REPO/app/tools_manifest.json" "$TOOLS_KEY" "${FUP_TOOLS_CHECK_URLS:-0}" <<'PY' || { echo "tools manifest check failed (FUP_SKIP_TOOLS_CHECK=1 to skip)" >&2; exit 1; }
+import json, re, sys, urllib.request
+path, key, check_urls = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+try:
+    m = json.load(open(path))
+except Exception as e:
+    sys.exit("cannot read %s: %s" % (path, e))
+errs, urls = [], []
+if m.get("schema") != 1:
+    errs.append("schema must be 1")
+if not re.match(r"^fup-tools-\d+(\.\d+)+$", str(m.get("release", ""))):
+    errs.append("release must look like fup-tools-X.Y.Z")
+t = m.get("tools", {})
+def entry(e, what):
+    for f in ("url", "sha256", "archive", "binary"):
+        if not e.get(f):
+            errs.append("%s: missing %s" % (what, f))
+    if not re.match(r"^[0-9a-f]{64}$", e.get("sha256", "")):
+        errs.append("%s: sha256 is not 64 hex chars" % what)
+    if not str(e.get("url", "")).startswith("https://"):
+        errs.append("%s: url must be https" % what)
+    urls.append(e.get("url"))
+for name in ("adb", "scrcpy"):
+    plats = t.get(name, {}).get("platforms", {})
+    if key not in plats:
+        errs.append("%s has no entry for %s" % (name, key))
+    else:
+        entry(plats[key], "%s/%s" % (name, key))
+srv = t.get("scrcpy-server")
+if not srv:
+    errs.append("scrcpy-server missing")
+else:
+    entry(srv, "scrcpy-server")
+    if srv.get("version") != t.get("scrcpy", {}).get("version"):
+        errs.append("scrcpy and scrcpy-server versions differ (the client refuses a different server)")
+if errs:
+    sys.exit("\n".join(errs))
+if check_urls:
+    for u in sorted(set(urls)):
+        ok = False
+        for method, hdr in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(u, method=method, headers=hdr), timeout=30) as r:
+                    ok = r.status in (200, 206)
+            except Exception:
+                pass
+            if ok:
+                break
+        print(("OK   " if ok else "FAIL ") + u)
+        if not ok:
+            sys.exit("URL does not answer: " + u)
+print("manifest OK: release %s, scrcpy %s, platform %s" % (m["release"], t["scrcpy"]["version"], key))
+PY
+  grep -q 'tools_manifest.json' "$REPO/app/imgs.qrc" \
+    || echo "warning: app/imgs.qrc does not embed tools_manifest.json (the app would start without a manifest)" >&2
+fi
 
 echo "== build ($BUILD)"
 ( cd "$BUILD"
@@ -201,8 +276,15 @@ while IFS= read -r f; do check_bin "$f"; done < <(find "$APP/Contents/PlugIns" -
 while IFS= read -r f; do check_bin "$f"; done < <(find "$APP/Contents/Frameworks" -type f -perm -u+x -not -name '*.plist')
 [ "$bad" = 0 ] && echo "otool: no /opt/homebrew or other external references" || { echo "otool: external references found" >&2; exit 1; }
 
-echo "== ad-hoc codesign"
-codesign --force --deep --sign - "$APP"
+echo "== no downloaded tools inside the bundle"
+if find "$APP" \( -name adb -o -name scrcpy -o -name scrcpy-server -o -name 'scrcpy-*' -o -name fastboot \) | grep .; then
+  echo "adb/scrcpy must be downloaded at first run, not bundled" >&2; exit 1
+fi
+echo "ok: none"
+
+SIGN_IDENTITY="${FUP_SIGN_IDENTITY:--}"
+echo "== codesign (${SIGN_IDENTITY})"
+codesign --force --deep --sign "$SIGN_IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 echo "codesign verify OK"
 

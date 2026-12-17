@@ -13,7 +13,7 @@ namespace popup_style {
 
 enum class Role { Answer, Reject, HangUp };
 enum class Corner { TopRight, BottomRight, TopLeft, BottomLeft };
-enum class Glyph { Close, More, Send, Answer, Reject, HangUp, Listen, Phone, Alert };
+enum class Glyph { Close, More, Send, Answer, Reject, HangUp, Listen, Phone, Alert, Check, Link };
 
 constexpr int kCardWidth = 360;
 constexpr int kCardRadius = 10;

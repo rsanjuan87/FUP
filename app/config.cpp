@@ -7,10 +7,13 @@
 #include <QUrl>
 #include <QtWidgets/qapplication.h>
 #include "pairing_auth.h"
+#include "tools_manager.h"
 
 QString Config::adbDefaultPath = "adb";
 QString Config::scrcpyDefaultPath = "scrcpy";
 QString Config::scrcpyServerDefaultPath = "";
+const QString Config::defaultToolsManifestUrl = QStringLiteral(
+    "https://github.com/rsanjuan87/scrcpy/releases/latest/download/tools_manifest.json");
 
 
 AppConfig::AppConfig(QObject *){}
@@ -48,38 +51,25 @@ Config::Config(QObject *parent) : QObject(parent)
     load();
 }
 
-static QString resolveExecutable(const QString &name) {
-    if (name.isEmpty() || QFileInfo(name).isAbsolute()) {
-        return name;
-    }
-    QString found = QStandardPaths::findExecutable(name);
-    if (found.isEmpty()) {
-        // An app opened from Finder or the dock has a minimal PATH: try the usual tool folders.
-        found = QStandardPaths::findExecutable(
-            name, QStringList() << "/opt/homebrew/bin" << "/usr/local/bin" << "/usr/bin");
-    }
-    return found.isEmpty() ? name : found;
-}
-
+// Resolution order for the three tools (see ToolsManager::resolve): the managed install made by
+// the wizard, then the custom path the user set (a stored value without the "!" prefix), then
+// the system install found in PATH and the usual tool folders.
 QString Config::adbPath(bool forRun) {
-    if(_adbPath.startsWith("!") && forRun){
-        return resolveExecutable(adbDefaultPath);
-    }
-    return _adbPath;
+    if (!forRun)
+        return _adbPath;
+    return ToolsManager::instance().resolve(ToolsManager::Adb, _adbPath);
 }
 
 QString Config::scrcpyPath(bool forRun) {
-    if(_scrcpyPath.startsWith("!") && forRun) {
-        return resolveExecutable(scrcpyDefaultPath);
-    }
-    return _scrcpyPath;
+    if (!forRun)
+        return _scrcpyPath;
+    return ToolsManager::instance().resolve(ToolsManager::Scrcpy, _scrcpyPath);
 }
 
 QString Config::scrcpyServerPath(bool forRun) {
-    if(_scrpcyServerPath.startsWith("!") && forRun){
-        return scrcpyServerDefaultPath ;
-    }
-    return _scrpcyServerPath;
+    if (!forRun)
+        return _scrpcyServerPath;
+    return ToolsManager::instance().resolve(ToolsManager::ScrcpyServer, _scrpcyServerPath);
 }
 
 QString Config::customScreenSize(bool forRun){
@@ -259,6 +249,123 @@ void Config::setScreenSize4Pkg(QString devId, QString size, QString pkgId) {
         save();
 }
 
+QVariant Config::deviceSetting(const QString &devId, const QString &name, const QVariant &defaultValue) {
+    if (devId.isEmpty())
+        return defaultValue;
+    return readSetting("deviceSettings/" + settingsKey(devId) + "/" + name, defaultValue);
+}
+
+void Config::setDeviceSetting(const QString &devId, const QString &name, const QVariant &value) {
+    if (devId.isEmpty())
+        return;
+    const QString key = "deviceSettings/" + settingsKey(devId) + "/" + name;
+    if (!value.isValid() || (value.type() == QVariant::String && value.toString().isEmpty())) {
+        prepareSettingsFile();
+        QSettings set(::settingsFilePath(), QSettings::IniFormat);
+        set.remove(key);
+        set.sync();
+        restrictSettingsFile();
+        return;
+    }
+    writeSetting(key, value);
+}
+
+void Config::clearDeviceSettings(const QString &devId) {
+    if (devId.isEmpty())
+        return;
+    prepareSettingsFile();
+    QSettings set(::settingsFilePath(), QSettings::IniFormat);
+    set.remove("deviceSettings/" + settingsKey(devId));
+    set.sync();
+    restrictSettingsFile();
+}
+
+QString Config::ownScreenSize(const QString &devId, const QString &pkgId) {
+    DevConfig *dev = devs.value(devId, nullptr);
+    if (!dev)
+        return QString();
+    if (pkgId.isEmpty())
+        return dev->screenSize(false);
+    AppConfig *app = dev->apps.value(pkgId, nullptr);
+    return app ? app->screenSize(false) : QString();
+}
+
+QMap<QString, QString> Config::appScreenSizes(const QString &devId) {
+    QMap<QString, QString> out;
+    DevConfig *dev = devs.value(devId, nullptr);
+    if (!dev)
+        return out;
+    for (auto it = dev->apps.constBegin(); it != dev->apps.constEnd(); ++it) {
+        const QString size = it.value()->screenSize(false);
+        if (!size.isEmpty())
+            out.insert(it.key(), size);
+    }
+    return out;
+}
+
+void Config::removeScreenSize4Pkg(const QString &devId, const QString &pkgId) {
+    DevConfig *dev = devs.value(devId, nullptr);
+    if (!dev)
+        return;
+    if (pkgId.isEmpty()) {
+        if (dev->screenSize(false).isEmpty())
+            return;
+        dev->screenSize(QString());
+    } else {
+        AppConfig *app = dev->apps.take(pkgId);
+        if (!app)
+            return;
+        delete app;
+        // save() only rewrites existing keys: drop the group of the removed app from the file.
+        prepareSettingsFile();
+        QSettings set(::settingsFilePath(), QSettings::IniFormat);
+        set.remove("devices/" + devId + "/apps/" + pkgId);
+        set.sync();
+    }
+    save();
+}
+
+QString Config::videoCodec(const QString &devId) {
+    const QString v = deviceSetting(devId, "videoCodec").toString();
+    return (v == "h264" || v == "h265" || v == "av1") ? v : _videoCodec;
+}
+
+QString Config::renderMode(const QString &devId) {
+    const QString v = deviceSetting(devId, "renderMode").toString();
+    return (v == "scale" || v == "center" || v == "force") ? v : _renderMode;
+}
+
+bool Config::flexDisplay(const QString &devId) {
+    const QVariant v = deviceSetting(devId, "flexDisplay");
+    return v.isValid() ? v.toBool() : _flexDisplay;
+}
+
+bool Config::audioEnabled(const QString &devId) {
+    const QString v = deviceSetting(devId, "audio").toString();
+    if (v == "on")
+        return true;
+    if (v == "off")
+        return false;
+    return !coherenceMode;
+}
+
+bool Config::notificationsEnabled(const QString &devId) {
+    return deviceSetting(devId, "notifications", true).toBool();
+}
+
+bool Config::callsEnabled(const QString &devId) {
+    return deviceSetting(devId, "calls", true).toBool();
+}
+
+bool Config::autoReconnect(const QString &devId) {
+    return deviceSetting(devId, "autoReconnect", true).toBool();
+}
+
+int Config::displayDpi(const QString &devId, const QString &mode) {
+    const int dpi = deviceSetting(devId, "dpi." + mode, 0).toInt();
+    return (dpi >= 72 && dpi <= 640) ? dpi : 0;
+}
+
 QString Config::pairingToken(const QString &serial) {
     if (serial.isEmpty())
         return QString();
@@ -337,17 +444,63 @@ void Config::setUrlLaunchApproved(const QString &deviceId, const QString &pkgId)
     restrictSettingsFile();
 }
 
-QVariant Config::uiSetting(const QString &key, const QVariant &defaultValue) {
-    QSettings set(settingsFilePath(), QSettings::IniFormat);
+QString Config::settingsFilePath() {
+    return ::settingsFilePath();
+}
+
+QVariant Config::readSetting(const QString &key, const QVariant &defaultValue) {
+    QSettings set(::settingsFilePath(), QSettings::IniFormat);
     return set.value(key, defaultValue);
 }
 
-void Config::setUiSetting(const QString &key, const QVariant &value) {
+void Config::writeSetting(const QString &key, const QVariant &value) {
     prepareSettingsFile();
-    QSettings set(settingsFilePath(), QSettings::IniFormat);
+    QSettings set(::settingsFilePath(), QSettings::IniFormat);
     set.setValue(key, value);
     set.sync();
     restrictSettingsFile();
+}
+
+QVariant Config::uiSetting(const QString &key, const QVariant &defaultValue) {
+    return readSetting(key, defaultValue);
+}
+
+QString Config::notificationStyle() {
+#ifdef Q_OS_MACOS
+    const QString defaultStyle = QStringLiteral("system");
+#else
+    const QString defaultStyle = QStringLiteral("popup");
+#endif
+    return uiSetting(QStringLiteral("ui/notificationStyle"), defaultStyle).toString();
+}
+
+void Config::setUiSetting(const QString &key, const QVariant &value) {
+    writeSetting(key, value);
+}
+
+bool Config::checkUpdates() {
+    return readSetting("tools/checkUpdates", true).toBool();
+}
+
+void Config::setCheckUpdates(bool v) {
+    writeSetting("tools/checkUpdates", v);
+}
+
+QString Config::toolsManifestUrl() {
+    const QString url = readSetting("tools/manifestUrl").toString().trimmed();
+    return url.isEmpty() ? defaultToolsManifestUrl : url;
+}
+
+void Config::setToolsManifestUrl(const QString &url) {
+    writeSetting("tools/manifestUrl", url.trimmed());
+}
+
+bool Config::onboardingDone() {
+    return readSetting("tools/onboardingDone", false).toBool();
+}
+
+void Config::setOnboardingDone(bool v) {
+    writeSetting("tools/onboardingDone", v);
 }
 
 QString Config::uiSerialKey(const QString &serial) {

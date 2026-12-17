@@ -41,6 +41,7 @@ int Defs::wsPort = 44334;
 
 QString Defs::UrlScheme = "fup";
 QString Defs::UrlHostLaunch = "launch";
+QString Defs::UrlHostHome = "home";
 
 QString Defs::getPackagesKey(){return Defs::actionHeader(Defs::KEY_GET_PACKAGES);};
 
@@ -48,6 +49,10 @@ QString Defs::actionHeader(QString action){return "echo \""+action+"\" &&";}
 
 QString Defs::localIconsPath(const QString id){
     return localPath(id)+"/icons/";
+}
+
+QString Defs::localWallpaperPath(const QString id){
+    return localPath(id)+"/wallpaper.jpg";
 }
 
 QString Defs::sanitizeDeviceId(const QString &id){

@@ -69,7 +69,8 @@ QString DeviceStatusWidget::trayLine(Device *device)
 
 DeviceStatusWidget::DeviceStatusWidget(QWidget *parent) : QWidget(parent)
 {
-    setFixedHeight(28);
+    // 28 px is the minimum; the strip grows with a larger system font.
+    setMinimumHeight(28);
     auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(6, 0, 6, 0);
     layout->setSpacing(6);
@@ -78,6 +79,7 @@ DeviceStatusWidget::DeviceStatusWidget(QWidget *parent) : QWidget(parent)
     iconLabel->setScaledContents(true);
     textLabel = new QLabel(this);
     textLabel->setTextFormat(Qt::PlainText);
+    textLabel->setMinimumWidth(0);
     actionButton = new QPushButton(this);
     actionButton->setFocusPolicy(Qt::TabFocus);
     layout->addWidget(iconLabel);

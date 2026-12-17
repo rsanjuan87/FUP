@@ -31,6 +31,7 @@ enum class EndPoints{
     notifStatus,
     launchers,
     launcher_icon,
+    wallpaper,
     notification,
     hello,
     unknown

@@ -31,7 +31,11 @@ void AppAdder::processStrJson(QString str){
 
     const QList<QMap<QString, QString>> map = convertirJsonAListaDeMapas(str);
     for (const QMap<QString, QString> &it : map) {
-        LauncherInfo* info = new LauncherInfo(it["LAUNCHER_PKG"], it["LAUNCHER_ACTY"],
+        const QString packageName = it.value("LAUNCHER_PKG");
+        // FUP's companion app is a service/helper; it must never appear in the desktop app grid.
+        if (packageName == Defs::KEY_PACKAGE_ID)
+            continue;
+        LauncherInfo* info = new LauncherInfo(packageName, it["LAUNCHER_ACTY"],
                                               it["LAUNCHER_LABEL"]);
         launchers.insert(info);
         emit addLauncher(info);

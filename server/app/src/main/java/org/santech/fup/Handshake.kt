@@ -101,11 +101,19 @@ object Handshake {
                 // attempt is not reset here: only a hello_ack on the socket does that.
                 CommandSocket.start(context, reply.wsPort)
                 MsgHelper.resendLaunchersIfDue(context)
+                FeedBack.io.execute {
+                    MsgHelper.syncLaunchers(context)
+                    MsgHelper.syncWallpaper(context)
+                }
             }
             PairState.LEGACY -> {
                 resetBackoff()
                 CommandSocket.stop()
                 MsgHelper.resendLaunchersIfDue(context)
+                FeedBack.io.execute {
+                    MsgHelper.syncLaunchers(context)
+                    MsgHelper.syncWallpaper(context)
+                }
             }
             // No token: nothing to retry until a pair/connect broadcast; the banner shows.
             else -> if (Pairing.token() != null) scheduleRetry(context)

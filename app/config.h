@@ -155,6 +155,35 @@ public:
 
     void setScreenSize4Pkg(QString devId, QString size, QString pkgId="");
 
+    // --- Per-device settings (Control center). Overrides live in the `[deviceSettings]` group of
+    // the same file, key `<percent-encoded serial>/<name>`; a missing key means "use the global
+    // value". Names in use: videoCodec, renderMode, flexDisplay, audio ("on"|"off"),
+    // notifications, calls, autoReconnect, dpi.default, dpi.main, dpi.desktop.
+    // The sizes themselves stay in [devices]/<serial> (screenSize4Pkg).
+    QVariant deviceSetting(const QString &devId, const QString &name, const QVariant &defaultValue = QVariant());
+    /// An invalid or empty-string value removes the override.
+    void setDeviceSetting(const QString &devId, const QString &name, const QVariant &value);
+    /// Drops every override of the device (not the sizes, not the pairing).
+    void clearDeviceSettings(const QString &devId);
+    /// Stored size for the device ("" pkgId) or for a mode / package, empty when none.
+    /// Unlike screenSize4Pkg() it never falls back to the device size.
+    QString ownScreenSize(const QString &devId, const QString &pkgId = QString());
+    /// Package (or mode) id -> size of every per-app override of the device.
+    QMap<QString, QString> appScreenSizes(const QString &devId);
+    void removeScreenSize4Pkg(const QString &devId, const QString &pkgId = QString());
+
+    /// Effective values: the per-device override when set, else the global one.
+    QString videoCodec(const QString &devId);
+    QString renderMode(const QString &devId);
+    bool flexDisplay(const QString &devId);
+    /// Sound of the app windows; global default is "off" while coherenceMode is on.
+    bool audioEnabled(const QString &devId);
+    bool notificationsEnabled(const QString &devId);
+    bool callsEnabled(const QString &devId);
+    bool autoReconnect(const QString &devId);
+    /// 0 = automatic. `mode` is "default", "main" (phone screen) or "desktop".
+    int displayDpi(const QString &devId, const QString &mode = QStringLiteral("default"));
+
     // --- Pairing (contract v2). Stored in the same QSettings file, group "pairing". ---
 
     /// Token of a device serial, generated (256-bit, base64url) the first time it is asked.
@@ -175,10 +204,28 @@ public:
     // ui/popupsPaused, calls/enabled, calls/listenExperimental, calls/promptShown/<serial>,
     // calls/promptNever/<serial> (build serial parts with uiSerialKey()).
     QVariant uiSetting(const QString &key, const QVariant &defaultValue = QVariant());
+    QString notificationStyle();
     void setUiSetting(const QString &key, const QVariant &value);
     static QString uiSerialKey(const QString &serial);
     /// Forgets the pairing of a device: new token on the next pairing, sticky v2 flag cleared.
     void resetPairing(const QString &serial);
+
+    // --- Tools (adb, scrcpy, scrcpy-server) download and onboarding. Keys "tools/*" of the same file. ---
+    static const QString defaultToolsManifestUrl;
+    /// Path of the settings file shared by every Config instance.
+    static QString settingsFilePath();
+    /// Static access to the plain keys (used by ToolsManager, which has no Config instance).
+    static QVariant readSetting(const QString &key, const QVariant &defaultValue = QVariant());
+    static void writeSetting(const QString &key, const QVariant &value);
+    /// Check for a newer tools release at startup, at most once per 24 h (default true).
+    bool checkUpdates();
+    void setCheckUpdates(bool v);
+    /// HTTPS URL of the remote tools manifest (default `defaultToolsManifestUrl`).
+    QString toolsManifestUrl();
+    void setToolsManifestUrl(const QString &url);
+    /// False until the first-run wizard was finished or skipped.
+    bool onboardingDone();
+    void setOnboardingDone(bool v);
 
     // --- fup:// URL launches that the user already approved ("do not ask again"). ---
     bool isUrlLaunchApproved(const QString &deviceId, const QString &pkgId);

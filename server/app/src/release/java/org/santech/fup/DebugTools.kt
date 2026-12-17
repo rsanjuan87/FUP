@@ -17,7 +17,7 @@ object DebugTools {
             .setContentTitle("My Notification")
             .setContentText("Notification Listener Service Example")
             .setTicker("Notification Listener Service Example")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_fup)
             .setAutoCancel(true)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             manager.createNotificationChannel(

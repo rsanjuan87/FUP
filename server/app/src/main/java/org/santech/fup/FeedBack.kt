@@ -52,6 +52,14 @@ interface ApiService {
         @Body body: String
     ): Call<String>
 
+    @POST("wallpaper")
+    @Headers("Content-Type: image/jpeg")
+    fun postWallpaper(
+        @Header("deviceId") deviceId: String,
+        @Header("originalSize") size: Int,
+        @Body body: String
+    ): Call<String>
+
     @POST("launcher-icon")
     @Headers("Content-Type: image/png")
     fun postImageLauncher(
@@ -180,6 +188,12 @@ class FeedBack {
 
     fun postNotificationBlocking(str: String): Boolean =
         executeCall(retro.apiService.postNotification(deviceId ?: "", str))
+
+    /** Uploads the wallpaper JPEG (Base64, no wrapping). 204 from the desktop (identical) counts as success. */
+    fun postWallpaperBlocking(jpeg: ByteArray): Boolean {
+        val body = Base64.encodeToString(jpeg, Base64.NO_WRAP)
+        return executeCall(retro.apiService.postWallpaper(deviceId ?: "", jpeg.size, body))
+    }
 
     /** Uploads one PNG (Base64, no wrapping). 204 from the desktop (already cached) counts as success. */
     fun postIconBlocking(name: String, png: ByteArray): Boolean {

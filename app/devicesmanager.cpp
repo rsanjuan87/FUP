@@ -151,6 +151,10 @@ void DevicesManager::readOut(int){
         changed = true;
         emit deviceAdded(dev);
     }
+    if (!out.isEmpty() && waitingForAuth.size() != lastUnauthorizedCount) {
+        lastUnauthorizedCount = static_cast<int>(waitingForAuth.size());
+        emit unauthorizedChanged(lastUnauthorizedCount);
+    }
     // Forget serials that were authorized or unplugged so a later prompt is logged again.
     for (auto it = unauthorizedLogged.begin(); it != unauthorizedLogged.end();) {
         if (waitingForAuth.contains(*it))

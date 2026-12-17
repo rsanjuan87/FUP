@@ -1,5 +1,8 @@
 #include "configdialog.h"
 #include "ui_configdialog.h"
+#include "onboarding_dialog.h"
+#include "tools_manager.h"
+#include "mac_effects.h"
 
 #include <QCheckBox>
 #include <QPushButton>
@@ -9,6 +12,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHBoxLayout>
 
 ConfigDialog::ConfigDialog(QWidget *parent)
     : QDialog(parent), ui(new Ui::ConfigDialog){
@@ -31,6 +35,7 @@ ConfigDialog::ConfigDialog(QWidget *parent)
         config->scrcpyServerPath(false).startsWith("!"));
 
 
+    buildToolsSettings();
     buildPopupSettings();
     ui->coherenceCheck->setChecked(config->coherenceMode);
     auto *renderLabel = new QLabel(tr("Video in windows", "device.render"), this);
@@ -105,6 +110,14 @@ void ConfigDialog::buildPopupSettings(){
                                "call.listen.tooltip"));
 
     layout->addRow(tr("Notification style", "ui.style.label"), styleCombo);
+#ifdef Q_OS_MACOS
+    auto *notificationSettingsButton = new QPushButton(
+        tr("Open macOS Notification Settings...", "ui.notifications.system_settings"), form);
+    connect(notificationSettingsButton, &QPushButton::clicked, this, []() {
+        mac_effects::openNotificationSettings();
+    });
+    layout->addRow(QString(), notificationSettingsButton);
+#endif
     layout->addRow(tr("Popup position", "ui.corner.label"), cornerCombo);
     layout->addRow(tr("Reduce motion", "ui.reduced_motion"), motionCombo);
     layout->addRow(QString(), listenCheck);
@@ -113,17 +126,36 @@ void ConfigDialog::buildPopupSettings(){
         const int index = combo->findData(value);
         combo->setCurrentIndex(index >= 0 ? index : 0);
     };
-    select(styleCombo, config->uiSetting("ui/notificationStyle", "popup").toString());
+    select(styleCombo, config->notificationStyle());
     select(cornerCombo, config->uiSetting("ui/popupCorner", "auto").toString());
     select(motionCombo, config->uiSetting("ui/reducedMotion", "auto").toString());
-    listenCheck->setChecked(config->uiSetting("calls/listenExperimental", false).toBool());
+    listenCheck->setChecked(config->uiSetting("calls/listenExperimental", true).toBool());
 
     ui->gridLayout->removeWidget(ui->buttonBox);
     ui->gridLayout->addWidget(form, 1, 0, 1, 1);
     ui->gridLayout->addWidget(ui->buttonBox, 2, 0, 1, 1);
 }
 
+void ConfigDialog::buildToolsSettings(){
+    // "Check tools..." opens the setup wizard on its Tools page; the automatic check is a setting.
+    auto *box = new QWidget(this);
+    auto *layout = new QHBoxLayout(box);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *checkButton = new QPushButton(tr("Check tools...", "settings.check_tools"), box);
+    updatesCheck = new QCheckBox(tr("Check for tool updates automatically", "tools.auto_check_settings"), box);
+    updatesCheck->setChecked(config->checkUpdates());
+    layout->addWidget(checkButton);
+    layout->addWidget(updatesCheck, 1);
+    ui->gridLayout_2->addWidget(box, 4, 0);
+    connect(checkButton, &QPushButton::clicked, this, [this]() {
+        OnboardingDialog::runToolsCheck(this);
+        // The wizard may have changed what "automatic" resolves to.
+        ToolsManager::instance().invalidateCache();
+    });
+}
+
 void ConfigDialog::accept(){
+    config->setCheckUpdates(updatesCheck->isChecked());
     config->setUiSetting("ui/notificationStyle", styleCombo->currentData().toString());
     config->setUiSetting("ui/popupCorner", cornerCombo->currentData().toString());
     config->setUiSetting("ui/reducedMotion", motionCombo->currentData().toString());

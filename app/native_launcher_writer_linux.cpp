@@ -4,11 +4,13 @@
 
 #include "native_launcher_format.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -58,6 +60,12 @@ QString baseName(const QString &deviceId, const QString &pkgId)
     return QStringLiteral("fup-") + Fmt::sanitizeIdComponent(deviceId) + QLatin1Char('-') + pkgId;
 }
 
+// Home launcher file name; ownership is decided by the marker, never by the name alone.
+QString homeBaseName(const QString &deviceId)
+{
+    return QStringLiteral("fup-home-") + Fmt::sanitizeIdComponent(deviceId);
+}
+
 bool readSmallFile(const QString &path, QByteArray *out)
 {
     const QFileInfo info(path);
@@ -81,7 +89,8 @@ bool writeFile(const QString &path, const QByteArray &data)
                                            | QFileDevice::ReadGroup | QFileDevice::ReadOther);
 }
 
-// Copies the phone icon to <icons>/<base>.png when it really is a PNG; "" otherwise.
+// Writes the phone icon as <icons>/<base>.png, padded to a centered transparent square so
+// a wide PNG is not stretched; "" when the source is not a readable PNG.
 QString copyIcon(const QString &src, const QString &base)
 {
     const QFileInfo info(src);
@@ -94,12 +103,17 @@ QString copyIcon(const QString &src, const QString &base)
     static const char sig[8] = {char(0x89), 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
     if (bytes.left(8) != QByteArray(sig, 8))
         return QString();
-    if (!QDir().mkpath(iconsDir()))
+    const QImage square = NativeLauncherWriter::squaredIcon(QImage::fromData(bytes, "PNG"));
+    if (square.isNull() || !QDir().mkpath(iconsDir()))
         return QString();
     const QString dst = iconsDir() + QLatin1Char('/') + base + QStringLiteral(".png");
     if (QFileInfo(dst).isSymLink())
         return QString();
-    return writeFile(dst, bytes) ? dst : QString();
+    QByteArray out;
+    QBuffer buffer(&out);
+    if (!buffer.open(QIODevice::WriteOnly) || !square.save(&buffer, "PNG"))
+        return QString();
+    return writeFile(dst, out) ? dst : QString();
 }
 
 // Runs a tool with an argument list (no shell); failures are only logged.
@@ -175,8 +189,8 @@ public:
             // Only files FUP wrote (marker present) are ever touched.
             if (!readSmallFile(path, &content) || !Fmt::parseDesktopMarker(content, &dev, &pkg))
                 continue;
-            if (dev != deviceId) {
-                ++remaining;
+            if (dev != deviceId || pkg == homeMarkerPkg()) {
+                ++remaining;  // other devices, and this device's Home launcher, stay
                 continue;
             }
             if (QFile::remove(path)) {
@@ -195,7 +209,150 @@ public:
         return result;
     }
 
+    NativeLauncherResult createLauncher(const QString &deviceId,
+                                        const NativeLauncherSpec &spec) override
+    {
+        return createLaunchers(deviceId, {spec});
+    }
+
+    NativeLauncherResult removeLauncher(const QString &deviceId, const QString &pkgId) override
+    {
+        NativeLauncherResult result;
+        if (!isValidPackage(pkgId) || !isOwn(deviceId, pkgId))
+            return result;
+        const QString base = baseName(deviceId, pkgId);
+        if (QFile::remove(applicationsDir() + QLatin1Char('/') + base + QStringLiteral(".desktop"))) {
+            ++result.succeeded;
+            QFile::remove(iconsDir() + QLatin1Char('/') + base + QStringLiteral(".png"));
+        } else {
+            ++result.failed;
+        }
+        // Keep the URL handler while any other FUP launcher remains.
+        const QDir dir(applicationsDir());
+        bool others = false;
+        for (const QString &name : dir.entryList({QStringLiteral("fup-*.desktop")},
+                                                 QDir::Files | QDir::NoSymLinks)) {
+            QByteArray content;
+            QString dev, pkg;
+            if (name != QLatin1String(kHandlerFile) && readSmallFile(dir.filePath(name), &content)
+                && Fmt::parseDesktopMarker(content, &dev, &pkg)) {
+                others = true;
+                break;
+            }
+        }
+        if (!others)
+            removeUrlHandler(dir.path());
+        QDir().rmdir(iconsDir());
+        QDir().rmdir(dataHome() + QStringLiteral("/fup"));
+        return result;
+    }
+
+    bool hasLauncher(const QString &deviceId, const QString &pkgId) const override
+    {
+        return isValidPackage(pkgId) && isOwn(deviceId, pkgId);
+    }
+
+    NativeLauncherResult createHomeLauncher(const QString &deviceId, const QString &deviceName,
+                                            const QString &iconPath) override
+    {
+        NativeLauncherResult result;
+        result.failed = 1;
+        if (deviceId.isEmpty() || deviceId.size() > 256 || Fmt::hasControlChars(deviceId)) {
+            result.errorText = QStringLiteral("invalid device id");
+            return result;
+        }
+        const QString dir = applicationsDir();
+        const QString exe = runningBinary();
+        if (!QDir().mkpath(dir) || exe.isEmpty() || !QDir::isAbsolutePath(exe)
+            || Fmt::hasControlChars(exe)) {
+            result.errorText = QStringLiteral("cannot prepare the launcher folder or locate FUP");
+            return result;
+        }
+        QString handlerErr;
+        if (!ensureUrlHandler(dir, exe, &handlerErr))
+            qWarning() << "native launchers: URL handler not registered:" << handlerErr;
+        const QString base = homeBaseName(deviceId);
+        const QString path = dir + QLatin1Char('/') + base + QStringLiteral(".desktop");
+        if (QFileInfo::exists(path) || QFileInfo(path).isSymLink()) {
+            QByteArray existing;
+            QString dev, pkg;
+            if (!readSmallFile(path, &existing) || !Fmt::parseDesktopMarker(existing, &dev, &pkg)
+                || dev != deviceId || pkg != homeMarkerPkg()) {
+                result.errorText = QStringLiteral("not replacing foreign file ") + path;
+                return result;
+            }
+        }
+        const QString name = resolveDeviceName(deviceId, deviceName);
+        Fmt::DesktopEntry entry;
+        entry.name = QCoreApplication::translate("NativeLauncherWriter", "Apps of %1",
+                                                 "launcher.home.name").arg(name);
+        entry.exePath = exe;
+        entry.url = homeUrl(deviceId);
+        entry.iconPath = copyIcon(iconPath, base);
+        entry.deviceId = deviceId;
+        entry.pkgId = homeMarkerPkg();
+        if (!writeFile(path, Fmt::buildDesktopEntry(entry))) {
+            result.errorText = QStringLiteral("cannot write ") + path;
+            return result;
+        }
+        result.failed = 0;
+        result.succeeded = 1;
+        return result;
+    }
+
+    NativeLauncherResult removeHomeLauncher(const QString &deviceId) override
+    {
+        NativeLauncherResult result;
+        if (!hasHomeLauncher(deviceId))
+            return result;
+        const QString base = homeBaseName(deviceId);
+        if (QFile::remove(applicationsDir() + QLatin1Char('/') + base + QStringLiteral(".desktop"))) {
+            ++result.succeeded;
+            QFile::remove(iconsDir() + QLatin1Char('/') + base + QStringLiteral(".png"));
+        } else {
+            ++result.failed;
+        }
+        const QDir dir(applicationsDir());
+        bool others = false;
+        for (const QString &name : dir.entryList({QStringLiteral("fup-*.desktop")},
+                                                 QDir::Files | QDir::NoSymLinks)) {
+            QByteArray content;
+            QString dev, pkg;
+            if (name != QLatin1String(kHandlerFile) && readSmallFile(dir.filePath(name), &content)
+                && Fmt::parseDesktopMarker(content, &dev, &pkg)) {
+                others = true;
+                break;
+            }
+        }
+        if (!others)
+            removeUrlHandler(dir.path());
+        QDir().rmdir(iconsDir());
+        QDir().rmdir(dataHome() + QStringLiteral("/fup"));
+        return result;
+    }
+
+    bool hasHomeLauncher(const QString &deviceId) const override
+    {
+        const QString path = applicationsDir() + QLatin1Char('/') + homeBaseName(deviceId)
+                             + QStringLiteral(".desktop");
+        QByteArray content;
+        QString dev, pkg;
+        return readSmallFile(path, &content) && Fmt::parseDesktopMarker(content, &dev, &pkg)
+               && dev == deviceId && pkg == homeMarkerPkg();
+    }
+
 private:
+    // True when the launcher file exists, is a regular file and carries our marker.
+    static bool isOwn(const QString &deviceId, const QString &pkgId)
+    {
+        const QString path = applicationsDir() + QLatin1Char('/') + baseName(deviceId, pkgId)
+                             + QStringLiteral(".desktop");
+        QByteArray content;
+        QString dev, pkg;
+        return readSmallFile(path, &content) && Fmt::parseDesktopMarker(content, &dev, &pkg)
+               && dev == deviceId && pkg == pkgId;
+    }
+
     static bool createOne(const QString &dir, const QString &exe, const QString &deviceId,
                           const NativeLauncherSpec &app, QString *error)
     {

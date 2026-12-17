@@ -1,0 +1,9 @@
+<resources>
+    <string name="desktop_label">FUP Desktop</string>
+    <string name="desktop_start">Start</string>
+    <string name="desktop_home">Home</string>
+    <string name="desktop_search">Search apps</string>
+    <string name="desktop_all_apps">All apps</string>
+    <string name="desktop_offline">Offline</string>
+    <string name="desktop_not_connected">The desktop is not connected. Pair FUP and try again.</string>
+</resources>

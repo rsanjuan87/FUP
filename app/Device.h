@@ -47,6 +47,14 @@ public:
     QString device();
     QString model();
     QString transportId();
+    /// Identity reported by the phone itself (empty when unknown): user-visible device name
+    /// (`settings get global device_name`), manufacturer, brand and marketing model.
+    QString deviceName() const { return _deviceName; }
+    QString manufacturer() const { return _manufacturer; }
+    QString brand() const { return _brand; }
+    QString marketName() const { return _marketName; }
+    /// Re-reads the identity from adb (called on connect). Emits identityChanged() when it differs.
+    void refreshIdentity();
     void setLine(QString line);
     bool nulled();
     void castAudioStart(){
@@ -60,6 +68,12 @@ public:
     /// True for an Android package name (letters, digits, '_' and at least one dot).
     /// Special FUP ids such as "_mainScreen" are not packages.
     static bool isValidPackageId(const QString &pkgId);
+    /// Activity class names: dotted/nested identifiers only (used as an adb argument).
+    static bool isValidActivityName(const QString &name);
+    /// Handles the phone's "launch_on_display" request from FUP Desktop: starts pkg/activity on
+    /// the display of this device's "_desktop" window. Returns an empty string on success or a
+    /// short error name.
+    QString launchOnDesktopDisplay(const QString &pkg, const QString &activity, int displayId);
     /// True when the package is in the launcher list this device pushed.
     /// Starts the launcher activity of a package on the main display.
     void launchApp(const QString &pkgId);
@@ -69,6 +83,9 @@ public:
     bool saveIcon(const QString fileName, const QByteArray body);
     /// True when the stored icon already has exactly these bytes.
     bool checkIcon(const QString fileName, const QByteArray &body);
+    /// Stores the phone wallpaper (JPEG bytes) in the per-device cache. Returns false when the
+    /// image is invalid or could not be written; `changed` is false when the bytes were identical.
+    bool saveWallpaper(const QByteArray &body, bool *changed = nullptr);
     QProcess *scrcpyProcessFor(const QString &pkgId) const;
     /// Number of scrcpy windows started by FUP that are still running.
     int runningScrcpyCount() const;
@@ -165,6 +182,7 @@ public:
 public slots:
 
     void connectDevice();
+    void resumeHelper();
     void disconnectDevice();
     void requestAction(QString action, std::function<void(QProcess*)> onAdbFinished = nullptr);
     void requestAction(QString action, QMap<QString, QString> extras, std::function<void (QProcess *)> onAdbFinished = nullptr);
@@ -201,6 +219,10 @@ private:
     std::unique_ptr<NotificationHelper> notifHelper;
 
     QString _line;
+    QString _deviceName;
+    QString _manufacturer;
+    QString _brand;
+    QString _marketName;
     Config* config;
     bool allowAccessToNotif = false;
     bool disconnecting = false;
@@ -226,6 +248,8 @@ private:
     void deliverCommandFailure(const CommandResult &result, const CommandCallback &callback);
 
     void readScrcpyOutput(QProcess *scrcpy, QString pkgId, bool flush = false);
+    /// Starts the FUP Desktop shell on the display scrcpy just created for the "_desktop" window.
+    void startDesktopShell(QProcess *scrcpy, const QString &line);
     /// Starts an adb process without blocking. onAdbFinished runs (queued) once it ends.
     void startAdb(const QStringList &params, std::function<void(QProcess*)> onAdbFinished);
     /// Reads the density of the main display without blocking.
@@ -243,6 +267,10 @@ signals:
     void deviceUpdated(QString id);
     /// Pairing state or WebSocket state changed (see pairingState(), commandChannelUp()).
     void pairingChanged();
+    /// The name, manufacturer, brand or model read from the phone changed.
+    void identityChanged();
+    /// The cached wallpaper of the phone was created or replaced.
+    void wallpaperChanged();
 
     /// Forwarded from the notification parser (contract v1 and v2 payloads).
     void notificationPosted(const NotificationHelper::Entry &entry, bool isUpdate);

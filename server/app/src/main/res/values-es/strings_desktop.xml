@@ -1,0 +1,9 @@
+<resources>
+    <string name="desktop_label">FUP Escritorio</string>
+    <string name="desktop_start">Inicio</string>
+    <string name="desktop_home">Escritorio</string>
+    <string name="desktop_search">Buscar apps</string>
+    <string name="desktop_all_apps">Todas las apps</string>
+    <string name="desktop_offline">Sin conexión</string>
+    <string name="desktop_not_connected">El escritorio no está conectado. Empareja FUP e inténtalo de nuevo.</string>
+</resources>

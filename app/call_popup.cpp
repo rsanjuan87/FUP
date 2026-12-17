@@ -248,7 +248,8 @@ bool CallPopup::canAnswer() const
 
 bool CallPopup::listenEnabled() const
 {
-    return config->uiSetting("calls/listenExperimental", false).toBool();
+    // Call audio and microphone are forwarded by default; the setting still allows opting out.
+    return config->uiSetting("calls/listenExperimental", true).toBool();
 }
 
 QString CallPopup::displayWho() const
@@ -447,6 +448,13 @@ void CallPopup::onCallState(const QString &state, const QString &dir, const QStr
 {
     if (!config->uiSetting("calls/enabled", true).toBool())
         return;
+    // Calls switched off for this device: no panel, no call audio. A panel that is already up
+    // (setting changed mid-call) is closed.
+    if (device && !config->callsEnabled(device->id())) {
+        if (currentMode != Mode::Hidden)
+            hidePanel();
+        return;
+    }
     // Any event after a reconnect is the snapshot: it decides.
     graceTimer->stop();
     offlineIdle = false;
@@ -502,6 +510,9 @@ void CallPopup::onCallState(const QString &state, const QString &dir, const QStr
     clockTimer->start();
     clearStatus();
     presentPanel();
+    // Forward call audio and microphone by default as soon as the call is ongoing.
+    if (listenEnabled() && !listening && device != nullptr && !device->callListenRunning())
+        startListen();
 }
 
 void CallPopup::handleIdle()

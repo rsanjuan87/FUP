@@ -133,12 +133,17 @@ void NotificationHelper::handleElement(const QJsonObject &object, const QString 
     entry.icon = asString(object.value("icon"));
     entry.postTime = static_cast<qint64>(object.value("postTime").toDouble(0));
     entry.ongoing = asBool(object.value("ongoing"));
+    entry.persistent = asBool(object.value("persistent"));
+    entry.silent = asBool(object.value("silent"));
 
     const auto previous = notifications.constFind(identity);
     const bool isUpdate = previous != notifications.constEnd();
     // An update of a notification that is already shown replaces it: it only pops up again
     // when the text changed. Ongoing notifications (music player, VPN...) never pop up.
-    const bool showToast = !entry.ongoing && (!isUpdate || previous->msg != entry.msg);
+    // Persistent notifications are state/controls, not transient alerts. They stay in
+    // Notification Center only and must never be re-posted as noisy macOS banners.
+    const bool showToast = !entry.ongoing && !entry.persistent && !entry.silent
+                           && (!isUpdate || previous->msg != entry.msg);
     entry.seq = isUpdate ? previous->seq : nextSeq++;
 
     // A popup card needs the raw phone key (the actions are addressed with it).
@@ -146,6 +151,7 @@ void NotificationHelper::handleElement(const QJsonObject &object, const QString 
     if (route == Route::Popup && key.isEmpty())
         route = Route::Tray;
     entry.popup = showToast && route == Route::Popup;
+    entry.native = showToast && route == Route::Native;
 
     if (showToast && route == Route::Tray && tray != nullptr) {
         // The icon name comes from the phone: only a plain file inside the device icons

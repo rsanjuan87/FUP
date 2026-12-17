@@ -46,6 +46,7 @@ public:
     static QString actionHeader(QString);
 
     static QString localIconsPath(const QString id);
+    static QString localWallpaperPath(const QString id);
     static QString localPath(const QString id);
 
     /// Turns a device id (an adb serial, which comes from outside) into one safe path component.
@@ -72,6 +73,8 @@ public:
     // Custom URL scheme used by native launchers: fup://launch?device=<id>&pkg=<package>
     static QString UrlScheme;
     static QString UrlHostLaunch;
+    /// fup://home?device=<id> opens the Home (launchpad) of a device.
+    static QString UrlHostHome;
 };
 
 #endif // DEFS_H

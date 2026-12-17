@@ -24,7 +24,7 @@ constexpr int kMaxConnections = 16;
 /// Per-endpoint body limit, so a small request cannot make the server buffer a megabyte.
 qint64 maxBodyFor(const QString &path)
 {
-    if (path == QLatin1String("/launcher-icon"))
+    if (path == QLatin1String("/launcher-icon") || path == QLatin1String("/wallpaper"))
         return kMaxIconBodyBytes;
     if (path == QLatin1String("/notification") || path == QLatin1String("/launchers"))
         return kMaxListBodyBytes;
@@ -453,6 +453,25 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
         sendResponse(socket, "200 OK", "received");
         return;
     }
+    case EndPoints::wallpaper: {
+        qDebug() << "received wallpaper" << deviceId;
+        QByteArray decoded;
+        if (!decodeBase64(body, decoded) || decoded.size() > kMaxIconBodyBytes) {
+            sendResponse(socket, "400 Bad Request", "Malformed wallpaper body");
+            return;
+        }
+        bool changed = false;
+        if (!dev->saveWallpaper(decoded, &changed)) {
+            sendResponse(socket, "400 Bad Request", "Invalid wallpaper image");
+            return;
+        }
+        if (!changed) {
+            sendResponse(socket, "204 No Content", "");
+            return;
+        }
+        sendResponse(socket, "200 OK", "received");
+        return;
+    }
     case EndPoints::notification: {
         qDebug() << "received notifications" << deviceId;
         QJsonDocument document;
@@ -608,6 +627,8 @@ EndPoints HttpServer::parseEndPoint(const QString &pathString)
         return EndPoints::launchers;
     if (pathString == "/launcher-icon")
         return EndPoints::launcher_icon;
+    if (pathString == "/wallpaper")
+        return EndPoints::wallpaper;
     if (pathString == "/notification")
         return EndPoints::notification;
     if (pathString == "/hello")

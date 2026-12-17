@@ -10,6 +10,10 @@
 #include <QtCore/qjsonobject.h>
 #include <QMap>
 #include <QProcess>
+#include <QPainter>
+#include <QImageReader>
+#include <QSaveFile>
+#include <QImage>
 #include <QSet>
 #include <QGuiApplication>
 #include <QScreen>
@@ -354,13 +358,16 @@ void Device::connectDevice(){
         const QString pkg = Defs::KEY_PACKAGE_ID;
         QStringList cmds;
         for (const char *perm : {"POST_NOTIFICATIONS", "READ_PHONE_STATE", "READ_CALL_LOG",
-                                 "READ_CONTACTS", "ANSWER_PHONE_CALLS"})
+                                 "READ_CONTACTS", "ANSWER_PHONE_CALLS",
+                                 "READ_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES"})
             cmds << "pm grant " + pkg + " android.permission." + perm;
         cmds << "cmd notification allow_listener " + pkg + "/" + pkg + ".NotificationService";
         cmds << "cmd deviceidle whitelist +" + pkg;
         runBlocking(config->adbPath(), QStringList()
                     << "-s" << id() << "shell" << cmds.join("; "));
     }
+
+    refreshIdentity();
 
     // The token is sent on every connect: it heals a reinstall or cleared app data.
     sendPair(true);
@@ -373,9 +380,96 @@ void Device::connectDevice(){
     });
 }
 
+void Device::resumeHelper()
+{
+    if (nulled())
+        return;
+
+    ensureCompanionInstalled(config->adbPath(), id());
+
+    // Recreate both adb reverse tunnels on every desktop open. This also repairs sessions
+    // lost after adb reconnect or phone unlock while FUP stayed running.
+    for (const int port : {Defs::serverPort, Defs::wsPort}) {
+        runBlocking(config->adbPath(), QStringList()
+            << "-s" << id() << "reverse"
+            << (QStringLiteral("tcp:") + QString::number(port))
+            << (QStringLiteral("tcp:") + QString::number(port)));
+    }
+
+    sendPair(true);
+    requestAction(Defs::KEY_START_SERVICE);
+    requestAction(Defs::KEY_GET_LAUNCHERS);
+    runInAdb(QStringLiteral("monkey -p ") + Defs::KEY_PACKAGE_ID
+             + QStringLiteral(" -c android.intent.category.LAUNCHER 1"), [this](QProcess *p) {
+        if (p == nullptr)
+            return;
+        const QString out = QString::fromUtf8(p->readAll());
+        if (out.contains(QLatin1String("error")))
+            runInAdb(QStringLiteral("am start -n ") + Defs::KEY_PACKAGE_ID
+                     + QStringLiteral("/.MainActivity"));
+    });
+}
+
+void Device::refreshIdentity()
+{
+    if (nulled())
+        return;
+    const QString script = QStringLiteral(
+        "echo @name; settings get global device_name; "
+        "echo @manufacturer; getprop ro.product.manufacturer; "
+        "echo @brand; getprop ro.product.brand; "
+        "echo @model; getprop ro.product.model; "
+        "echo @market; getprop ro.product.marketname; "
+        "echo @market2; getprop ro.product.vendor.marketname; "
+        "echo @market3; getprop ro.config.marketing_name");
+    const BlockingResult r = runBlocking(config->adbPath(), QStringList() << "-s" << id() << "shell" << script);
+    if (!r.ok || r.exitCode != 0)
+        return;
+    const QSet<QString> known = {QStringLiteral("name"), QStringLiteral("manufacturer"),
+                                 QStringLiteral("brand"), QStringLiteral("model"),
+                                 QStringLiteral("market"), QStringLiteral("market2"),
+                                 QStringLiteral("market3")};
+    const QStringList lines = r.output.split(QRegularExpression(QStringLiteral("[\\r\\n]+")),
+                                             Qt::SkipEmptyParts);
+    QHash<QString, QString> values;
+    QString key;
+    for (const QString &raw : lines) {
+        const QString line = raw.trimmed();
+        if (line.startsWith('@') && known.contains(line.mid(1))) {
+            key = line.mid(1);
+            continue;
+        }
+        if (!key.isEmpty() && !values.contains(key))
+            values.insert(key, line);
+    }
+    auto clean = [](const QString &value) {
+        const QString t = value.trimmed();
+        return t.compare(QLatin1String("null"), Qt::CaseInsensitive) == 0 ? QString() : t;
+    };
+    const QString name = clean(values.value(QStringLiteral("name")));
+    const QString manufacturer = clean(values.value(QStringLiteral("manufacturer")));
+    const QString brand = clean(values.value(QStringLiteral("brand")));
+    QString market = clean(values.value(QStringLiteral("market")));
+    if (market.isEmpty())
+        market = clean(values.value(QStringLiteral("market2")));
+    if (market.isEmpty())
+        market = clean(values.value(QStringLiteral("market3")));
+    if (name == _deviceName && manufacturer == _manufacturer && brand == _brand
+        && market == _marketName)
+        return;
+    _deviceName = name;
+    _manufacturer = manufacturer;
+    _brand = brand;
+    _marketName = market;
+    emit identityChanged();
+}
+
 void Device::ensureReverseRules(){
     constexpr qint64 kReverseCheckIntervalMs = 30000;
     if (nulled() || disconnecting || logcat.state() == QProcess::NotRunning)
+        return;
+    // Restoring the reverse rules is part of reconnecting on its own.
+    if (!config->autoReconnect(id()))
         return;
     if (reverseCheckTimer.isValid() && reverseCheckTimer.elapsed() < kReverseCheckIntervalMs)
         return;
@@ -686,6 +780,8 @@ void Device::readScrcpyOutput(QProcess *scrcpy, QString pkgId, bool flush){
         if (pkgId == Defs::ActionMainScreen)
             continue;
 
+        if (pkgId == Defs::ActionVirtualDesktop)
+            startDesktopShell(scrcpy, line);
         startExitWatcher(scrcpy, pkgId, line);
 
         // The output is text from a process we do not control (it can echo phone data):
@@ -773,6 +869,25 @@ static QString macMirrorExecutable(const QString &scrcpy, const QString &appsDir
 }
 #endif
 
+// Window and Dock icons are drawn into a square: a wider or taller PNG would be stretched.
+// Pads the image to a centered transparent square (aspect ratio kept). No-op when it is square.
+static void ensureSquareIcon(const QString &pngPath) {
+    QImageReader reader(pngPath);
+    const QSize size = reader.size();
+    if (!size.isValid() || size.width() == size.height())
+        return;
+    QImage src(pngPath);
+    if (src.isNull())
+        return;
+    const int side = qMax(src.width(), src.height());
+    QImage square(side, side, QImage::Format_ARGB32);
+    square.fill(Qt::transparent);
+    QPainter painter(&square);
+    painter.drawImage((side - src.width()) / 2, (side - src.height()) / 2, src);
+    painter.end();
+    square.save(pngPath, "PNG");
+}
+
 // True when this scrcpy build understands "--new-display=WxH/dpi:r" (the user's fork). Cached.
 static bool scrcpyHasResizableDisplay(const QString &exe) {
     static QHash<QString, bool> cache;
@@ -787,6 +902,31 @@ static bool scrcpyHasResizableDisplay(const QString &exe) {
         ok = p.readAll().contains(":r[<factor>]");
     cache.insert(exe, ok);
     return ok;
+}
+
+bool Device::saveWallpaper(const QByteArray &body, bool *changed)
+{
+    if (changed != nullptr)
+        *changed = false;
+    if (body.isEmpty() || body.size() > 1024 * 1024)
+        return false;
+    if (QImage::fromData(body).isNull())
+        return false;
+    const QString path = Defs::localWallpaperPath(id());
+    if (QFileInfo::exists(path)) {
+        QFile current(path);
+        if (current.open(QIODevice::ReadOnly) && current.readAll() == body)
+            return true;
+    }
+    if (!Defs::ensurePrivateDir(Defs::localPath(id())))
+        return false;
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(body) != body.size() || !file.commit())
+        return false;
+    if (changed != nullptr)
+        *changed = true;
+    emit wallpaperChanged();
+    return true;
 }
 
 void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString screenSize){
@@ -837,7 +977,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
         // so windows opened at the phone's size stay small. A landscape display fits the cap.
         screenSize = (pkgId == Defs::ActionMainScreen || isAudioKey(pkgId))
                          ? this->screenSize()
-                         : (config->renderMode() == "force" ? QStringLiteral("2560x1440")
+                         : (config->renderMode(id()) == "force" ? QStringLiteral("2560x1440")
                                                             : QStringLiteral("1920x1080"));
     }
     if(!Defs::isValidScreenSize(screenSize)){
@@ -846,8 +986,10 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
     }
     QStringList args;
     args << "-s" << id() << "--no-cleanup";
-    if (config->videoCodec() != "h264")
-        args << "--video-codec=" + config->videoCodec();
+    // Per-device settings; a device without its own key gets the global value.
+    const QString codec = config->videoCodec(id());
+    if (codec != "h264")
+        args << "--video-codec=" + codec;
 
     // Phone mirror: phone icon. Virtual desktop: desktop icon. Otherwise the app's own icon.
     QString iconPath;
@@ -861,6 +1003,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
             QDir().mkpath(iconsDir);
             if (!QFileInfo::exists(iconPath))
                 QFile::copy(res, iconPath);
+            ensureSquareIcon(iconPath);
         }
     }
 
@@ -920,7 +1063,14 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
         QString newDisplay = "--new-display=" + screenSize;
         bool dpiOk = false;
         const int dpi = screenDpi().toInt(&dpiOk);
-        if (dpiOk && dpi > 0)
+        // A density set for this device (per app window or virtual desktop) wins over the
+        // phone's own density.
+        const int customDpi = config->displayDpi(
+            id(), pkgId == Defs::ActionVirtualDesktop ? QStringLiteral("desktop")
+                                                      : QStringLiteral("default"));
+        if (customDpi > 0)
+            newDisplay += "/" + QString::number(customDpi);
+        else if (dpiOk && dpi > 0)
             newDisplay += "/" + QString::number(dpi / 2);
         // The fork (3.3.3 + resizable-virtual-display) resizes the display with ":r"; the
         // official scrcpy needs -x and --render-fit instead.
@@ -928,18 +1078,23 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
         if (resizableFork)
             newDisplay += ":r";
         args << newDisplay;
-        if (isValidPackageId(pkgId)) {
+        const bool isDesktop = pkgId == Defs::ActionVirtualDesktop;
+        if (isValidPackageId(pkgId) || isDesktop) {
             // A per-app window shows only the app: no status bar, no navigation bar. Back
-            // stays available with right click or MOD+b in the scrcpy window.
-            args << "--no-vd-system-decorations" << "--start-app=+" + pkgId;
-            if (!resizableFork && config->flexDisplay()) {
+            // stays available with right click or MOD+b in the scrcpy window. The desktop
+            // window starts no app: FUP Desktop (the shell) is started on it later and draws
+            // its own bars, with the same flex-resize flags as the app windows.
+            args << "--no-vd-system-decorations";
+            if (!isDesktop)
+                args << "--start-app=+" + pkgId;
+            if (!resizableFork && config->flexDisplay(id())) {
                 // -x alone renders unscaled. With the "scale to window" setting on, letterbox
                 // stretches the picture to the window when the encoder caps the video below it.
                 args << "-x";
                 // The patched server sends the real window size (software encoder if the
                 // hardware one rejects it), so the picture fills the window: letterbox. Only
                 // "center" draws it unscaled at its real size.
-                args << (config->renderMode() == "center" ? "--render-fit=unscaled"
+                args << (config->renderMode(id()) == "center" ? "--render-fit=unscaled"
                                                           : "--render-fit=letterbox");
             }
         }
@@ -1016,7 +1171,9 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
     });
 
 
-    if(!isAudioKey(pkgId) && config->coherenceMode){
+    // Mirror windows are silent unless audio is on for this device (default: on only when
+    // coherence mode is off, as before).
+    if(!isAudioKey(pkgId) && !config->audioEnabled(id())){
         args << "--no-audio";
     }
     args << params;
@@ -1033,6 +1190,66 @@ void Device::setLine(QString line) {
 
 bool Device::nulled(){
     return config == nullptr;
+}
+
+bool Device::isValidActivityName(const QString &name)
+{
+    static const QRegularExpression pattern(QRegularExpression::anchoredPattern(
+        QStringLiteral("\\.?[A-Za-z_][A-Za-z0-9_]*([.$][A-Za-z_][A-Za-z0-9_]*)*")));
+    return name.size() <= 200 && pattern.match(name).hasMatch();
+}
+
+void Device::startDesktopShell(QProcess *scrcpy, const QString &line)
+{
+    if (scrcpy->property("desktopShellStarted").toBool()
+        || scrcpyProcess.value(Defs::ActionVirtualDesktop, nullptr) != scrcpy)
+        return;
+    // The id is parsed by the same strict pattern the exit watcher uses (digits only).
+    const int displayId = VirtualDisplayTaskParser::displayIdFromScrcpyLine(line);
+    if (displayId <= 0)
+        return;
+    scrcpy->setProperty("desktopShellStarted", true);
+    scrcpy->setProperty("vdDisplayId", displayId);
+    const QStringList args = QStringList()
+        << "-s" << id() << "shell" << "am" << "start" << "--display" << QString::number(displayId)
+        << "-n" << QStringLiteral("org.santech.fup/.desktop.DesktopShellActivity");
+    QPointer<QProcess> guard = scrcpy;
+    startAdb(args, [this, guard](QProcess *adb) {
+        const QString out = QString::fromUtf8(adb->readAll());
+        const bool missing = out.contains("does not exist") || out.contains("Error type 3");
+        if (adb->exitCode() == 0 && !missing && !out.contains("Error:"))
+            return;
+        if (guard.isNull())
+            return;
+        // Same failure path as a scrcpy that could not start: the window is closed and the
+        // main window shows the message.
+        const QString msg = missing
+            ? QStringLiteral("The FUP companion app on the phone is missing or out of date, so "
+                             "FUP Desktop cannot start. Install or update it from the FUP menu "
+                             "and try again.")
+            : QStringLiteral("FUP Desktop could not start on the virtual display: ")
+                  + out.left(200);
+        emit scrcpyFailed(id(), Defs::ActionVirtualDesktop, msg);
+        stopScrcpy(Defs::ActionVirtualDesktop);
+        emit appClosed(id(), Defs::ActionVirtualDesktop);
+    });
+}
+
+QString Device::launchOnDesktopDisplay(const QString &pkg, const QString &activity, int displayId)
+{
+    QProcess *scrcpy = scrcpyProcess.value(Defs::ActionVirtualDesktop, nullptr);
+    if (scrcpy == nullptr || scrcpy->state() != QProcess::Running)
+        return QStringLiteral("no_desktop");
+    // Only the display this device's own desktop window owns is accepted.
+    if (displayId <= 0 || scrcpy->property("vdDisplayId").toInt() != displayId)
+        return QStringLiteral("bad_display");
+    if (!isValidPackageId(pkg) || !isValidActivityName(activity))
+        return QStringLiteral("bad_request");
+    const QString component = pkg + "/" + activity;
+    startAdb(QStringList() << "-s" << id() << "shell" << "am" << "start" << "--display"
+                           << QString::number(displayId) << "-n" << component,
+             [](QProcess *) {});
+    return QString();
 }
 
 bool Device::isValidPackageId(const QString &pkgId)
@@ -1221,8 +1438,10 @@ QString Device::sendCommand(const QString &type, const QJsonObject &fields,
 
     CommandResult failure;
     if (commandServer == nullptr || !_commandChannelUp) {
-        // No queue: the UI is expected to disable actions. The app is woken for the next try.
-        sendWake();
+        // No queue: the UI is expected to disable actions. The app is woken for the next try,
+        // unless the user turned automatic reconnection off for this device.
+        if (config->autoReconnect(id()))
+            sendWake();
         failure.error = QStringLiteral("not_connected");
         failure.detail = QStringLiteral("command channel is down");
         deliverCommandFailure(failure, callback);
@@ -1416,8 +1635,17 @@ NotificationHelper::Route Device::notificationRoute()
         return NotificationHelper::Route::Tray;
     if (config->uiSetting("ui/popupsPaused", false).toBool())
         return NotificationHelper::Route::Silent;
-    if (config->uiSetting("ui/notificationStyle", "popup").toString() == QLatin1String("system"))
+    // Notifications switched off for this device: kept for the helper's bookkeeping, never shown
+    // (no popup card, no native or tray message).
+    if (!config->notificationsEnabled(id()))
+        return NotificationHelper::Route::Silent;
+    if (config->notificationStyle() == QLatin1String("system")) {
+#ifdef Q_OS_MACOS
+        return NotificationHelper::Route::Native;
+#else
         return NotificationHelper::Route::Tray;
+#endif
+    }
     if (pairingState() == PairingState::Paired && _commandChannelUp
             && !popup_style::systemIsBusy())
         return NotificationHelper::Route::Popup;
@@ -1431,10 +1659,11 @@ bool Device::callListenRunning() const
 
 void Device::startCallListen()
 {
-    // Audio only: no video, no control, no window. The source is a fixed constant.
+    // Audio only: no video, no control, no window. `voice-call` captures the call audio and the
+    // call microphone together (uplink and downlink).
     QStringList params;
     params << "--no-video" << "--no-control" << "--no-window"
-           << "--audio-source=voice-call-downlink";
+           << "--audio-source=voice-call";
     runScrcpy(Defs::ActionCallAudio, QStringLiteral("FUP call audio"), params);
 }
 

@@ -2,6 +2,7 @@ package org.santech.fup
 
 
 import android.app.Notification
+import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -80,7 +81,7 @@ class MsgHelper {
             var iconName = safeName(pkg)
             if (status == "posted") {
                 var draw = getPkgIcon(context, pkg)
-                    ?: context.getDrawable(R.drawable.ic_launcher_foreground)
+                    ?: context.getDrawable(R.mipmap.ic_launcher)
                 publishIcon(iconName, draw)
                 try {
                     val resId: Int? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -144,9 +145,54 @@ class MsgHelper {
                 .put("isGroupSummary", false)
                 .put("groupKey", sbn.groupKey ?: "")
                 .put("ongoing", notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+                .put("persistent", notification.flags and Notification.FLAG_NO_CLEAR != 0
+                    || notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+                .put("silent", (notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+                    || ((notification.defaults and Notification.DEFAULT_SOUND) == 0
+                        && (notification.defaults and Notification.DEFAULT_VIBRATE) == 0
+                        && notification.sound == null)
+                    || pkg == "com.android.inputmethod.latin"
+                    || pkg.contains("keyboard")
+                    || pkg.contains("ime"))
                 .put("actions", actions)
                 .toString()
             FeedBack.i.postNotificationBlocking("[$body]")
+        }
+
+        @Volatile
+        private var lastWallpaperHash = 0
+
+        /**
+         * Uploads the phone wallpaper once per session/process while it stays the same: scaled to
+         * 800 px on the long side, JPEG quality 80, at most 1 MB. Runs on the FeedBack worker.
+         */
+        fun syncWallpaper(context: Context) {
+            try {
+                val drawable = WallpaperManager.getInstance(context).drawable ?: return
+                val source = drawableToBitmap(drawable)
+                val maxSide = 800
+                val longest = max(source.width, source.height)
+                val bitmap = if (longest > maxSide) {
+                    val scale = maxSide.toFloat() / longest
+                    Bitmap.createScaledBitmap(
+                        source,
+                        max(1, (source.width * scale).toInt()),
+                        max(1, (source.height * scale).toInt()),
+                        true
+                    )
+                } else {
+                    source
+                }
+                val out = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                val bytes = out.toByteArray()
+                if (bytes.isEmpty() || bytes.size > 1024 * 1024) return
+                val hash = bytes.contentHashCode()
+                if (hash == lastWallpaperHash) return
+                if (FeedBack.i.postWallpaperBlocking(bytes)) lastWallpaperHash = hash
+            } catch (e: Exception) {
+                Log.w("msghelper", "wallpaper not sent: ${e.message}")
+            }
         }
 
         @Volatile
@@ -170,6 +216,8 @@ class MsgHelper {
             val icons = LinkedHashMap<String, Drawable>()
             for (i in getLauncherApps(context)) {
                 val pkg = i.activityInfo.packageName
+                // FUP itself is a synchronization service, not an app the desktop should mirror.
+                if (pkg == context.packageName) continue
                 val activity = i.activityInfo.targetActivity ?: i.activityInfo.name
                 arr.put(
                     JSONObject()

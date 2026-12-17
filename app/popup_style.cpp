@@ -114,6 +114,23 @@ QPixmap glyph(Glyph kind, const QColor &color, int size, qreal dpr)
         p.setBrush(color);
         p.drawEllipse(QPointF(s * 0.5, s * 0.72), s * 0.03, s * 0.03);
         break;
+    case Glyph::Check: {
+        QPainterPath path;
+        path.moveTo(s * 0.2, s * 0.55);
+        path.lineTo(s * 0.42, s * 0.76);
+        path.lineTo(s * 0.8, s * 0.26);
+        p.drawPath(path);
+        break;
+    }
+    case Glyph::Link: {
+        // Two rounded links, tilted 45 degrees, overlapping in the middle.
+        p.translate(s / 2, s / 2);
+        p.rotate(-45);
+        p.translate(-s / 2, -s / 2);
+        p.drawRoundedRect(QRectF(s * 0.08, s * 0.35, s * 0.52, s * 0.3), s * 0.15, s * 0.15);
+        p.drawRoundedRect(QRectF(s * 0.40, s * 0.35, s * 0.52, s * 0.3), s * 0.15, s * 0.15);
+        break;
+    }
     }
     return pixmap;
 }

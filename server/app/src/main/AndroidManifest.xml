@@ -4,7 +4,13 @@
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
+    <!-- Wallpaper of the phone: read once to show it on the device card. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- FUP Desktop status bar: connectivity indicator. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 
     <!-- Calls (contract v2). All optional: the desktop grants them with `pm grant`. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE"/>
@@ -45,6 +51,18 @@
             </intent-filter>
         </activity>
 
+        <!-- FUP Desktop shell: started by the desktop on a scrcpy virtual display. MIUI refuses the
+             shell uid on a non-exported activity, so it is exported; it only shows the app grid.
+             Nothing here acts on intent extras, and apps can only be launched through the
+             desktop, which validates the request. -->
+        <activity
+            android:name=".desktop.DesktopShellActivity"
+            android:exported="true"
+            android:label="@string/desktop_label"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustNothing"
+            android:theme="@style/Theme.FUP" />
 
         <service
             android:name=".NotificationService"

@@ -1,6 +1,6 @@
 # FUP 1.1.0 release checklist
 
-Status: **not ready to publish.** The emulator and macOS paths are verified; the items in section 2 block a public release. Changelog: [changelog_draft.md](changelog_draft.md). Contract: [api-contract.md](api-contract.md), [decisions_contract_v2.md](decisions_contract_v2.md).
+Status: **not ready to publish.** The emulator and macOS paths of the contract-v2 work are verified; the desktop interface added afterwards (control center, Home, tools wizard, native notifications, wallpaper, FUP Desktop) has only been read, not run, and the items in section 2 block a public release. Changelog: [changelog_draft.md](changelog_draft.md). Contract: [api-contract.md](api-contract.md), [decisions_contract_v2.md](decisions_contract_v2.md).
 
 Version bumps already applied in the working tree (uncommitted):
 
@@ -28,8 +28,8 @@ Legend: "run" means executed and observed; "read" means only inspected.
 | Resilience (connection drops, restarts) | PASS | run, emulator |
 | scrcpy `--new-display --start-app=+pkg -x` and `--no-vd-system-decorations` | PASS | run, emulator Android 17, scrcpy 5.1 |
 | Call permission grant needs a `connect` broadcast afterwards | Fixed and re-tested | run, emulator |
-| `.ts` files: 121 messages in `fup_en_US.ts` and `fup_es.ts` | Counted | read |
-| Packaging script `tools/package_macos.sh` | Exists; builds, prunes unused Qt modules (QtQml, QtQmlModels, QtQuick, QtVirtualKeyboard, `platforminputcontexts`, `virtualkeyboard`, `bearer`), checks the `otool` closure and the ad-hoc signature; reported bundle about 34 MB, dmg about 18 MB | read; script run result as reported by the packaging pass, not re-run here. The stripped bundle was **not launched** by the packager [unverified] |
+| `.ts` files: 508 messages in each of `fup_en_US.ts` and `fup_es.ts`, none `unfinished` | Counted in the working tree (the first pass counted 121) | read; the UI was not run in Spanish to look for English leftovers |
+| Packaging script `tools/package_macos.sh` | Exists; checks `app/tools_manifest.json` (valid for the Mac's architecture, embedded by `app/imgs.qrc`) and that the bundle holds no `adb`, `scrcpy` or `scrcpy-server`; builds, prunes unused Qt modules (QtQml, QtQmlModels, QtQuick, QtVirtualKeyboard, `platforminputcontexts`, `virtualkeyboard`, `bearer`), checks the `otool` closure and the ad-hoc signature; reported bundle about 34 MB, dmg about 18 MB | read; script run result as reported by the packaging pass, not re-run here. The stripped bundle was **not launched** by the packager [unverified] |
 | Pairing state, Unpair and hello backoff (`unpairedByUser`, Legacy reachable, backoff 5/10/20/40/60 s, 4401/4404 schedule one hello) | Documented from code | read only [unverified at run time] |
 | Second launch of FUP sends `show` and exits; `handleLaunchMessage` accepts only `show` or `fup://` | Documented from code | read only [unverified at run time] |
 | Popups: fixed card heights and 8 px gap, empty reply blocked, stale-action fix, cleanup on device removal, `QPointer` animation guard | Documented from code | read only [unverified at run time] |
@@ -37,6 +37,16 @@ Legend: "run" means executed and observed; "read" means only inspected.
 | Android `src/debug` (`DebugTools`, `TestActionReceiver`, `debug_post_notification`) and `src/release` (stub) | Documented from code | read only [unverified: release APK contents not inspected] |
 | QA isolation: `FUP_CACHE_DIR` | Documented from code (`Defs::localPath`) | read only [unverified at run time] |
 | Window titles: main window `FUP`, settings dialog `Settings` (`Ajustes`) | Documented from code | read only [unverified at run time] |
+| Control center as the main window (device sidebar, device panel, per-device settings dialog, rename, forget) | Documented from code | read only [unverified at run time] |
+| Home (launchpad) of each device: four styles, Qt popup closing (outside click, Esc, opening an app) | Documented from code | read only [unverified at run time] |
+| Tools wizard and downloads (SHA-256, HTTPS only, managed / custom / system resolution, 24 h update check) | Documented from code | read only; the downloads were not run against a published release |
+| Per-device settings applied when opening a scrcpy window, showing notifications and calls, and reconnecting | Documented from code (`Device::runScrcpy`, `notificationRoute`, `CallPopup`) | read only; arguments not compared by a harness yet |
+| Native macOS notifications (`UNUserNotificationCenter`: permission, actions, inline reply, dismiss) | Documented from code | read only; delivery from an ad hoc signed build may fail |
+| `POST /wallpaper`, brand logo from `logoapi.sh`, device icon built from both | Documented from code and contract | read only [unverified at run time] |
+| FUP Desktop and `launch_on_display` | Documented from code | read only [unverified at run time] |
+| Call audio: `--audio-source=voice-call` on by default after the call goes ongoing | Documented from code | read only [unverified; no real phone] |
+| macOS native launchers in `~/Applications/Apps de FUP/<device>/` and migration from `~/Applications/FUP` | Documented from code | read only; the earlier flat layout was the one verified on macOS |
+| Dock lifecycle (Dock icon only while the control center is visible) | Documented from code | read only [unverified at run time] |
 | Unit/instrumented Android tests | Not part of this pass | not run |
 
 ## 2. Not verified, and who must verify it
@@ -53,6 +63,11 @@ Legend: "run" means executed and observed; "read" means only inspected.
 | 8 | Listen-only call audio (`--audio-source=voice-call-downlink`) on a phone | Experimental feature, off by default | `elena` on a real phone |
 | 9 | Native launchers: Launchpad/Spotlight open-from-link flow after a full install | Not re-run in this pass | `elena` |
 | 10 | Android unit tests (`./gradlew test`) and a clean `assembleRelease` with R8 | Release R8 build not recorded | `valeria` / `pablo` |
+| 11 | **Publish the tools release** (`fup-tools-5.1.1` in `rsanjuan87/scrcpy`, with `tools_manifest.json` as an asset) and check that every URL in `app/tools_manifest.json` answers (`FUP_TOOLS_CHECK_URLS=1 tools/package_macos.sh`). Without it a clean install cannot download `scrcpy` and the first run ends with missing tools. See `docs/tools_release.md` | The app depends on it at first launch | `pablo`, **Project owner** (publishes) |
+| 12 | **Licence review of the fork release** (LGPL obligations for the scrcpy binaries FUP downloads) before making the release public | Open decision of the owner | **Project owner** |
+| 13 | **Interactive checks of the new desktop interface** on a Mac with the user's FUP closed (the fixed ports 44333 and 44334 are shared): Home as a popup (closes on outside click, Esc, opening an app; no close button), Dock lifecycle, native notifications (permission, delivery, actions, inline reply), wallpaper and brand logo in the card and Home icons, call audio with `adb emu gsm call`, and every per-device setting changing the scrcpy arguments or the behavior | The whole interface was written without a manual pass | `elena` with the owner |
+| 14 | **`scrcpy` download only exists for macOS Apple Silicon** in the embedded manifest. Intel macOS, Linux and Windows users must install scrcpy themselves and set its path, or the manifest has to gain those platforms | Affects who can use a clean install | `pablo`, **Project owner** |
+| 15 | Two functions live in `DeviceCenter`, which nothing opens: changing a device icon by hand and creating or removing the Home launcher. Either wire the window into the interface or drop the dead code, and keep the manual in line | The manual states they are not available | `valeria` |
 
 ### Warning: the tracked `key` file
 
@@ -82,6 +97,7 @@ Follow the branch flow in `CLAUDE.md`: `feature/*` or `fix/*` to `dev` to `beta`
 8. **Merge `beta` into `main`** only when the blockers in section 2 are resolved or explicitly accepted by the owner in writing in the release notes.
 9. **Tag** `v1.1.0` on `main` and create the release with: the signed APK, the macOS `.dmg` or zipped `.app`, SHA-256 checksums, and the changelog. Convert `changelog_draft.md` into the final changelog (keep it in Spanish, the audience language) and remove the draft banner.
 10. **Update docs** that still say "v2 draft" (`docs/api-contract.md`, `docs/user_manual.md` "próximamente" entries) so they match what shipped.
+11. **Publish the tools release first** (section 2, item 11): the desktop downloads `adb`, `scrcpy` and the server on first run, so a build that goes out before the release exists cannot finish its setup. Run `FUP_TOOLS_CHECK_URLS=1 tools/package_macos.sh <out_dir>` right before shipping to prove every manifest URL answers.
 
 ## 4. Rollback and compatibility
 
@@ -93,7 +109,7 @@ Follow the branch flow in `CLAUDE.md`: `feature/*` or `fix/*` to `dev` to `beta`
 
 Rollback options:
 
-- **Desktop:** reinstall the previous `FUP.app`. The new settings (`pairing/*`, `ui/*`, `calls/*`) live in the same settings file and are ignored by the old build. Native launchers created by 1.1.0 use `fup://` links that an old build does not register (not verified); remove them first with "Quitar lanzadores nativos".
+- **Desktop:** reinstall the previous `FUP.app`. The new settings (`pairing/*`, `ui/*`, `calls/*`) live in the same settings file and are ignored by the old build. Native launchers created by 1.1.0 live in `~/Applications/Apps de FUP/<device>/` and use `fup://` links that an old build does not register (not verified); remove them first with "Quitar todos los lanzadores" (an old build looks for its launchers in `~/Applications/FUP` only, so it will not remove them). The settings groups added after the first draft (`[deviceSettings]`, `[launchpad]`, `tools/*`, `ui/*`) are ignored by the old build.
 - **Phone:** `adb install -r` of the previous APK works only if it was signed with the same key as the installed one. Mixing the old (leaked) key and the new key requires an uninstall first.
 - A sticky per-device "v2 seen" flag stops a device that has authenticated once from silently falling back to unauthenticated requests. If a user needs to go back, "Unpair" in the status widget clears it (the code sends the `unpair` broadcast, then removes the `pairing/<serial>` settings group; this path was not exercised for rollback).
 - **Plan for `authMode`:** 1.1.0 ships `warn`. A later release flips the default to `enforce` (decision step 5 in `decisions_contract_v2.md`) once phones with the v2 APK are the norm. Old APKs then get `401` and the tray shows "update the phone app". Do not flip it in 1.1.0.
@@ -105,5 +121,8 @@ Rollback options:
 - **macOS Focus / Do Not Disturb cannot be read** by Qt, so popups ignore it; "Pause notification popups" is the workaround.
 - Windows and Linux are untested; native launchers on those platforms are new code.
 - The desktop re-creates `adb reverse` only when a device connects; if the reverse is dropped while connected, the phone stops reaching the desktop until reconnect (see backlog B5).
-- Real-phone behavior of restricted call permissions and scrcpy call capture is unknown.
+- Real-phone behavior of restricted call permissions and scrcpy call capture is unknown. Call audio from the phone plays on the computer by default (`voice-call`, listen only); there is no way to speak from the computer.
+- **Network connections of the desktop** (say so in the release notes): downloads from `dl.google.com` and `github.com/rsanjuan87/scrcpy`, the update check against GitHub (at most once per 24 h, can be switched off), and the brand logo from `logoapi.sh` (one request per brand; it tells that service which brand of phone is in use). The phone app talks only to the desktop through `adb`.
+- The device icon cannot be changed by hand and the Home launcher cannot be created or removed from the interface (section 2, item 15).
+- The `scrcpy` download exists only for macOS Apple Silicon (section 2, item 14).
 - Call waiting and several simultaneous calls are not handled (one active call per device is assumed).

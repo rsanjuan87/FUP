@@ -178,6 +178,7 @@ QString writeIcon(const QString &srcPath, const QString &icoPath)
     QImage image(srcPath);
     if (image.isNull() || image.width() <= 0 || image.height() <= 0)
         return QString();
+    image = NativeLauncherWriter::squaredIcon(image);  // never stretch a wide icon
     if (image.width() > 256 || image.height() > 256)
         image = image.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     QByteArray png;
@@ -350,7 +351,150 @@ public:
         return result;
     }
 
+    NativeLauncherResult createLauncher(const QString &deviceId,
+                                        const NativeLauncherSpec &spec) override
+    {
+        // createLaunchers already removes our own shortcut for the package first.
+        return createLaunchers(deviceId, {spec});
+    }
+
+    NativeLauncherResult removeLauncher(const QString &deviceId, const QString &pkgId) override
+    {
+        NativeLauncherResult result;
+        const QString root = launchersRoot();
+        if (root.isEmpty() || !isValidPackage(pkgId))
+            return result;
+        ComScope com;
+        if (!com.usable())
+            return result;
+        const QSet<QString> pkgs{pkgId};
+        int others = 0;
+        removeOwned(root, deviceId, &pkgs, &result, &others);
+        if (others == 0 && QDir(root).entryList({QStringLiteral("*.lnk")}, QDir::Files).isEmpty())
+            unregisterUrlScheme(QCoreApplication::applicationFilePath());
+        QDir().rmdir(root);  // only when empty
+        return result;
+    }
+
+    bool hasLauncher(const QString &deviceId, const QString &pkgId) const override
+    {
+        return isValidPackage(pkgId) && hasOwn(deviceId, pkgId);
+    }
+
+    NativeLauncherResult createHomeLauncher(const QString &deviceId, const QString &deviceName,
+                                            const QString &iconPath) override
+    {
+        NativeLauncherResult result;
+        result.failed = 1;
+        if (deviceId.isEmpty() || deviceId.size() > 256 || Fmt::hasControlChars(deviceId)) {
+            result.errorText = QStringLiteral("invalid device id");
+            return result;
+        }
+        const QString root = launchersRoot();
+        const QString exe = QCoreApplication::applicationFilePath();
+        if (root.isEmpty() || exe.isEmpty()) {
+            result.errorText = QStringLiteral("cannot locate Start menu or the FUP binary");
+            return result;
+        }
+        ComScope com;
+        if (!com.usable() || !QDir().mkpath(root)) {
+            result.errorText = QStringLiteral("COM or Start menu folder unavailable");
+            return result;
+        }
+        QString schemeErr;
+        if (!registerUrlScheme(exe, &schemeErr))
+            qWarning() << "native launchers: URL scheme not registered:" << schemeErr;
+        const QSet<QString> only{homeMarkerPkg()};
+        removeOwned(root, deviceId, &only, nullptr);
+
+        const QString marker = Fmt::lnkMarker(deviceId, homeMarkerPkg());
+        if (marker.size() > kMaxMarkerChars) {
+            result.errorText = QStringLiteral("device id too long");
+            return result;
+        }
+        const QString name = resolveDeviceName(deviceId, deviceName);
+        QString base = windowsFileName(QCoreApplication::translate(
+            "NativeLauncherWriter", "Apps of %1", "launcher.home.name").arg(name));
+        if (base.isEmpty())
+            base = QStringLiteral("FUP home");
+        const QStringList candidates = {base, base + QStringLiteral(" (home)"),
+                                        base + QStringLiteral(" (home - ")
+                                            + Fmt::sanitizeIdComponent(deviceId) + QLatin1Char(')')};
+        QString path;
+        for (const QString &c : candidates) {
+            const QString p = root + QLatin1Char('/') + c + QStringLiteral(".lnk");
+            if (!QFileInfo::exists(p)) {
+                path = p;
+                break;
+            }
+        }
+        if (path.isEmpty()) {
+            result.errorText = QStringLiteral("not replacing existing shortcut");
+            return result;
+        }
+        const QString icon = writeIcon(iconPath, homeIconFile(deviceId));
+        if (!writeLnk(path, exe, Fmt::windowsQuoteArg(homeUrl(deviceId)), marker, icon)) {
+            QFile::remove(path);
+            result.errorText = QStringLiteral("cannot write ") + path;
+            return result;
+        }
+        result.failed = 0;
+        result.succeeded = 1;
+        return result;
+    }
+
+    NativeLauncherResult removeHomeLauncher(const QString &deviceId) override
+    {
+        NativeLauncherResult result;
+        const QString root = launchersRoot();
+        if (root.isEmpty())
+            return result;
+        ComScope com;
+        if (!com.usable())
+            return result;
+        const QSet<QString> only{homeMarkerPkg()};
+        int others = 0;
+        removeOwned(root, deviceId, &only, &result, &others);
+        const QString ico = homeIconFile(deviceId);
+        if (!ico.isEmpty())
+            QFile::remove(ico);
+        if (others == 0 && QDir(root).entryList({QStringLiteral("*.lnk")}, QDir::Files).isEmpty())
+            unregisterUrlScheme(QCoreApplication::applicationFilePath());
+        QDir().rmdir(root);  // only when empty
+        return result;
+    }
+
+    bool hasHomeLauncher(const QString &deviceId) const override
+    {
+        return hasOwn(deviceId, homeMarkerPkg());
+    }
+
 private:
+    static bool hasOwn(const QString &deviceId, const QString &pkgKey)
+    {
+        const QString root = launchersRoot();
+        if (root.isEmpty())
+            return false;
+        ComScope com;
+        if (!com.usable())
+            return false;
+        const QDir dir(root);
+        for (const QString &name : dir.entryList({QStringLiteral("*.lnk")}, QDir::Files)) {
+            QString dev, pkg;
+            if (readOwnMarker(dir.filePath(name), &dev, &pkg) && dev == deviceId && pkg == pkgKey)
+                return true;
+        }
+        return false;
+    }
+
+    static QString homeIconFile(const QString &deviceId)
+    {
+        const QString dir = iconsDir();
+        return dir.isEmpty() ? QString()
+                             : dir + QStringLiteral("/fup-home-") + Fmt::sanitizeIdComponent(deviceId)
+                                   + QStringLiteral(".ico");
+    }
+
     // Removes shortcuts carrying our marker for this device (all, or only the given packages).
     // othersLeft counts our shortcuts of other devices.
     static void removeOwned(const QString &root, const QString &deviceId, const QSet<QString> *onlyPkgs,
@@ -367,8 +511,12 @@ private:
                     ++*othersLeft;
                 continue;
             }
-            if (onlyPkgs && !onlyPkgs->contains(pkg))
+            // The Home launcher goes only when asked for by its marker key.
+            if (onlyPkgs ? !onlyPkgs->contains(pkg) : pkg == NativeLauncherWriter::homeMarkerPkg()) {
+                if (!onlyPkgs && othersLeft)
+                    ++*othersLeft;
                 continue;
+            }
             if (QFile::remove(path)) {
                 if (result)
                     ++result->succeeded;

@@ -71,6 +71,8 @@ signals:
     void scrcpyFailed(Device* dev, QString pkgId, QString output);
 
     void deviceDisconected(QString);
+    /// Number of devices adb lists as "unauthorized"; emitted at the first poll and on every change.
+    void unauthorizedChanged(int count);
 private:
     QProcess p;
     QElapsedTimer pollTimer;
@@ -78,6 +80,7 @@ private:
     QSet<QString> lastPresent;
     QTimer autoPollTimer;
     int idlePolls = 0;
+    int lastUnauthorizedCount = -1;
     static constexpr int kFastPollMs = 5000;
     static constexpr int kSlowPollMs = 15000;
     static constexpr int kIdlePollsBeforeBackoff = 10;

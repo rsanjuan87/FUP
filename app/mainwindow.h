@@ -9,10 +9,18 @@
 #include <QThread>
 #include <QVBoxLayout>
 #include <QSystemTrayIcon>
+#include <QToolButton>
 #include <QElapsedTimer>
+#include <QHash>
+#include <QPointer>
+#include <QSet>
+#include <QTimer>
 #include <memory>
 
 #include "Device.h"
+#include "brand_catalog.h"
+#include "mac_effects.h"
+#include "mac_notifications.h"
 #include "WrapLayout.h"
 #include "config.h"
 #include "devicesmanager.h"
@@ -21,6 +29,26 @@
 #include "notification_popup.h"
 #include "call_popup.h"
 #include "device_status_widget.h"
+#include "device_card_widget.h"
+#include "device_profiles.h"
+
+class QAction;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QListWidgetItem;
+class QProgressBar;
+class QStackedWidget;
+class QTabBar;
+class QVBoxLayout;
+class AppButton;
+class DeviceCenter;
+class DeviceSettingsPanel;
+class BrandLogos;
+class FupBadge;
+class FupButton;
+class FupLabel;
+class LaunchpadWindow;
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
@@ -42,15 +70,22 @@ public:
 
     // Starts a phone app (scrcpy window) on the current device. Used by the app buttons
     // and by the fup:// URL flow. Ignored unless deviceId is the current device.
-    void launchApp(const QString &deviceId, const QString &pkgId, const QString &label);
+    // onPhoneScreen = true opens the app on the mirrored main display of the phone instead of
+    // a virtual display, whatever the coherence setting is.
+    void launchApp(const QString &deviceId, const QString &pkgId, const QString &label,
+                   bool onPhoneScreen = false);
 public slots:
     // fup://launch request from a native launcher: selects the device, looks the app up
     // in its launcher list and starts it. Unknown device or package is ignored (qWarning).
     void handleLaunchRequest(QString deviceId, QString pkgId);
     /// Before quitting: asks what to do with the scrcpy windows still open. False cancels the quit.
     bool confirmQuit();
+    /// Launchers of every app of the current device (tray, grid menu).
     void createNativeLaunchers();
     void removeNativeLaunchers();
+    /// Same for a given device (control center).
+    void createLaunchersFor(const QString &deviceId);
+    void removeLaunchersFor(const QString &deviceId);
     void addLauncherSlot(LauncherInfo *info, QString id);
     void launchersClearredSlot(QString);
 
@@ -66,6 +101,30 @@ public slots:
     void parceReceivedMessage(quint32 instanceId, QByteArray message);
 
     void updateNotifStatus();
+
+    // ---- Integration points: entries and buttons are wired already, the bodies are filled in
+    // when the control center, the Home window, the tools dialog and the setup wizard exist. ----
+    /// Opens the control center: the device list (main window).
+    void showControlCenter();
+    /// Opens the devices control center (menu Devices, toolbar, tray, Ctrl+Shift+D).
+    void openControlCenter();
+    /// Opens Home (the per-device app launcher window) for a device (header button, tray, Ctrl+Shift+H).
+    void openHome(const QString &deviceId);
+    /// Opens the per-device configuration (control center, Settings panel of that device).
+    /// Device header, menu Devices and toolbar call it with the current device.
+    void openDeviceSettings(const QString &deviceId);
+    /// Opens the tools status dialog and starts a check (menu Help, tray, empty state).
+    void openToolsCheck();
+    /// Opens the setup wizard on its phone page (menu Help, empty states).
+    void openSetupPhone();
+
+    /// Asks the phone for its app list again (Ctrl+R, grid context menu, empty state).
+    void refreshAppList();
+    /// Battery of the current phone in the header. percent < 0 hides the label (no value known).
+    void setBatteryLevel(int percent, bool charging);
+    /// Number of devices adb lists as "unauthorized" (the device manager does not keep them as
+    /// devices). Above zero and with no device, the window asks to accept USB debugging.
+    void setUnauthorizedDevices(int count);
 protected slots:
     // void loadDeviceslist(QStringList);
     void connectCurrentDevice();
@@ -78,6 +137,7 @@ protected slots:
     void onAppClick(QWidget *w);
     void on_devices_currentIndexChanged(int index);
 
+    void onUnauthorizedChanged(int count) { setUnauthorizedDevices(count); }
     void addDevice(Device *dev);
     void removeDevice(QString id);
     void appClosedSlot(Device *device, QString pkgid);
@@ -93,8 +153,16 @@ private slots:
     void on_actionSettings_triggered();
 
     void on_actionExit_triggered();
+    void on_actionAbout_triggered();
 
     void on_actionNotifications_triggered(bool checked);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void changeEvent(QEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private:
     Ui::MainWindow *ui;
@@ -146,11 +214,194 @@ private:
     void confirmUrlLaunch(const QString &deviceId, const QString &pkgId, const QString &label);
     bool confirmingLaunch = false;
     void retryPendingLaunch();
-    void showTrayInfo(const QString &text);
+    /// Short message: in the status bar while the window is visible, else a tray balloon.
+    void showTrayInfo(const QString &text, bool isError = false);
+
+    // ---- Per-app native launchers and context menus ----
+    void showAppContextMenu(QToolButton *btn, const QPoint &globalPos);
+    void showGridContextMenu(const QPoint &pos);
+    bool launcherSpecFor(Device *device, const QString &pkgId, NativeLauncherSpec *spec) const;
+    void addAppLauncher(const QString &deviceId, const QString &pkgId);
+    void removeAppLauncher(const QString &deviceId, const QString &pkgId);
+    void updateLauncherMark(QToolButton *btn);
+    void refreshLauncherMarks();
+    void showGridMenuAt(const QPoint &globalPos);
+    void copyAppLink(const QString &deviceId, const QString &pkgId);
+    /// Whether the app is pinned in Home. Integration point: Home is not wired yet.
+    bool isPinnedToHome(const QString &deviceId, const QString &pkgId) const;
+    /// Pins or unpins an app in the Home of the device (LaunchpadSettings) and refreshes an open Home.
+    void applyHomePin(const QString &deviceId, const QString &pkgId, bool pin);
+
+    // ---- Device profiles, control center and Home windows ----
+    DeviceProfiles *profiles = nullptr;
+    BrandLogos *brandLogos = nullptr;
+    MacNotifications *macNotifications = nullptr;
+    struct NativeEntry {
+        QPointer<Device> device;
+        NotificationHelper::Entry entry;
+    };
+    QHash<QString, NativeEntry> nativeEntries;
+    QString notificationAppLabel(Device *device, const QString &pkgId) const;
+    void deliverNative(Device *device, const NotificationHelper::Entry &entry);
+    QPointer<DeviceCenter> deviceCenter;
+    QHash<QString, QPointer<LaunchpadWindow>> launchpads;
+    QSet<QString> migratedDevices;    ///< devices whose legacy launchers were already migrated this session
+    QSet<QString> helloSeen;          ///< devices whose phone app said hello this session
+    QHash<QString, QString> nativeNames;  ///< last name given to the native launcher writer
+    QString deviceDisplayName(const QString &deviceId) const;
+    brand_catalog::Brand deviceBrand(const QString &deviceId) const;
+    QPixmap deviceIcon(const QString &deviceId, int size, qreal dpr) const;
+    QImage wallpaperImage(const QString &deviceId) const;
+    void requestBrand(const QString &deviceId) const;
+    DeviceInfoSnapshot deviceSnapshot(const QString &deviceId) const;
+    QList<DeviceInfoSnapshot> allSnapshots() const;
+    void refreshCenterDevice(const QString &deviceId);
+    void refreshCenterAll();
+    // ---- Control center (main window): device list and per-device tabs ----
+    void buildCenterPages(QWidget *parent);
+    void rebuildDeviceList();
+    void rebuildDeviceList(QList<DeviceInfoSnapshot> snaps);
+    void updateCenterRow(QListWidgetItem *item);
+    void updateCenterRow(QListWidgetItem *item, const DeviceInfoSnapshot &snapshot);
+    void refreshMainCenterCard(const QString &deviceId);
+    void showListPage();
+    void enterDevice(const QString &deviceId);
+    void refreshDeviceView();
+    void refreshDeviceView(const QString &id, const DeviceInfoSnapshot &snapshot);
+    void commitDeviceName();
+    void confirmForgetDevice(const QString &deviceId);
+    void onProfileChanged(const QString &deviceId);
+    void refreshDeviceNames();
+    QString homeIconFile(const QString &deviceId) const;
+    void prepareNativeNames(const QString &deviceId);
+    void addHomeLauncher(const QString &deviceId);
+    void removeHomeLauncher(const QString &deviceId);
+    /// Same action for the header button, the Devices menu, the card menu and the Home window.
+    void toggleHomeLauncher(const QString &deviceId);
+    /// Folder or bundle of the device's Home launcher; empty when unknown.
+    QString homeLauncherLocation(const QString &deviceId) const;
+    /// Says where the launcher is (non-blocking), with Show in the file manager and, on macOS,
+    /// Pin to Dock (only after a second explicit confirmation).
+    void showHomeLauncherCreated(const QString &deviceId, const QString &name);
+    void revealInFileManager(const QString &path);
+    void confirmPinToDock(const QString &bundlePath, const QString &name);
+    /// Updates the header button, the Devices menu item and an open Home for this device.
+    void refreshHomeLauncherUi(const QString &deviceId);
+    void forgetDevice(const QString &deviceId);
+    void reconnectDevice(const QString &deviceId);
+    void ensureDeviceCenter();
+    LaunchpadWindow *ensureLaunchpad(const QString &deviceId);
+    void fillLaunchpad(const QString &deviceId);
+    void refreshLaunchpadIdentity(const QString &deviceId);
+    void configureHome(const QString &deviceId);
+    void launchFromHome(const QString &deviceId, const QString &pkgId);
+
+    // ---- Main window layout: header, search, grid and empty states ----
+    enum class MainState { Grid, Tools, ToolsFix, NoDevice, Unauthorized, Offline, Loading, NoApps, NoResults };
+    void buildMainUi();
+    void buildEmptyPage();
+    void buildActions();
+    void refreshThemedIcons();
+    void refreshToolsState();
+    void scheduleStateRefresh();
+    void updateMainState();
+    void applyEmptyState(MainState state, const QString &query);
+    void applyFilter();
+    void restartAppsWait();
+    QList<AppButton *> visibleAppButtons() const;
+    void setCurrentAppButton(AppButton *button, bool takeFocus);
+    void moveAppFocus(AppButton *from, int key);
+    bool handleAppKey(AppButton *button, QKeyEvent *event);
+    void focusSearch();
+
+    // ---- macOS chrome: native toolbar, unified title bar, system menus (all no-ops elsewhere) ----
+    /// Builds the NSToolbar from the existing actions, makes the title bar unified and registers the
+    /// Window / Help menus. Safe to call once, before the first show.
+    void setupMacChrome();
+    /// Builds the native description of one toolbar button from its QAction (state, texts, symbol).
+    QList<mac_effects::ToolbarItem> macToolbarItems() const;
+    void syncMacToolbarItem(QAction *action);
+    /// Keeps Qt content below the (full-size content) title bar and toolbar.
+    void applyMacInset();
+    void registerMacMenus();
+    /// Window title: name of the selected device, or "FUP".
+    void updateWindowTitle();
+    QHash<QString, QAction *> macToolbarActions;  ///< toolbar button id -> action
+    QPointer<QMenu> macWindowMenu;
+    QVBoxLayout *sidebarLayout = nullptr;
+    QVBoxLayout *detailPaneLayout = nullptr;
+    bool macChromeReady = false;
+    int macTitleInset = 0;
+
+    // ---- Control center (main window): device sidebar and device detail pane ----
+    QWidget *centerRoot = nullptr;
+    QStackedWidget *viewHost = nullptr;
+    QWidget *viewPlaceholder = nullptr;
+    QListWidget *centerList = nullptr;
+    QWidget *centerEmpty = nullptr;
+    QWidget *devicePage = nullptr;
+    DeviceHeaderSurface *viewHeader = nullptr;
+    QLabel *viewIcon = nullptr;
+    FupLabel *viewName = nullptr;
+    FupLabel *viewId = nullptr;
+    FupBadge *viewState = nullptr;
+    FupBadge *viewTransport = nullptr;
+    FupButton *viewReconnect = nullptr;
+    FupButton *viewPair = nullptr;
+    FupButton *viewHomeLauncher = nullptr;
+    QAction *actionHomeLauncher = nullptr;
+    FupLabel *listSummary = nullptr;
+    DeviceSettingsPanel *devicePanel = nullptr;
+    QLineEdit *deviceNameEdit = nullptr;
+    QLabel *deviceModelValue = nullptr;
+    QLabel *deviceConnValue = nullptr;
+    QLabel *deviceIdValue = nullptr;
+    QPushButton *devicePairButton = nullptr;
+    QString boundDeviceId;
+
+    QWidget *headerWidget = nullptr;
+    QLabel *batteryLabel = nullptr;
+    QLineEdit *searchEdit = nullptr;
+    QAction *searchIconAction = nullptr;
+    QStackedWidget *pages = nullptr;
+    QLabel *footerCount = nullptr;
+    QTimer filterTimer;
+    QTimer appsWaitTimer;
+    QElapsedTimer appsWait;
+    QPointer<AppButton> currentApp;
+    bool stateRefreshQueued = false;
+    bool quitting = false;
+    bool firstShowHandled = false;
+    bool toolsReady = true;
+    bool toolsMismatch = false;
+    bool appMenuOpen = false;
+    bool appListRefreshPending = false;
+    QString loadedLaunchersDeviceId;
+    QString pendingLaunchersDeviceId;
+    int unauthorizedDevices = 0;
+    int lastStateKey = -1;
+    MainState lastState = MainState::Grid;
+
+    QAction *actionControlCenter = nullptr;
+    QAction *actionHome = nullptr;
+    QAction *actionCheckTools = nullptr;
+    QAction *actionSetupPhone = nullptr;
+    QAction *trayShowAction = nullptr;
+
+    // Empty-state page (one widget, content swapped per state)
+    QWidget *emptyRoot = nullptr;
+    QLabel *emptyGlyph = nullptr;
+    QLabel *emptyTitle = nullptr;
+    QLabel *emptyBody = nullptr;
+    QProgressBar *emptyBusy = nullptr;
+    FupButton *emptyPrimary = nullptr;
+    FupButton *emptySecondary = nullptr;
 
 signals:
     void deviceDisconected(QString);
     void reloadDevices();
+    /// "Pin to Home" / "Remove from Home" in the app menu. Nothing listens until Home exists.
+    void homePinRequested(QString deviceId, QString pkgId, bool pin);
 };
 
 

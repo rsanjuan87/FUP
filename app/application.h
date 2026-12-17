@@ -20,8 +20,11 @@ public:
     // for any other scheme/host/shape. The package id is validated by the caller.
     static bool parseLaunchUrl(const QUrl &url, QString *deviceId, QString *pkgId);
 
+    // Parses fup://home?device=<id>. Same validation of the device id as parseLaunchUrl.
+    static bool parseHomeUrl(const QUrl &url, QString *deviceId);
+
     // Rate-limited entry point shared by every platform: validates the URL with parseLaunchUrl
-    // and emits launchRequested. Returns true when the request was accepted.
+    // (or parseHomeUrl) and emits launchRequested (or homeRequested). Returns true when the request was accepted.
     bool handleLaunchUrl(const QUrl &url);
     // Command-line / single-instance message path (Linux and Windows deliver the URL as an
     // argument). Anything that is not a valid fup://launch URL is ignored.
@@ -34,10 +37,13 @@ public:
 
 private:
     QElapsedTimer lastLaunchRequest;
+    QElapsedTimer lastHomeRequest;
 
 signals:
     // Emitted when the OS opens a fup:// URL (native launcher click).
     void launchRequested(QString deviceId, QString pkgId);
+    // Emitted when the OS opens fup://home?device=<id> (Home launcher click). Never asks for confirmation.
+    void homeRequested(QString deviceId);
     // A second launch asked the running instance to show its main window.
     void showRequested();
 

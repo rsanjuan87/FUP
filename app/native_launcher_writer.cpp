@@ -2,7 +2,79 @@
 #include "Defs.h"
 
 #include <QDebug>
+#include <QPainter>
 #include <QUrl>
+
+QString NativeLauncherWriter::homeUrl(const QString &deviceId)
+{
+    // Host "home" is Defs::UrlHostHome when that constant exists; kept literal here because
+    // Defs.* is not owned by this file.
+    return Defs::UrlScheme + QStringLiteral("://home?device=")
+           + QString::fromLatin1(QUrl::toPercentEncoding(deviceId));
+}
+
+QString NativeLauncherWriter::homeMarkerPkg()
+{
+    return QStringLiteral("@home");
+}
+
+QImage NativeLauncherWriter::squaredIcon(const QImage &src)
+{
+    if (src.isNull() || src.width() <= 0 || src.height() <= 0)
+        return QImage();
+    const int side = qMax(src.width(), src.height());
+    QImage out(side, side, QImage::Format_ARGB32);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.drawImage((side - src.width()) / 2, (side - src.height()) / 2, src);
+    p.end();
+    return out;
+}
+
+void NativeLauncherWriter::setDeviceName(const QString &deviceId, const QString &name)
+{
+    if (name.trimmed().isEmpty())
+        m_deviceNames.remove(deviceId);
+    else
+        m_deviceNames.insert(deviceId, name);
+}
+
+QString NativeLauncherWriter::resolveDeviceName(const QString &deviceId, const QString &specName) const
+{
+    if (!specName.trimmed().isEmpty())
+        return specName;
+    const QString registered = m_deviceNames.value(deviceId);
+    return registered.trimmed().isEmpty() ? deviceId : registered;
+}
+
+NativeLauncherResult NativeLauncherWriter::renameDevice(const QString &, const QString &)
+{
+    return NativeLauncherResult();
+}
+
+NativeLauncherResult NativeLauncherWriter::migrateLegacyLaunchers(const QString &, const QString &)
+{
+    return NativeLauncherResult();
+}
+
+NativeLauncherResult NativeLauncherWriter::createHomeLauncher(const QString &, const QString &,
+                                                              const QString &)
+{
+    NativeLauncherResult r;
+    r.failed = 1;
+    r.errorText = QStringLiteral("not implemented yet");
+    return r;
+}
+
+NativeLauncherResult NativeLauncherWriter::removeHomeLauncher(const QString &)
+{
+    return NativeLauncherResult();
+}
+
+bool NativeLauncherWriter::hasHomeLauncher(const QString &) const
+{
+    return false;
+}
 
 QString NativeLauncherWriter::launchUrl(const QString &deviceId, const QString &pkgId)
 {
@@ -55,6 +127,22 @@ public:
         r.errorText = QStringLiteral("not implemented yet");
         return r;
     }
+
+    NativeLauncherResult createLauncher(const QString &, const NativeLauncherSpec &) override
+    {
+        NativeLauncherResult r;
+        r.errorText = QStringLiteral("not implemented yet");
+        return r;
+    }
+
+    NativeLauncherResult removeLauncher(const QString &, const QString &) override
+    {
+        NativeLauncherResult r;
+        r.errorText = QStringLiteral("not implemented yet");
+        return r;
+    }
+
+    bool hasLauncher(const QString &, const QString &) const override { return false; }
 };
 
 std::unique_ptr<NativeLauncherWriter> NativeLauncherWriter::create()
