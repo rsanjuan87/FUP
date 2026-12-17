@@ -11,24 +11,46 @@ android {
         applicationId = "org.santech.fup"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
         }
+    }
 
-        // Configuración para permitir tráfico en claro
-        manifestPlaceholders["USES_CLEARTEXT_TRAFFIC"] = "true"
+    // Release signing: optional. Values come from Gradle properties (-P or
+    // ~/.gradle/gradle.properties) or environment variables; nothing is stored in the repo.
+    fun signingValue(name: String): String? =
+        (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() }
+            ?: System.getenv(name)?.takeIf { it.isNotBlank() }
 
-        // Configuración para usar el archivo network_security_config.xml
-        manifestPlaceholders["NETWORK_SECURITY_CONFIG"] = "@xml/network_security_config"
+    val fupKeystore = signingValue("FUP_KEYSTORE")
+    val fupKeystorePassword = signingValue("FUP_KEYSTORE_PASSWORD")
+    val fupKeyAlias = signingValue("FUP_KEY_ALIAS")
+    val fupKeyPassword = signingValue("FUP_KEY_PASSWORD")
+    val hasReleaseSigning = fupKeystore != null && fupKeystorePassword != null &&
+        fupKeyAlias != null && fupKeyPassword != null
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(fupKeystore!!)
+                storePassword = fupKeystorePassword
+                keyAlias = fupKeyAlias
+                keyPassword = fupKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -69,13 +91,12 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
-    implementation ("com.google.code.gson:gson:2.10.1")
     implementation ("androidx.appcompat:appcompat:1.7.0")
 
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation ("com.squareup.retrofit2:retrofit:2.11.0")
     implementation ("com.squareup.retrofit2:converter-gson:2.11.0")
-    implementation ("com.squareup.okhttp3:logging-interceptor:4.11.0")
-    implementation ("com.squareup.retrofit2:converter-scalars:2.9.0")
+    implementation ("com.squareup.retrofit2:converter-scalars:2.11.0")
 
 
 }
