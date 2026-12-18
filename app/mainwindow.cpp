@@ -415,10 +415,15 @@ void MainWindow::init(){
             if (it == nativeEntries.constEnd())
                 return;
             const QPointer<Device> dev = it->device;
-            openAppFromNotification(dev.isNull() ? QString() : dev->id(), it->entry.pkgId);
+            openAppFromNotification(dev.isNull() ? QString() : dev->id(), it->entry.pkgId, it->entry.key);
         });
         connect(macNotifications, &MacNotifications::appActivated, this,
-                &MainWindow::openAppFromNotification);
+                [this](const QString &deviceId, const QString &pkgId, const QString &identity) {
+            // The notification may be gone from memory (FUP restarted): the identity still carries the key.
+            const auto it = nativeEntries.constFind(identity);
+            const QString key = it != nativeEntries.constEnd() ? it->entry.key : notificationKeyFrom(deviceId, identity);
+            openAppFromNotification(deviceId, pkgId, key);
+        });
         // Responses left by the notifier apps while FUP was not running.
         QTimer::singleShot(2000, this, &MainWindow::drainNotifierInbox);
         connect(macNotifications, &MacNotifications::deliveryFailed, this,
@@ -473,8 +478,12 @@ void MainWindow::init(){
     // Only an anchor for the per-phone status rows; the menu itself holds global actions.
     trayShowAction->setVisible(false);
     connect(tray, &QSystemTrayIcon::messageClicked, this, [this]() {
-        if (appUpdateReleaseUrl.isEmpty())
+        if (appUpdateReleaseUrl.isEmpty()) {
+            // A phone notification shown as a tray message: open its app (only a recent one).
+            if (lastTrayAge.isValid() && lastTrayAge.elapsed() < 60000 && !lastTrayPkg.isEmpty())
+                openAppFromNotification(lastTrayDevice, lastTrayPkg, lastTrayKey);
             return;
+        }
         QDesktopServices::openUrl(QUrl(appUpdateReleaseUrl));
         appUpdateReleaseUrl.clear();
     });
@@ -1179,7 +1188,59 @@ void MainWindow::handleLaunchRequest(QString deviceId, QString pkgId){
     pendingLaunch.age.start();
 }
 
-void MainWindow::openAppFromNotification(const QString &deviceId, const QString &pkgId){
+// identity = deviceId + "/" + key (see NotificationHelper); a v1 phone has no key ("legacy:").
+QString MainWindow::notificationKeyFrom(const QString &deviceId, const QString &identity)
+{
+    const QString prefix = deviceId + QLatin1Char('/');
+    if (deviceId.isEmpty() || !identity.startsWith(prefix))
+        return QString();
+    const QString rest = identity.mid(prefix.size());
+    return rest.startsWith(QLatin1String("legacy:")) ? QString() : rest;
+}
+
+// After the app window is up, fires the content intent of the notification on the display of that
+// window: the app opens the chat/order/link the notification points to, inside scrcpy.
+void MainWindow::openNotificationContent(Device *device, const QString &pkgId, const QString &key)
+{
+    if (device == nullptr || key.isEmpty() || device->isRemote())
+        return;
+    QPointer<Device> dev(device);
+    auto send = [dev, key](int displayId) {
+        if (dev.isNull())
+            return;
+        dev->openNotification(key, displayId, [](const Device::CommandResult &result) {
+            // Not fatal: the app window is open anyway (old companion, notification already gone...).
+            if (!result.ok)
+                qWarning() << "notification content not opened:" << result.error;
+        });
+    };
+    if (!config.coherenceMode) {
+        // The app opens on the mirrored main screen of the phone.
+        QTimer::singleShot(1500, this, [send]() { send(0); });
+        return;
+    }
+    const int existing = device->virtualDisplayId(pkgId);
+    if (existing > 0) {
+        send(existing);
+        return;
+    }
+    // The window was just started: wait for scrcpy to report its display, then let the app's own
+    // launch settle so its first screen does not cover the content.
+    auto *holder = new QObject(this);
+    auto fired = std::make_shared<bool>(false);
+    connect(device, &Device::virtualDisplayReady, holder, [holder, pkgId, send, fired](QString pkg, int displayId) {
+        if (pkg != pkgId || *fired)
+            return;
+        *fired = true;
+        QTimer::singleShot(1200, holder, [holder, send, displayId]() {
+            send(displayId);
+            holder->deleteLater();
+        });
+    });
+    QTimer::singleShot(20000, holder, &QObject::deleteLater);
+}
+
+void MainWindow::openAppFromNotification(const QString &deviceId, const QString &pkgId, const QString &key){
     Device *device = deviceId.isEmpty() ? nullptr : devicesManager->get(deviceId);
     if (device == nullptr) {
         showControlCenter();
@@ -1196,6 +1257,7 @@ void MainWindow::openAppFromNotification(const QString &deviceId, const QString 
     }
     if (launchable) {
         handleLaunchRequest(deviceId, pkgId);
+        openNotificationContent(device, pkgId, key);
         return;
     }
     showControlCenter();
@@ -1483,6 +1545,10 @@ void MainWindow::on_actionNotifications_triggered(bool checked)
 void MainWindow::setupPopupUi()
 {
     stack = new NotificationStack(&config, this);
+    connect(stack, &NotificationStack::openRequested, this,
+            [this](const QString &deviceId, const QString &pkgId, const QString &key) {
+        openAppFromNotification(deviceId, pkgId, key);
+    });
     stack->setAnchorWindow(this);
 
     // Tray rows: status rows (added per device), then the two popup items.
@@ -1517,6 +1583,12 @@ void MainWindow::hookDevice(Device *dev)
     connect(dev, &Device::notificationPosted, this,
             [this, dev](const NotificationHelper::Entry &entry, bool isUpdate) {
         autoCopyOtp(dev, entry, isUpdate);
+        if (entry.tray) {
+            lastTrayDevice = dev->id();
+            lastTrayPkg = entry.pkgId;
+            lastTrayKey = entry.key;
+            lastTrayAge.start();
+        }
         if (macNotifications != nullptr
                 && config.notificationStyle() == QLatin1String("system")) {
             if (entry.native) {

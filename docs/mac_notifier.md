@@ -25,7 +25,9 @@ notification, FUP posts it through a tiny helper that lives in a bundle wearing 
 4. Click, button, reply or dismissal: macOS starts the helper again, which writes `{"kind":"tap"|"act"|"dismiss",...}`
    into `notifier/inbox/` and runs the FUP executable with `fup://notify`.
 5. FUP (`Application::notifierResponses` -> `MainWindow::drainNotifierInbox`) reads the inbox. A `tap` opens the
-   phone app that raised the notification (`openAppFromNotification`).
+   phone app that raised the notification in its scrcpy window and then fires the notification's own tap action
+   (`notification_open`, see `docs/architecture.md`) on that window's virtual display. The same happens when a popup
+   card, the direct macOS banner or a tray message is clicked.
 
 ## Single instance
 

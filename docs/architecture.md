@@ -79,7 +79,7 @@ The screen itself is not part of either channel: scrcpy talks to the phone throu
 | Handshake | `server/.../Handshake.kt` | `POST /hello` with capabilities and backoff retry |
 | Backoff | `server/.../Backoff.kt` | Single scheduler thread and delay steps |
 | CommandSocket | `server/.../CommandSocket.kt` | OkHttp WebSocket client: `hello` with token, reconnect with backoff, result replies |
-| CommandDispatcher | `server/.../CommandDispatcher.kt` | Routes `notification_action`, `dismiss` and `call_*` commands |
+| CommandDispatcher | `server/.../CommandDispatcher.kt` | Routes `notification_action`, `notification_open`, `dismiss` and `call_*` commands |
 | NotificationActions, ActiveNotifications | `server/.../NotificationActions.kt`, `ActiveNotifications.kt` | Describe a notification's buttons and fire them (with `RemoteInput` for replies); access to the live listener service |
 | CallMonitor, CallTracker, CallControl | `server/.../CallMonitor.kt`, `CallTracker.kt`, `CallControl.kt` | Telephony state, number and contact name, the call state machine, answer/reject/hang up through `TelecomManager` |
 | Defs | `server/.../Defs.kt` | Constants (action names, contract version, default WebSocket port) |
@@ -158,6 +158,11 @@ Android notification posted
        reply   -> same, with the text in `reply` (RemoteInput)
        (x)     -> Device::dismissNotification -> WebSocket dismiss -> cancelNotification
        "removed" from the phone closes the card
+       click on the card / native banner / tray message
+                -> MainWindow::openAppFromNotification: opens the phone app in its scrcpy window, then
+                   Device::openNotification -> WebSocket notification_open{key, displayId}
+                   -> phone fires Notification.contentIntent on the virtual display of that app
+                   (display id from the scrcpy line "New display: ... (id=N)"; 0 when mirroring the main screen)
 ```
 
 The single worker is what makes "icons before the notification" an actual guarantee. A command that gets no `result` in 5 seconds is reported as failed in the card.
@@ -227,7 +232,7 @@ User opens the launcher (Launchpad, Spotlight)
 ### Phone and desktop: WebSocket
 
 - `ws://127.0.0.1:44334/v2/ws`, one live socket per device, JSON text frames up to 64 KiB, first message `hello` with the token. Close codes `4400`, `4401`, `4404`, `4409`, `4413`.
-- Desktop to phone: `notification_action`, `dismiss`, `call_answer`, `call_reject`, `call_hangup`, each answered by `result`. Phone to desktop: `call_state`.
+- Desktop to phone: `notification_action`, `notification_open`, `dismiss`, `call_answer`, `call_reject`, `call_hangup`, each answered by `result`. Phone to desktop: `call_state`.
 
 ### Desktop to phone: adb
 

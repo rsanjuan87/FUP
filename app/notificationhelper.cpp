@@ -178,7 +178,8 @@ void NotificationHelper::handleElement(const QJsonObject &object, const QString 
     entry.popup = showToast && !entry.silent && route == Route::Popup;
     entry.native = showToast && route == Route::Native;
 
-    if (showToast && !entry.silent && route == Route::Tray && tray != nullptr) {
+    entry.tray = showToast && !entry.silent && route == Route::Tray && tray != nullptr;
+    if (entry.tray) {
         // The icon name comes from the phone: only a plain file inside the device icons
         // folder is ever opened.
         QString iconPath = Defs::safeIconFile(deviceId, entry.icon);

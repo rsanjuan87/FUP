@@ -1,5 +1,6 @@
 package org.santech.fup
 
+import android.app.Notification
 import android.content.Context
 import org.json.JSONObject
 
@@ -19,6 +20,7 @@ object CommandDispatcher {
     fun handle(context: Context, type: String, msg: JSONObject): CommandResult? = try {
         when (type) {
             "notification_action" -> notificationAction(context, msg)
+            "notification_open" -> notificationOpen(context, msg)
             "dismiss" -> dismiss(msg)
             "call_answer" -> CallControl.answer(context, msg.optString("callId"))
             "call_reject" -> CallControl.reject(context, msg.optString("callId"))
@@ -41,6 +43,21 @@ object CommandDispatcher {
         val sbn = ActiveNotifications.find(key) ?: return CommandResult.fail("not_found", "notification no longer active")
         if (msg.has("postTime") && msg.optLong("postTime") != sbn.postTime) return CommandResult.fail("stale")
         return NotificationActions.fire(context, sbn.notification, index, reply)
+    }
+
+    /** Fires the tap action (`contentIntent`) of the notification on the display the desktop asks for. */
+    private fun notificationOpen(context: Context, msg: JSONObject): CommandResult {
+        val key = msg.optString("key")
+        val displayId = msg.optInt("displayId", 0)
+        if (key.isEmpty() || displayId < 0) return CommandResult.fail("bad_request")
+        val sbn = ActiveNotifications.find(key) ?: return CommandResult.fail("not_found", "notification no longer active")
+        val result = NotificationOpener.open(context, sbn.notification, displayId)
+        // Like a tap on the phone: a notification that cancels itself when tapped goes away.
+        if (result.ok && (sbn.notification.flags and Notification.FLAG_AUTO_CANCEL) != 0
+            && !sbn.isOngoing && sbn.isClearable) {
+            ActiveNotifications.cancel(key)
+        }
+        return result
     }
 
     private fun dismiss(msg: JSONObject): CommandResult {

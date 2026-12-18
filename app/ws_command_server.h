@@ -21,7 +21,7 @@ class QWebSocketServer;
 ///    4404 unknown device, 4409 replaced by a newer connection, 4413 message too large.
 ///    Success answers {"v":2,"type":"hello_ack","ok":true}.
 ///  - One live connection per device. Protocol pings every 20 s, closed after 2 missed pongs.
-///  - Desktop to phone: notification_action, dismiss, call_answer, call_reject, call_hangup,
+///  - Desktop to phone: notification_action, notification_open, dismiss, call_answer, call_reject, call_hangup,
 ///    each with an `id`; the phone answers {"type":"result","id","ok","error?","detail?"}.
 ///  - Phone to desktop: events call_state, and the request launch_on_display {package,
 ///    activity, displayId} (FUP Desktop shell; answered with a result).
