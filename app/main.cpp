@@ -33,12 +33,26 @@
 
 #include "mainwindow.h"
 #include "application.h"
+#include <cstdio>
 #include "server.h"
 
 #include <QApplication>
+#include <QStyleFactory>
 #include <QSystemTrayIcon>
 #include <QMenu>
 #include <QTimer>
+#include <QTranslator>
+#include <QLibraryInfo>
+#include <QDir>
+#include <QLocale>
+#include <QMessageBox>
+#include <thread>
+#include "Defs.h"
+#include "onboarding_dialog.h"
+#include "tools_manager.h"
+#include "platform_style.h"
+
+MainWindow* w = nullptr;
 
 #ifdef Q_OS_MAC
 #include <CoreFoundation/CoreFoundation.h>
@@ -46,7 +60,6 @@
 #include <IOKit/usb/IOUSBLib.h>
 #include <IOKit/IOMessage.h>
 
-MainWindow* w;
 bool init = false;
 
 void DeviceAdded(void* refCon, io_iterator_t iterator) {
@@ -146,43 +159,76 @@ void startDeviceMonitor() {
 }
 
 #elif defined(Q_OS_LINUX)
-#include <iostream>
-#include <fstream>
-#include <cstdlib>
-
+// No udev rule is written here (that needs root). Devices are loaded at startup and on demand.
 void startDeviceMonitor() {
-    std::ofstream ruleFile("/etc/udev/rules.d/99-android.rules");
-    if (!ruleFile.is_open()) {
-        qCritical() << "Failed to create udev rule file.";
-        return;
-    }
-
-    // Write the udev rule to detect Android devices
-    ruleFile << "SUBSYSTEM==\"usb\", ATTR{idVendor}==\"18d1\", MODE=\"0666\", ACTION==\"add\", RUN+=\"/path/to/your/script.sh\"" << std::endl;
-    ruleFile.close();
-
-    // Reload udev rules
-    system("sudo udevadm control --reload-rules");
-    system("sudo service udev restart");
-
-    qDebug() << "udev rule created and service restarted. Now listening for Android device connections.";
+    qDebug() << "USB hotplug monitor is not available on Linux; use the refresh action.";
 }
 
 #endif
 
 int main(int argc, char *argv[]) {
+    // Device icons and pixmaps are drawn at the device pixel ratio (must be set before the app exists).
+    QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
 
     HttpServer server;
-    QString arg0(argv[0]);
     // qputenv("QT_QPA_PLATFORM_PLUGIN_PATH", QString(QFileInfo(argv[0]).dir().path()+"/Plugins").toUtf8());
     Application app(argc, argv, true);
-    QStringList argl = app.arguments();
+#ifdef Q_OS_MACOS
+    if (QStyle *nativeStyle = QStyleFactory::create(QStringLiteral("macintosh")))
+        app.setStyle(nativeStyle);
+#endif
+    const QStringList argl = app.arguments();
+    bool backgroundStart = false;
+    for (int i = 1; i < argl.size(); ++i) {
+        if (argl.at(i) == QLatin1String("--background"))
+            backgroundStart = true;
+    }
 
-    QString args = argl.join(' ').remove(arg0).trimmed();
+    // Linux/Windows: the OS starts a second FUP with the fup:// URL as an argument. Hand it to
+    // the running instance and exit; the URL is validated by the primary, not here.
+    QList<QByteArray> launchUrls;
+    for (int i = 1; i < argl.size(); ++i) {
+        if (argl.at(i).startsWith(Defs::UrlScheme + QStringLiteral("://"), Qt::CaseInsensitive))
+            launchUrls.append(argl.at(i).toUtf8());
+    }
+    if (app.isSecondary()) {
+        // A second launch (autostart, direct exec, Linux/Windows launcher) never starts a second
+        // instance: no ports, no tray icon, no config access. It asks the running one to show
+        // its window, or hands it the fup:// URL, and exits.
+        const QByteArray message = launchUrls.isEmpty() ? Application::showMessage()
+                                                        : launchUrls.first();
+        // One message per launch: the receiving socket may merge back-to-back messages.
+        const bool sent = app.sendMessage(message, 1000);
+        if (!sent)
+            fprintf(stderr, "FUP is already running but did not answer. Close it and start FUP again.\n");
+        return sent ? 0 : 1;
+    }
 
-    qRegisterMetaType<QList<LauncherInfo*>>("QList<LauncherInfo*>");
-    qRegisterMetaType<QSet<LauncherInfo*>>("QSet<LauncherInfo*>");
-    qRegisterMetaType<QProcess::ExitStatus>("QProcess::ExitStatus");
+    platform_style::install(app); // Windows/Linux native look; no-op on macOS
+
+    // Qt6: Many types are auto-registered, but we keep these for custom types
+    qRegisterMetaType<QList<LauncherInfo*>>();
+    qRegisterMetaType<QSet<LauncherInfo*>>();
+
+    // Qt's own strings (standard buttons, file dialogs) come from qtbase_<lang>.qm. Look in the bundle first
+    // (FUP.app/Contents/Resources/translations), then next to the executable, then the Qt install; when no file
+    // exists nothing is installed and the explicit button texts set in the dialogs still apply.
+    QTranslator qtTranslator;
+    const QStringList qtDirs = {QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/translations"),
+                                QCoreApplication::applicationDirPath() + QStringLiteral("/translations"),
+                                QLibraryInfo::location(QLibraryInfo::TranslationsPath)};
+    for (const QString &dir : qtDirs) {
+        if (QDir(dir).exists()
+            && qtTranslator.load(QLocale(), QStringLiteral("qtbase"), QStringLiteral("_"), dir)) {
+            app.installTranslator(&qtTranslator);
+            break;
+        }
+    }
+
+    // Translations are embedded (embed_translations): fup_<lang>.qm under :/i18n.
+    QTranslator translator;
+    if (translator.load(QLocale(), QStringLiteral("fup"), QStringLiteral("_"), QStringLiteral(":/i18n")))
+        app.installTranslator(&translator);
 
     QSystemTrayIcon tray;
     tray.setIcon(QIcon(":tray_light"));
@@ -196,7 +242,6 @@ int main(int argc, char *argv[]) {
     QMenu menu;
     tray.setContextMenu(&menu);
     w = new MainWindow (&tray, &menu, &server);
-    w->show();
     app.setQuitOnLastWindowClosed(false);
 
     QTimer::singleShot(5000, []{
@@ -211,15 +256,67 @@ int main(int argc, char *argv[]) {
 #endif
     });
 
-    QObject::connect(&app, SIGNAL(instanceStarted()), w, SLOT(show()));
+    app.quitGuard = []() { return w == nullptr || w->confirmQuit(); };
+    QObject::connect(&app, SIGNAL(instanceStarted()), w, SLOT(showControlCenter()));
+    QObject::connect(&app, &Application::launchRequested, w, &MainWindow::handleLaunchRequest);
+    QObject::connect(&app, &Application::homeRequested, w, &MainWindow::openHome);
+    QObject::connect(&app, &Application::showRequested, w, []() {
+        if (w != nullptr)
+            w->showControlCenter();
+    });
     QObject::connect(&app, SIGNAL(receivedMessage(quint32, QByteArray)), w, SLOT(parceReceivedMessage(quint32, QByteArray)));
 
 #ifdef Q_OS_MACOS
-    QObject::connect(&app, SIGNAL(clickedOnDock()), w, SLOT(show()));
+    QObject::connect(&app, SIGNAL(clickedOnDock()), w, SLOT(showControlCenter()));
 #endif
-    w->parceReceivedMessage(0, args.toUtf8());
+    // Cold start shows the control center (device list) unless FUP was started in the background
+    // or a fup:// launcher URL asked for an app / Home: those must never show the control center.
+    QTimer coldShow;
+    if (!backgroundStart && launchUrls.isEmpty()) {
+        coldShow.setSingleShot(true);
+        coldShow.setInterval(350);
+        QObject::connect(&coldShow, &QTimer::timeout, w, []() {
+            if (w != nullptr && !w->isVisible())
+                w->showControlCenter();
+        });
+        QObject::connect(&app, &Application::launchRequested, &coldShow,
+                         [&coldShow]() { coldShow.stop(); });
+        QObject::connect(&app, &Application::homeRequested, &coldShow,
+                         [&coldShow]() { coldShow.stop(); });
+        coldShow.start();
+    }
+    // Cold start through a fup:// URL: the main window keeps the request until the device and
+    // its launcher list are known (see MainWindow::handleLaunchRequest).
+    for (const QByteArray &url : qAsConst(launchUrls))
+        w->parceReceivedMessage(0, url);
 
-    server.start();
+    // Tools: the wizard shows on the first run, or when a tool FUP can download is missing.
+    // The update check runs in the background and never blocks the UI.
+    QTimer::singleShot(800, w, []() {
+        if (w == nullptr)
+            return;
+        if (OnboardingDialog::shouldShow()) {
+            OnboardingDialog wizard(w);
+            wizard.exec();
+        }
+    });
+    ToolsManager &tools = ToolsManager::instance();
+    QObject::connect(&tools, &ToolsManager::updateAvailable, w,
+                     [&tray](const QString &, const QStringList &) {
+        tray.showMessage(QObject::tr("FUP tools update", "tools.update_title"),
+                         QObject::tr("A newer set of tools is available. Open Settings > Check tools to update.",
+                                     "tools.update_message"),
+                         QSystemTrayIcon::Information, 10000);
+    });
+    tools.startupCheck();
+
+    if (!server.start()) {
+        QMessageBox::warning(w, "FUP",
+                             "Could not listen on port " + QString::number(Defs::serverPort) +
+                                 ": " + server.errorString() +
+                                 "\nNotifications and apps from the phone will not arrive. "
+                                 "Close the other program using the port and restart FUP.");
+    }
 
 
     return app.exec();

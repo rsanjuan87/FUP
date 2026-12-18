@@ -1,23 +1,126 @@
-
-#include "Defs.h"
 #include "Defs.h"
 #include "Device.h"
+#include "popup_style.h"
+#include "ws_command_server.h"
+#include "virtual_display_watcher.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QtCore/qjsonarray.h>
 #include <QtCore/qjsonobject.h>
 #include <QMap>
 #include <QProcess>
+#include <QPainter>
+#include <QImageReader>
+#include <QSaveFile>
+#include <QImage>
 #include <QSet>
 #include <QGuiApplication>
 #include <QScreen>
-#include <QSvgRenderer>
-#include <QPainter>
-#include <QMessageBox>
+#include <QPixmap>
+#include <QPointer>
+#include <QRegularExpression>
+#include <QDateTime>
+#include <QTimer>
+#include <QFile>
+#include <QDir>
+#include <QFileInfo>
+#include <QCoreApplication>
 
 #ifdef Q_OS_WIN
     #include <windows.h>
 #endif
+
+namespace {
+/// Longest wait for adb calls that run on the GUI thread.
+constexpr int kBlockingAdbTimeoutMs = 4000;
+/// Asynchronous adb calls are killed after this long so they cannot pile up.
+constexpr int kAsyncAdbTimeoutMs = 30000;
+
+/// File name of the per-app scrcpy symlink, which is also the macOS process name.
+/// Titles come from the phone, so path separators and control characters are removed.
+QString processNameFor(const QString &title)
+{
+    QString name = title;
+    name.replace(QRegularExpression(QStringLiteral("[/\\\\:\\x00-\\x1f]")), "_");
+    while (name.startsWith('.'))
+        name.replace(0, 1, '_');
+    if (name.isEmpty())
+        name = QStringLiteral("app");
+    return name;
+}
+
+/// Logs a program that cannot be started once per path, so a missing adb does not flood the log.
+void reportStartFailure(const QString &program, const QString &detail)
+{
+    static QSet<QString> reported;
+    if (reported.contains(program))
+        return;
+    reported.insert(program);
+    qWarning() << "could not start" << program << ":" << detail;
+}
+
+/// Quotes a value for the Android shell (adb joins its arguments into one shell command).
+QString shellQuote(const QString &value)
+{
+    QString quoted = value;
+    quoted.replace("'", "'\\''");
+    return "'" + quoted + "'";
+}
+
+struct BlockingResult {
+    bool ok = false;
+    int exitCode = -1;
+    QString output;
+};
+
+/// Runs a short program on the calling thread, but never longer than timeoutMs.
+BlockingResult runBlocking(const QString &program, const QStringList &args,
+                           int timeoutMs = kBlockingAdbTimeoutMs)
+{
+    BlockingResult result;
+    QProcess p;
+    p.setProcessChannelMode(QProcess::MergedChannels);
+    p.start(program, args);
+    if (!p.waitForStarted(timeoutMs)) {
+        reportStartFailure(program, p.errorString());
+        return result;
+    }
+    if (!p.waitForFinished(timeoutMs)) {
+        qWarning() << program << args << "did not finish in" << timeoutMs << "ms, killing it";
+        p.kill();
+        p.waitForFinished(1000);
+        return result;
+    }
+    result.ok = true;
+    result.exitCode = p.exitCode();
+    result.output = QString::fromUtf8(p.readAll()).remove("\r");
+    return result;
+}
+
+/// Extracts the physical density from `wm density` output.
+QString parseDensity(const QString &out)
+{
+    QString dpi;
+    const QStringList lines = out.trimmed().split("\n");
+    for (const QString &line : lines) {
+        if (line.contains("Physical")) {
+            dpi = line.split(": ").last().trimmed();
+            break;
+        }
+    }
+    if (dpi.isEmpty())
+        dpi = out.split(": ").last().trimmed();
+    bool valid = false;
+    dpi.toDouble(&valid);
+    return valid ? dpi : QString();
+}
+} // namespace
+
+static bool isAudioKey(const QString &pkgId)
+{
+    return pkgId == Defs::ActionAudio || pkgId == Defs::ActionCallAudio;
+}
 
 Device::Device(QString line, Config *conf, QSystemTrayIcon *t, QObject *parent)
     : QObject{parent}
@@ -29,52 +132,60 @@ Device::Device(QString line, Config *conf, QSystemTrayIcon *t, QObject *parent)
     line= line.trimmed();
     this->_line = line;
     this->config = conf;
+    notifHelper = std::make_unique<NotificationHelper>(id(), t);
+    connect(notifHelper.get(), &NotificationHelper::notificationPosted,
+            this, &Device::notificationPosted);
+    connect(notifHelper.get(), &NotificationHelper::notificationRemoved,
+            this, &Device::notificationRemoved);
+    notifHelper->setRouter([this](bool hasOtp) { return notificationRoute(hasOtp); });
     init();
-
-    notifHelper = new NotificationHelper(id(), t, conf, remoteFupIconsDir());
 }
 
 void Device::init(){
-    // adb.setProcessChannelMode(QProcess::MergedChannels);
-    // connect(&adb, SIGNAL(finished(int)), this, SLOT(readAdb(int)));
-
+    if (appAdder != nullptr)
+        return;
 
     logcat.setProcessChannelMode(QProcess::MergedChannels);
     connect(&logcat, &QIODevice::readyRead, this, &Device::readLogcat);
     connect(&logcat, &QProcess::readyReadStandardError, this, &Device::readLogcat);
     connect(&logcat, &QProcess::readyReadStandardOutput, this, &Device::readLogcat);
-    connect(&logcat, &QProcess::finished, this, [this]{
-        emit deviceDisconected(id());
+    connect(&logcat, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this]{
+        if (!disconnecting)
+            emit deviceDisconected(id());
+    });
+    connect(&logcat, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error){
+        if (error == QProcess::FailedToStart)
+            reportStartFailure(config->adbPath(), logcat.errorString());
     });
 
-    if(appAdder == nullptr)
-        appAdder = new AppAdder(config, id(), remoteFupDir()+"/launchers.json", parent());
+    appAdder = new AppAdder(config, id(), QString(), this);
     connect(appAdder, &AppAdder::addLauncher, this, &Device::addedLauncherSlot);
     connect(appAdder, &AppAdder::launchersClearred, this, &Device::Cleared);
     connect(appAdder, &AppAdder::launchersSet, this, &Device::launchersSetSlot);
 
     connect(appAdder, &AppAdder::deviceDiconected, this, &Device::deviceDisconectedSlot);
 
-    appAdder->start();
-    screenSize();
-    screenDpi();
-    lastScreenId();
+    loadDpiAsync();
 }
 
-
-
 Device::~Device(){
-    // adb.terminate();
+    disconnecting = true;
+
     const QStringList keys = scrcpyProcess.keys();
     for(const QString &key: keys){
         QProcess * p = scrcpyProcess.take(key);
         if(p != nullptr){
-            p->terminate();
-            // p->deleteLater();
+            QObject::disconnect(p, nullptr, this, nullptr);
+            p->kill();
+            p->waitForFinished(1000);
             delete p;
         }
     }
-    logcat.terminate();
+    QObject::disconnect(&logcat, nullptr, this, nullptr);
+    if (logcat.state() != QProcess::NotRunning) {
+        logcat.kill();
+        logcat.waitForFinished(1000);
+    }
 }
 
 QString Device::id(){
@@ -82,17 +193,16 @@ QString Device::id(){
 }
 
 QString Device::status(){
-    try{
-        if (nulled()) {
-            throw QException();
-        }
-        if(_line.contains("product")){
-            return _line.split(" product:").first().split(" ")[1];
-        }else{
-            return _line.split(" transport_id:").first().split(" ").last();
-        }
-    }catch(QException e){
-        qDebug() << e.what();
+    if (nulled())
+        return "offline";
+    if(_line.contains("product")){
+        const QStringList parts = _line.split(" product:").first().split(" ");
+        if (parts.size() > 1)
+            return parts.at(1);
+    }else{
+        const QString state = _line.split(" transport_id:").first().split(" ").last();
+        if (state != id())
+            return state;
     }
     return "offline";
 }
@@ -119,144 +229,150 @@ QString Device::transportId(){
 
 
 QString Device::screenSize(QString screenId){
-    // if(_screenSize.isEmpty()){
-    QString _screenSize;
-        QProcess p;
-        p.setProcessChannelMode(QProcess::MergedChannels);
-        QStringList params;
-        params << "-s" << id() << "shell" << "wm" << "size" << "-d" << screenId;
-        p.start(config->adbPath(), params);
-        p.waitForFinished();
-        QString out = QString(p.readAll()).remove("\r");
-        QString line = out.trimmed();
-        _screenSize = QString(line.split(": ").last().remove("\n"));
-    // }
-    return _screenSize;
+    static const QRegularExpression digits(
+        QRegularExpression::anchoredPattern(QStringLiteral("\\d+")));
+    if (nulled() || !digits.match(screenId).hasMatch())
+        return QString();
+    const BlockingResult r = runBlocking(config->adbPath(), QStringList()
+                                         << "-s" << id() << "shell" << "wm" << "size" << "-d" << screenId);
+    if (!r.ok)
+        return QString();
+    // The value ends up in a scrcpy argument: only "<width>x<height>" is accepted.
+    const QString size = QString(r.output.trimmed().split(": ").last().remove("\n"));
+    return Defs::isValidScreenSize(size) ? size : QString();
 }
 
 
 QString Device::screenDpi(QString screenId){
-    // if(_dpi.isEmpty()){
-        QString _dpi;
-        QProcess p;
-        p.setProcessChannelMode(QProcess::MergedChannels);
-        QStringList params;
-        params << "-s" << id() << "shell" << "wm" << "density" << "-d" << screenId;
-        p.start(config->adbPath(), params);
-        p.waitForFinished();
-        QString out = QString(p.readAll()).remove("\r");
-        QStringList lines = out.trimmed().split("\n");
-        for(QString line: lines){
-            if(line.contains("Physical")){
-                _dpi = QString(line.split(": ").last().remove("\n"));
-                break;
-            }
-        }
-        if(_dpi.isEmpty()){
-            _dpi = QString(out.split(": ").last().remove("\n"));
-        }
-    // }
-    return _dpi;
+    if (screenId == "0" && !_screenDpi.isEmpty())
+        return _screenDpi;
+
+    static const QRegularExpression digits(
+        QRegularExpression::anchoredPattern(QStringLiteral("\\d+")));
+    if (nulled() || !digits.match(screenId).hasMatch())
+        return QString();
+    const BlockingResult r = runBlocking(config->adbPath(), QStringList()
+                                         << "-s" << id() << "shell" << "wm" << "density" << "-d" << screenId);
+    if (!r.ok)
+        return QString();
+    const QString dpi = parseDensity(r.output);
+    if (screenId == "0")
+        _screenDpi = dpi;
+    return dpi;
 }
 
-
-QStringList Device::screens(){
-    QProcess p;
-    p.setProcessChannelMode(QProcess::MergedChannels);
-    QStringList params;
-    params << "-s" << id() << "shell" << "dumpsys" << "display" << "|" << "grep" << "mDisplayId=";
-    p.start(config->adbPath(), params);
-    p.waitForFinished();
-    QString out = QString(p.readAll()).remove("\r");
-    if(out.contains("not found")){
-        emit deviceDisconected(id());
-        // throw DeviceDisconectedException();
-    }
-    QSet<int> set;
-    for(QString l : out.split("\n")){
-        if(l.isEmpty())continue;
-        set <<  l.remove("mDisplayId=").remove(" ").remove(":").toInt();
-    }
-    QList<int> list = set.values();
-    std::sort(list.begin(), list.end());
-    QStringList res;
-    for(int e : list){
-        res << QString().setNum(e);
-    }
-
-    return res;
+void Device::loadDpiAsync(){
+    if (nulled())
+        return;
+    startAdb(QStringList() << "-s" << id() << "shell" << "wm" << "density" << "-d" << "0",
+             [this](QProcess *p){
+        const QString dpi = parseDensity(QString::fromUtf8(p->readAll()).remove("\r"));
+        if (!dpi.isEmpty())
+            _screenDpi = dpi;
+    });
 }
 
 QSet<LauncherInfo *> Device::launchers()
 {
-    if (this != nullptr && appAdder != nullptr) {
+    if (appAdder != nullptr)
         return appAdder->launchers;
-    } else {
-        // Manejo cuando appAdder es nulo
-        return QSet<LauncherInfo*>();
-    }
+    return QSet<LauncherInfo*>();
 }
 
-QString Device::remoteFupDir(){
-    if (_fupDir.isEmpty()){
-        QProcess p;
-        p.setProcessChannelMode(QProcess::MergedChannels);
-        QStringList params;
-        params << "-s" << id() << "shell" << "run-as org.santech.fup pwd";
-        p.start(config->adbPath(), params);
-        p.waitForFinished();
-        QString out = QString(p.readAll()).remove("\r");
-        out = out.trimmed()+"/files";
-        _fupDir = out;
-    }
-    return _fupDir;
+/// Finds the Android companion APK shipped next to the desktop app (or set in FUP_APK).
+static QString companionApkPath()
+{
+    const QString dir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        qEnvironmentVariable("FUP_APK"),
+        dir + "/../Resources/fup.apk",
+        dir + "/fup.apk",
+        dir + "/../share/fup/fup.apk",
+    };
+    for (const QString &c : candidates)
+        if (!c.isEmpty() && QFileInfo::exists(c))
+            return QFileInfo(c).absoluteFilePath();
+    return QString();
 }
 
-QString Device::remoteFupIconsDir(){
-    return QString(remoteFupDir() + "/icons");
+/// Installs the companion app when the phone does not have it. Tried once per run and device.
+static void ensureCompanionInstalled(const QString &adb, const QString &serial)
+{
+    static QSet<QString> tried;
+    if (tried.contains(serial))
+        return;
+    const BlockingResult has = runBlocking(adb, QStringList()
+        << "-s" << serial << "shell" << "pm" << "list" << "packages" << Defs::KEY_PACKAGE_ID);
+    if (!has.ok || has.exitCode != 0 || has.output.contains(Defs::KEY_PACKAGE_ID))
+        return;
+    tried.insert(serial);
+    const QString apk = companionApkPath();
+    if (apk.isEmpty()) {
+        qWarning() << "companion app missing on" << serial << "and no fup.apk was found";
+        return;
+    }
+    const BlockingResult r = runBlocking(adb, QStringList()
+        << "-s" << serial << "install" << "-r" << apk, 120000);
+    if (r.ok && r.output.contains("Success"))
+        qInfo() << "companion app installed on" << serial;
+    else
+        qWarning() << "companion install failed on" << serial << r.output.trimmed()
+                   << "(Xiaomi: enable 'Install via USB' in developer options)";
 }
 
 void Device::connectDevice(){
 
-    if (this == nullptr || logcat.state() == QProcess::Running) {
+    if (nulled() || logcat.state() != QProcess::NotRunning) {
         return;
     }
-
-    QProcess p;
-    p.setProcessChannelMode(QProcess::MergedChannels);
-
-    // /////creating remote folders
-    // QStringList params;
-    // params << "-s" << id() << "shell mkdir -p " + Defs::remoteFupIconsDir() + " && chmod 777 -R " + Defs::remoteFupDir();
-    // p.start(config->adbPath(), cmd.split(" "));
-    // p.waitForFinished();
-    // QString out = QString(p.readAll()).remove("\r");
-
-    // //clean p readstream
-    // QString(p.readAll()).remove("\r");
-
-    //get remote date
+    disconnecting = false;
+    ensureCompanionInstalled(config->adbPath(), id());
+    _screenDpi.clear();
+    loadDpiAsync();
 
     QStringList params;
-    params << "reverse" <<( "tcp:"+QString().setNum(Defs::serverPort)) <<( "tcp:"+QString().setNum(Defs::serverPort));
-    p.start(config->adbPath(), params);
-    p.waitForFinished();
+    // HTTP port, and the WebSocket command channel (contract v2) next to it.
+    for (const int port : {Defs::serverPort, Defs::wsPort}) {
+        params.clear();
+        params << "-s" << id() << "reverse"
+               << ("tcp:"+QString::number(port))
+               << ("tcp:"+QString::number(port));
+        runBlocking(config->adbPath(), params);
+    }
 
-    p.start(config->adbPath() , QString("-s "+ id() +" shell date +'%m-%d %H:%M:%S.000'").split(" "));
-    p.waitForFinished();
-    QString time = QString(p.readAll()).remove("\r").replace("\n", "");
-    //to connnect logcat with that date
+    //get remote date to connect logcat from that moment
+    const BlockingResult dateResult = runBlocking(config->adbPath(), QStringList()
+        << "-s" << id() << "shell" << "date" << "+'%m-%d %H:%M:%S.000'");
+    const QString time = dateResult.output.trimmed();
+    static const QRegularExpression timePattern(QRegularExpression::anchoredPattern(
+        QStringLiteral("\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}")));
+
     params.clear();
-    // QString("-s "+ id() +" shell logcat -s "+ Defs::KEY_PACKAGE_ID + " -T '"+time+"'").split(" ")
-    params << "-s" << id() << "logcat" << "-s" << Defs::KEY_PACKAGE_ID << "-T" << time;
+    params << "-s" << id() << "logcat" << "-s" << Defs::KEY_PACKAGE_ID << "-T"
+           << (timePattern.match(time).hasMatch() ? time : QStringLiteral("1"));
     logcat.start(config->adbPath(), params);
 
-    // runInAdb("monkey -p " + Defs::KEY_PACKAGE_ID + "  -c android.intent.category.LAUNCHER 1");
+    // Every permission in one adb call, before the phone is paired so the app starts with them.
+    // Failures are ignored (some ROMs refuse a grant); the call dialog covers what is missing.
+    {
+        const QString pkg = Defs::KEY_PACKAGE_ID;
+        QStringList cmds;
+        for (const char *perm : {"POST_NOTIFICATIONS", "READ_PHONE_STATE", "READ_CALL_LOG",
+                                 "READ_CONTACTS", "ANSWER_PHONE_CALLS",
+                                 "READ_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES"})
+            cmds << "pm grant " + pkg + " android.permission." + perm;
+        cmds << "cmd notification allow_listener " + pkg + "/" + pkg + ".NotificationService";
+        cmds << "cmd deviceidle whitelist +" + pkg;
+        runBlocking(config->adbPath(), QStringList()
+                    << "-s" << id() << "shell" << cmds.join("; "));
+    }
 
+    refreshIdentity();
+
+    // The token is sent on every connect: it heals a reinstall or cleared app data.
+    sendPair(true);
     requestAction(Defs::KEY_START_SERVICE);
     requestAction(Defs::KEY_GET_LAUNCHERS);
-    runInAdb("pm grant " + Defs::KEY_PACKAGE_ID + " android.permission.POST_NOTIFICATIONS");
-    //todo not asignable runInAdb("pm grant " + Defs::KEY_PACKAGE_ID + " android.permission.BIND_NOTIFICATION_LISTENER_SERVICE");
     runInAdb("monkey -p "+Defs::KEY_PACKAGE_ID+" -c android.intent.category.LAUNCHER 1", [this](QProcess* p){
         QString out = QString(p->readAll());
         if(out.contains("error"))
@@ -264,15 +380,157 @@ void Device::connectDevice(){
     });
 }
 
+void Device::resumeHelper()
+{
+    if (nulled())
+        return;
+
+    ensureCompanionInstalled(config->adbPath(), id());
+
+    // Recreate both adb reverse tunnels on every desktop open. This also repairs sessions
+    // lost after adb reconnect or phone unlock while FUP stayed running.
+    for (const int port : {Defs::serverPort, Defs::wsPort}) {
+        runBlocking(config->adbPath(), QStringList()
+            << "-s" << id() << "reverse"
+            << (QStringLiteral("tcp:") + QString::number(port))
+            << (QStringLiteral("tcp:") + QString::number(port)));
+    }
+
+    sendPair(true);
+    requestAction(Defs::KEY_START_SERVICE);
+    requestAction(Defs::KEY_GET_LAUNCHERS);
+    runInAdb(QStringLiteral("monkey -p ") + Defs::KEY_PACKAGE_ID
+             + QStringLiteral(" -c android.intent.category.LAUNCHER 1"), [this](QProcess *p) {
+        if (p == nullptr)
+            return;
+        const QString out = QString::fromUtf8(p->readAll());
+        if (out.contains(QLatin1String("error")))
+            runInAdb(QStringLiteral("am start -n ") + Defs::KEY_PACKAGE_ID
+                     + QStringLiteral("/.MainActivity"));
+    });
+}
+
+void Device::refreshIdentity()
+{
+    if (nulled())
+        return;
+    const QString script = QStringLiteral(
+        "echo @name; settings get global device_name; "
+        "echo @manufacturer; getprop ro.product.manufacturer; "
+        "echo @brand; getprop ro.product.brand; "
+        "echo @model; getprop ro.product.model; "
+        "echo @market; getprop ro.product.marketname; "
+        "echo @market2; getprop ro.product.vendor.marketname; "
+        "echo @market3; getprop ro.config.marketing_name");
+    const BlockingResult r = runBlocking(config->adbPath(), QStringList() << "-s" << id() << "shell" << script);
+    if (!r.ok || r.exitCode != 0)
+        return;
+    const QSet<QString> known = {QStringLiteral("name"), QStringLiteral("manufacturer"),
+                                 QStringLiteral("brand"), QStringLiteral("model"),
+                                 QStringLiteral("market"), QStringLiteral("market2"),
+                                 QStringLiteral("market3")};
+    const QStringList lines = r.output.split(QRegularExpression(QStringLiteral("[\\r\\n]+")),
+                                             Qt::SkipEmptyParts);
+    QHash<QString, QString> values;
+    QString key;
+    for (const QString &raw : lines) {
+        const QString line = raw.trimmed();
+        if (line.startsWith('@') && known.contains(line.mid(1))) {
+            key = line.mid(1);
+            continue;
+        }
+        if (!key.isEmpty() && !values.contains(key))
+            values.insert(key, line);
+    }
+    auto clean = [](const QString &value) {
+        const QString t = value.trimmed();
+        return t.compare(QLatin1String("null"), Qt::CaseInsensitive) == 0 ? QString() : t;
+    };
+    const QString name = clean(values.value(QStringLiteral("name")));
+    const QString manufacturer = clean(values.value(QStringLiteral("manufacturer")));
+    const QString brand = clean(values.value(QStringLiteral("brand")));
+    QString market = clean(values.value(QStringLiteral("market")));
+    if (market.isEmpty())
+        market = clean(values.value(QStringLiteral("market2")));
+    if (market.isEmpty())
+        market = clean(values.value(QStringLiteral("market3")));
+    if (name == _deviceName && manufacturer == _manufacturer && brand == _brand
+        && market == _marketName)
+        return;
+    _deviceName = name;
+    _manufacturer = manufacturer;
+    _brand = brand;
+    _marketName = market;
+    emit identityChanged();
+}
+
+void Device::ensureReverseRules(){
+    constexpr qint64 kReverseCheckIntervalMs = 30000;
+    if (nulled() || disconnecting || logcat.state() == QProcess::NotRunning)
+        return;
+    // Restoring the reverse rules is part of reconnecting on its own.
+    if (!config->autoReconnect(id()))
+        return;
+    if (reverseCheckTimer.isValid() && reverseCheckTimer.elapsed() < kReverseCheckIntervalMs)
+        return;
+    reverseCheckTimer.restart();
+    startAdb(QStringList() << "-s" << id() << "reverse" << "--list", [this](QProcess *p) {
+        if (disconnecting)
+            return;
+        const QString out = QString::fromUtf8(p->readAll());
+        if (out.contains(QStringLiteral("error:")))
+            return;   // the phone is not reachable right now; the next check retries
+        for (const int port : {Defs::serverPort, Defs::wsPort}) {
+            const QString spec = "tcp:" + QString::number(port);
+            if (out.contains(spec))
+                continue;
+            qWarning() << "adb reverse rule" << spec << "is missing on" << id() << ", restoring it";
+            startAdb(QStringList() << "-s" << id() << "reverse" << spec << spec, nullptr);
+        }
+    });
+}
+
 void Device::disconnectDevice(){
     if(nulled())
         return;
+    disconnecting = true;
     logcat.terminate();
-    disconnect(&logcat, &QIODevice::readyRead, this, &Device::readLogcat);
-    disconnect(&logcat, &QProcess::readyReadStandardError, this,
-               &Device::readLogcat);
-    disconnect(&logcat, &QProcess::readyReadStandardOutput, this,
-               &Device::readLogcat);
+}
+
+void Device::startAdb(const QStringList &params, std::function<void(QProcess*)> onAdbFinished){
+    QPointer<QProcess> p = new QProcess(this);
+    p->setProcessChannelMode(QProcess::MergedChannels);
+
+    QObject::connect(p.data(), QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                     [this, p, onAdbFinished](int, QProcess::ExitStatus){
+        QMetaObject::invokeMethod(this, [p, onAdbFinished]() {
+            if (p.isNull())
+                return;
+            if(onAdbFinished != nullptr){
+                onAdbFinished(p.data());
+            }
+            if (!p.isNull())
+                p->deleteLater();
+        }, Qt::QueuedConnection);
+    });
+    // A process that never started emits no finished(): report it and release the object.
+    QObject::connect(p.data(), &QProcess::errorOccurred, this,
+                     [this, p](QProcess::ProcessError error){
+        if (p.isNull() || error != QProcess::FailedToStart)
+            return;
+        reportStartFailure(config->adbPath(), p->errorString());
+        p->deleteLater();
+    });
+    // The context object is p, so the timer dies with the process.
+    QTimer::singleShot(kAsyncAdbTimeoutMs, p.data(), [p]() {
+        if (!p.isNull() && p->state() != QProcess::NotRunning) {
+            // The arguments are not logged: a pairing broadcast carries the token.
+            qWarning() << "adb call timed out, killing it";
+            p->kill();
+        }
+    });
+
+    p->start(config->adbPath(), params);
 }
 
 void Device::requestAction(QString action, std::function<void(QProcess*)> onAdbFinished){
@@ -280,41 +538,37 @@ void Device::requestAction(QString action, std::function<void(QProcess*)> onAdbF
 }
 
 void Device::requestAction(QString action, QMap<QString, QString> extras, std::function<void(QProcess*)> onAdbFinished) {
-    QProcess* p = new QProcess(0);
-    p->setProcessChannelMode(QProcess::MergedChannels);
+    requestAction(action, extras, QMap<QString, int>(), onAdbFinished);
+}
+
+void Device::requestAction(QString action, QMap<QString, QString> extras, QMap<QString, int> intExtras,
+                           std::function<void(QProcess*)> onAdbFinished) {
+    // Everything after "shell" is joined into one command line on the phone, so values are quoted
+    // and keys (always constants) must be plain identifiers.
+    static const QRegularExpression keyPattern(QStringLiteral("^[A-Za-z_][A-Za-z0-9_.]*$"));
     QStringList params = QStringList()
                          << "-s" << id() <<"shell" << "am" << "broadcast" << "-a"
                          << "android.intent.action.VIEW" << "-n"
                          << Defs::KEY_PACKAGE_ID + "/" +
                                 Defs::KEY_PACKAGE_ID + ".BroadcastReceiver"
-                         << "--es" << "action" << "'" + action + "'"
-                         << "--es" << "deviceId" << "'" + id() + "'";
+                         << "--es" << "action" << shellQuote(action)
+                         << "--es" << "deviceId" << shellQuote(id());
     for (auto it = extras.constBegin(); it != extras.constEnd(); ++it) {
-        params << "--es" << it.key() << it.value();
+        if (!keyPattern.match(it.key()).hasMatch()) {
+            qWarning() << "ignoring broadcast extra with invalid key" << it.key();
+            continue;
+        }
+        params << "--es" << it.key() << shellQuote(it.value());
     }
-    QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, p, onAdbFinished](int, QProcess::ExitStatus){
-        QMetaObject::invokeMethod(this, [p, onAdbFinished]() {
-            if(onAdbFinished != nullptr){
-                onAdbFinished(p);
-            }
-            // p->deleteLater();
-            delete p;
-        }, Qt::QueuedConnection);
-    });
-    p->start(config->adbPath(), params);
-
+    for (auto it = intExtras.constBegin(); it != intExtras.constEnd(); ++it) {
+        if (!keyPattern.match(it.key()).hasMatch()) {
+            qWarning() << "ignoring broadcast extra with invalid key" << it.key();
+            continue;
+        }
+        params << "--ei" << it.key() << QString::number(it.value());
+    }
+    startAdb(params, onAdbFinished);
 }
-
-
-
-void Device::getAppList(){
-    runInAdb("pm list packages -3");
-}
-
-// void Device::readAdb(int){
-//     QStringList out = QString(adb.readAll().remove("\r")).split('\n');
-//     parse(out);
-// }
 
 void Device::readLogcat(){
     QStringList out = QString(QString(logcat.readAll()).remove("\r")).split('\n');
@@ -322,108 +576,18 @@ void Device::readLogcat(){
 }
 
 void Device::runInAdb(QString shell, std::function<void(QProcess*)> onAdbFinished){
-    QStringList params;
-    params << "-s" << id() << "shell" << shell;
-    QProcess* p = new QProcess(0);
-    p->setProcessChannelMode(QProcess::MergedChannels);
-
-    QObject::connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, p, onAdbFinished](int, QProcess::ExitStatus){
-        QMetaObject::invokeMethod(this, [p, onAdbFinished]() {
-            if(onAdbFinished != nullptr){
-                onAdbFinished(p);
-            }
-            // p->deleteLater();
-            delete p;
-        }, Qt::QueuedConnection);
-    });
-
-    p->start(config->adbPath(), params);
-    // adbList << p;
+    startAdb(QStringList() << "-s" << id() << "shell" << shell, onAdbFinished);
 }
-
-
-
-
-
-// void Device::runInAdb(QString shell, std::function<void(QProcess*)> onAdbFinished){
-//     QStringList params;
-//     params << "-s" << id() << "shell" << shell;
-//     QProcess* p = new QProcess(0);
-//     p->setProcessChannelMode(QProcess::MergedChannels);
-//     // connect(p, SIGNAL(finished(int)), this,  SLOT([p &onAdbFinished](int exitCode) {
-//         // onAdbFinished(p);
-//     // }));
-//     connect(p, SIGNAL(finished(int)), this, SLOT([this p &onAdbFinished](int exitCode){
-//                 QMetaObject::invokeMethod(this, [p]() {
-//                     onAdbFinished(p);
-//                 }, Qt::QueuedConnection);
-//             }));
-//     p->startDetached(config->adbPath(), params);
-//     adbList << p;
-// }
-
-
 
 void Device::parseMessages(QStringList out){
-    //qDebug() << out;
-    if(!out.isEmpty()){
-        if(out.at(0).startsWith("---------"))
-            out.removeAt(0);
-        foreach(QString s, out){
-            if(s.isEmpty())
-                continue;
-            int i = s.indexOf(Defs::KEY_PACKAGE_ID);
-            QString data = s.mid(i+Defs::KEY_PACKAGE_ID.length()+2);
-            if(data.startsWith(Defs::KEY_NOTIFICACTION_CHANNEL)){
-                notifHelper->parse(data, id());
-            } else if (data.startsWith(Defs::KEY_GET_PACKAGE_ICON)) {
-                /*QProcess p;
-                QString path = data.remove(Defs::KEY_GET_PACKAGE_ICON + ", ");
-                p.start(config->adbPath(), QStringList()
-                                                  << "-s" << id() << "shell"
-                                                            << "cat" << path << " || "
-                                                            << "echo"
-                                                            << "''"
-                                                            << ">" << path);
-                p.waitForFinished();
-                p.readAll();*/
-            } else if (data.startsWith(Defs::KEY_SAVED_PACKAGE_ICON)) {
-                // QString remotePath = data.remove(Defs::KEY_SAVED_PACKAGE_ICON + ", ");
-                // getIcon(remotePath);
-            }else if (data.startsWith(Defs::KEY_GET_LAUNCHERS)){
-                // //getFile(Defs::KEY_LAUNCHERS_FILE);
-                // QProcess p;
-                // p.setTextModeEnabled(true);
-                // p.setProcessChannelMode(QProcess::MergedChannels);
-                // QStringList params;
-                QString filePath = data.remove(Defs::KEY_GET_LAUNCHERS + ", ");
-                loadApps(filePath);
-            }else if (data.startsWith(Defs::KEY_APP_RESUMED)){
-                QString pkgId = data.remove(Defs::KEY_APP_RESUMED + ", ");
-                if (config->coherenceMode){
-                    QProcess* p = scrcpyProcess.take(pkgId);
-                    if(p != nullptr){
-                        p->terminate();
-                    }
-                }
-            }
-
-        }
-
-    }
+    // Nothing is trusted from logcat: any app on the phone can write a line with our tag.
+    // Notifications and app-closed events only arrive through the authenticated channels.
+    Q_UNUSED(out)
 }
-
-void Device::loadApps(QString path){
-    if(this != nullptr && appAdder != nullptr && appAdder->isRunning()){
-        return;
-    }
-    appAdder->filePath = path;
-    appAdder->start();
-}
-
 
 void Device::deviceDisconectedSlot(){
-    emit deviceDisconected(id());
+    if (!disconnecting)
+        emit deviceDisconected(id());
 }
 
 
@@ -440,42 +604,6 @@ void Device::Cleared(){
     emit launchersClearred(id());
 }
 
-// void Device::getIcon(QString remotePath){
-//     QProcess p;
-//     p.setProcessChannelMode(QProcess::MergedChannels);
-//     QString localFolderIconPath = Defs::localIconsPath(id());
-//     QDir().mkpath(localFolderIconPath);
-//     QFileInfo remoteInfo(remotePath);
-//     QStringList params;
-//     params << "-s" << id() << "shell" << "run-as "+ Defs::KEY_PACKAGE_ID+" cat " + remotePath;
-//     p.start(config->adbPath(),params);
-//     p.waitForFinished();
-//     QByteArray  out = QString(p.readAll()).remove("\r");
-
-//     QFile file(localFolderIconPath + "/" + remoteInfo.fileName());
-//     if (file.open(QIODevice::WriteOnly)) {
-//         file.write(out);
-//         file.close();
-//     } else {
-//         // Manejar error de apertura de archivo
-//     }
-
-// }
-
-
-
-
-// void Device::parse(QStringList out){
-//    /* if(!out.isEmpty()){
-//         if(out.at(0) == Defs::KEY_GET_PACKAGES){
-//             out.removeAt(0);
-//             //updatePackages(out);
-//             appAdder->setList(out);
-//             appAdder->start();
-//         }
-//     }*/
-// }
-
 QProcess::ProcessState Device::scrcpyStatus(QString pkgId){
     if (scrcpyProcess.contains(pkgId)){
         return scrcpyProcess.value(pkgId)->state();
@@ -488,53 +616,50 @@ void Device::stopScrcpy(QString pkgId){
     if(scrcpyProcess.contains(pkgId)){
         QProcess *p = scrcpyProcess.take(pkgId);
         if (p != nullptr){
-            p->kill();
-            // p->deleteLater();
-            // delete p;
+            readScrcpyOutput(p, pkgId, true);
+            if (p->state() != QProcess::NotRunning)
+                p->kill();
+            else
+                p->deleteLater();
         }
     }
-}
-
-QPixmap svgToPix(QString path){
-    QSvgRenderer renderer(*new QString(path));
-    QPixmap pixmap(renderer.defaultSize());
-    QPainter* painter =new QPainter(&pixmap);
-    renderer.render(painter);
-    painter->end();
-    return pixmap;
+    if (!isAudioKey(pkgId) && config->coherenceMode &&
+        scrcpyProcess.count() <= 1)
+        stopScrcpy(Defs::ActionAudio);
 }
 
 void Device::raiseWindow(QString pkgid, QString title){
-    return raiseWindow(title, scrcpyProcess.value(pkgid)->processId());
+    QProcess *scrcpy = scrcpyProcess.value(pkgid, nullptr);
+    if (scrcpy == nullptr)
+        return;
+    return raiseWindow(title, scrcpy->processId());
 }
 
 void Device::raiseWindow(QString title, int pid){
 #ifdef Q_OS_WIN
     // Obtener la ventana de la aplicación hija
-    HWND hwndHijo = FindWindow(NULL, title);
+    HWND hwndHijo = FindWindowW(NULL, reinterpret_cast<LPCWSTR>(title.utf16()));
 
     if (hwndHijo != NULL)
     {
         // Permitir que la ventana hija tome el foco
-        if (!AllowSetForegroundWindow(hwndHijo))
-        {
-            // Manejo de error si AllowSetForegroundWindow falla
-        }
+        DWORD windowPid = 0;
+        GetWindowThreadProcessId(hwndHijo, &windowPid);
+        AllowSetForegroundWindow(windowPid);
 
-        DWORD dwResult = 0;
-        BOOL bSuccess = SendMessageTimeout(hwndHijo, WM_USER + 1, 0, 0, SMTO_NORMAL, 1000, &dwResult);
-        bool ok = bSuccess && dwResult == 0;
         // Enviar el mensaje personalizado para activar la ventana
-        if (!ok)
-        {
-            // Manejo de error si enviarMensajeAPrimeroPlano falla
-        }
+        DWORD dwResult = 0;
+        SendMessageTimeout(hwndHijo, WM_USER + 1, 0, 0, SMTO_NORMAL, 1000, &dwResult);
     }
 #elif defined Q_OS_MAC
+    // The title comes from the phone: escape it so it stays a plain AppleScript string.
+    QString safeTitle = processNameFor(title);
+    safeTitle.replace("\\", "\\\\").replace("\"", "\\\"");
+    safeTitle.replace(QRegularExpression(QStringLiteral("[\\x00-\\x1f]")), " ");
     QString scriptAppleScript = R"(
     tell application "System Events"
-        if exists (processes where name is ")" + title + R"(") then
-            tell process ")" + title + R"("
+        if exists (processes where name is ")" + safeTitle + R"(") then
+            tell process ")" + safeTitle + R"("
                 set frontmost to true
             end tell
         end if
@@ -543,16 +668,6 @@ void Device::raiseWindow(QString title, int pid){
 
     QProcess procesoAppleScript;
     procesoAppleScript.startDetached("osascript", {"-e", scriptAppleScript});
-
-
-    // QString scriptAppleScript = R"(
-    //     tell application ")" + title + R"("
-    //         activate
-    //     end tell
-    // )";
-
-// QProcess procesoAppleScript;
-// procesoAppleScript.startDetached("osascript", {"-e", scriptAppleScript});
 #elif defined Q_OS_LINUX
     // Utilizar xdotool para activar la ventana
     QProcess activateWindowProcess;
@@ -561,13 +676,257 @@ void Device::raiseWindow(QString title, int pid){
                                                << "--sync"
                                                << QString().number(pid));
 #else
-    // ???
+    Q_UNUSED(title)
+    Q_UNUSED(pid)
 #endif
-    // qDebug()<< "window " + title + " raise send pid:" + QString().setNum(pid);
 }
 
-QString Device::screenId(QString pkgId){
-    return scrcpyProcess.value(pkgId)->property("screenId").toString();
+QProcess *Device::scrcpyProcessFor(const QString &pkgId) const
+{
+    return scrcpyProcess.value(pkgId, nullptr);
+}
+
+int Device::runningScrcpyCount() const
+{
+    int n = 0;
+    for (QProcess *p : scrcpyProcess)
+        if (p != nullptr && p->state() != QProcess::NotRunning)
+            ++n;
+    return n;
+}
+
+void Device::killScrcpy()
+{
+    const QStringList keys = scrcpyProcess.keys();
+    for (const QString &key : keys) {
+        QProcess *p = scrcpyProcess.take(key);
+        if (p == nullptr)
+            continue;
+        QObject::disconnect(p, nullptr, this, nullptr);
+        p->kill();
+        p->waitForFinished(1000);
+        delete p;
+    }
+}
+
+void Device::releaseScrcpy()
+{
+    const QStringList keys = scrcpyProcess.keys();
+    for (const QString &key : keys) {
+        QProcess *p = scrcpyProcess.take(key);
+        if (p == nullptr)
+            continue;
+        QObject::disconnect(p, nullptr, this, nullptr);
+        // Never deleted: the QProcess destructor would kill the window. FUP exits right after.
+        p->setParent(nullptr);
+    }
+}
+
+// A per-app window closes by itself when the app leaves its virtual display. The display id comes
+// from the scrcpy log line "New display: WxH/dpi (id=N)", validated as digits only.
+void Device::startExitWatcher(QProcess *scrcpy, const QString &pkgId, const QString &line){
+    if (!config->coherenceMode || !isValidPackageId(pkgId) || isAudioKey(pkgId))
+        return;
+    if (scrcpy->state() != QProcess::Running || scrcpyProcess.value(pkgId, nullptr) != scrcpy)
+        return;
+    if (scrcpy->property("vdWatcherStarted").toBool())
+        return;
+    const int displayId = VirtualDisplayTaskParser::displayIdFromScrcpyLine(line);
+    if (displayId <= 0)
+        return;
+    scrcpy->setProperty("vdWatcherStarted", true);
+    scrcpy->setProperty("vdDisplayId", displayId);
+    VirtualDisplayWatcher *watcher =
+        new VirtualDisplayWatcher(config->adbPath(), id(), pkgId, displayId, scrcpy);
+    QPointer<QProcess> guard = scrcpy;
+    connect(watcher, &VirtualDisplayWatcher::appExited, this, [this, guard, pkgId](){
+        if (guard.isNull() || scrcpyProcess.value(pkgId, nullptr) != guard.data())
+            return;
+        stopScrcpy(pkgId);
+        emit appClosed(id(), pkgId);
+    });
+    watcher->start();
+}
+
+void Device::readScrcpyOutput(QProcess *scrcpy, QString pkgId, bool flush){
+    if (scrcpy == nullptr)
+        return;
+
+    QByteArray buffered = scrcpy->property("scrcpyOutput").toByteArray();
+    buffered.append(scrcpy->readAll());
+    if (flush && !buffered.endsWith('\n'))
+        buffered.append('\n');
+    const qsizetype lastLineEnd = buffered.lastIndexOf('\n');
+    if (lastLineEnd < 0) {
+        scrcpy->setProperty("scrcpyOutput", buffered);
+        return;
+    }
+
+    const QByteArray completeOutput = buffered.left(lastLineEnd + 1);
+    scrcpy->setProperty("scrcpyOutput", buffered.mid(lastLineEnd + 1));
+    for (const QByteArray &rawLine : completeOutput.split('\n')) {
+        const QString line = QString::fromUtf8(rawLine).remove("\r");
+        if (line.isEmpty())
+            continue;
+        qDebug() << "dev: " + id() + " pkg: " + pkgId + " > " + line;
+
+        // Keep the last lines so a startup failure can be shown to the user.
+        QStringList tail = scrcpy->property("scrcpyTail").toStringList();
+        tail << line;
+        while (tail.size() > 8)
+            tail.removeFirst();
+        scrcpy->setProperty("scrcpyTail", tail);
+
+        if (pkgId == Defs::ActionMainScreen)
+            continue;
+
+        if (pkgId == Defs::ActionVirtualDesktop)
+            startDesktopShell(scrcpy, line);
+        startExitWatcher(scrcpy, pkgId, line);
+
+        // The output is text from a process we do not control (it can echo phone data):
+        // only a plain "<width>x<height>" is stored, because it is reused as an argument.
+        if (line.contains("Texture: ")) {
+            const QString size = line.split("Texture: ").last().trimmed();
+            if (Defs::isValidScreenSize(size))
+                config->setScreenSize4Pkg(id(), size, pkgId);
+        }
+        if (line.contains("New size is ")) {
+            const QString size = line.split("New size is ").last()
+                                      .split(" ").first().trimmed();
+            if (Defs::isValidScreenSize(size))
+                config->setScreenSize4Pkg(id(), size, pkgId);
+        }
+    }
+}
+
+#ifdef Q_OS_UNIX
+#include <signal.h>
+/// scrcpy windows may outlive FUP ("keep" on quit). Their output pipe closes then, so SIGPIPE is
+/// ignored in the child (an ignored signal stays ignored across exec) and logging cannot kill it.
+class ScrcpyProcess : public QProcess
+{
+public:
+    using QProcess::QProcess;
+protected:
+    void setupChildProcess() override { ::signal(SIGPIPE, SIG_IGN); }
+};
+#else
+using ScrcpyProcess = QProcess;
+#endif
+
+#ifdef Q_OS_MAC
+/// Builds (or refreshes) <appsDir>/<name>.app with a copy of scrcpy and the icon; returns the
+/// executable path, or an empty string when the bundle could not be prepared.
+static QString macMirrorExecutable(const QString &scrcpy, const QString &appsDir,
+                                   const QString &name, const QString &title,
+                                   const QString &iconPng)
+{
+    const QString bundle = appsDir + "/" + name + ".app";
+    const QString macos = bundle + "/Contents/MacOS";
+    const QString res = bundle + "/Contents/Resources";
+    const QString exe = macos + "/" + name;
+    if (!QDir().mkpath(macos) || !QDir().mkpath(res))
+        return QString();
+    const QFileInfo src(scrcpy);
+    if (!src.exists())
+        return QString();
+    if (!QFileInfo::exists(exe) || QFileInfo(exe).size() != src.size()) {
+        QFile::remove(exe);
+        if (!QFile::copy(src.absoluteFilePath(), exe))
+            return QString();
+        QFile::setPermissions(exe, QFile::permissions(exe) | QFile::ExeOwner);
+    }
+    QString plistName = title.toHtmlEscaped();
+    QFile plist(bundle + "/Contents/Info.plist");
+    if (plist.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        plist.write(QStringLiteral(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+            "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+            "<plist version=\"1.0\"><dict>\n"
+            "<key>CFBundleName</key><string>%1</string>\n"
+            "<key>CFBundleDisplayName</key><string>%1</string>\n"
+            "<key>CFBundleExecutable</key><string>%2</string>\n"
+            "<key>CFBundleIdentifier</key><string>org.santech.fup.mirror.%3</string>\n"
+            "<key>CFBundleIconFile</key><string>icon</string>\n"
+            "<key>CFBundlePackageType</key><string>APPL</string>\n"
+            "</dict></plist>\n").arg(plistName, name.toHtmlEscaped(),
+                QString(name).replace(QRegularExpression("[^A-Za-z0-9.-]"), "-")).toUtf8());
+        plist.close();
+    }
+    const QString icns = res + "/icon.icns";
+    if (QFileInfo::exists(iconPng)
+        && (!QFileInfo::exists(icns)
+            || QFileInfo(icns).lastModified() < QFileInfo(iconPng).lastModified())) {
+        runBlocking("/usr/bin/sips", QStringList()
+                    << "-s" << "format" << "icns" << iconPng << "--out" << icns, 5000);
+    }
+    // Bundle metadata changed: let LaunchServices notice it.
+    QFile::setPermissions(bundle, QFile::permissions(bundle));
+    QProcess::execute("/usr/bin/touch", QStringList() << bundle);
+    return exe;
+}
+#endif
+
+// Window and Dock icons are drawn into a square: a wider or taller PNG would be stretched.
+// Pads the image to a centered transparent square (aspect ratio kept). No-op when it is square.
+static void ensureSquareIcon(const QString &pngPath) {
+    QImageReader reader(pngPath);
+    const QSize size = reader.size();
+    if (!size.isValid() || size.width() == size.height())
+        return;
+    QImage src(pngPath);
+    if (src.isNull())
+        return;
+    const int side = qMax(src.width(), src.height());
+    QImage square(side, side, QImage::Format_ARGB32);
+    square.fill(Qt::transparent);
+    QPainter painter(&square);
+    painter.drawImage((side - src.width()) / 2, (side - src.height()) / 2, src);
+    painter.end();
+    square.save(pngPath, "PNG");
+}
+
+// True when this scrcpy build understands "--new-display=WxH/dpi:r" (the user's fork). Cached.
+static bool scrcpyHasResizableDisplay(const QString &exe) {
+    static QHash<QString, bool> cache;
+    auto it = cache.constFind(exe);
+    if (it != cache.constEnd())
+        return it.value();
+    QProcess p;
+    p.setProcessChannelMode(QProcess::MergedChannels);
+    p.start(exe, QStringList() << "--help");
+    bool ok = false;
+    if (p.waitForFinished(5000))
+        ok = p.readAll().contains(":r[<factor>]");
+    cache.insert(exe, ok);
+    return ok;
+}
+
+bool Device::saveWallpaper(const QByteArray &body, bool *changed)
+{
+    if (changed != nullptr)
+        *changed = false;
+    if (body.isEmpty() || body.size() > 1024 * 1024)
+        return false;
+    if (QImage::fromData(body).isNull())
+        return false;
+    const QString path = Defs::localWallpaperPath(id());
+    if (QFileInfo::exists(path)) {
+        QFile current(path);
+        if (current.open(QIODevice::ReadOnly) && current.readAll() == body)
+            return true;
+    }
+    if (!Defs::ensurePrivateDir(Defs::localPath(id())))
+        return false;
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(body) != body.size() || !file.commit())
+        return false;
+    if (changed != nullptr)
+        *changed = true;
+    emit wallpaperChanged();
+    return true;
 }
 
 void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString screenSize){
@@ -575,10 +934,12 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
         return;
     }
     if(pkgId == Defs::ActionVirtualDesktop){
+        Defs::ensurePrivateDir(Defs::localIconsPath(id()));
         QPixmap pixmap(":/computer");
         if (pixmap.save(Defs::localIconsPath(id())+"/"+pkgId, "png"))
             qDebug() << Defs::localIconsPath(id())+"/"+pkgId;
     }else if(pkgId == Defs::ActionMainScreen){
+        Defs::ensurePrivateDir(Defs::localIconsPath(id()));
         QPixmap pixmap(":/phone");
         if (pixmap.save(Defs::localIconsPath(id())+"/"+pkgId, "png"))
             qDebug() << Defs::localIconsPath(id())+"/"+pkgId;
@@ -604,115 +965,222 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
         screenSize =
             QString().setNum(s.width()) + "x" + QString().setNum(s.height());
     }
-    if(screenSize ==""){
+    // Every candidate is checked before it becomes a scrcpy argument.
+    if(!Defs::isValidScreenSize(screenSize)){
         screenSize = config->screenSize4Pkg(id(), pkgId);
     }
-    if(screenSize ==""){
+    if(!Defs::isValidScreenSize(screenSize)){
         screenSize = config->customScreenSize();
     }
-    if(screenSize ==""){
-        screenSize = this->screenSize();
+    if(!Defs::isValidScreenSize(screenSize)){
+        // Phone encoders cap the video near 1920x1088 and a portrait display is cut to 1088 tall,
+        // so windows opened at the phone's size stay small. A landscape display fits the cap.
+        screenSize = (pkgId == Defs::ActionMainScreen || isAudioKey(pkgId))
+                         ? this->screenSize()
+                         : (config->renderMode(id()) == "force" ? QStringLiteral("2560x1440")
+                                                            : QStringLiteral("1920x1080"));
+    }
+    if(!Defs::isValidScreenSize(screenSize)){
+        qWarning() << "no valid screen size for" << id() << pkgId;
+        return;
     }
     QStringList args;
     args << "-s" << id() << "--no-cleanup";
-    QProcess mklink;
-    QFileInfo appLink(Defs::localPath(id())+"/apps/"+title);
-    if(!appLink.dir().exists()){
-        QDir().mkdir(appLink.dir().path());
-    }
-    mklink.setProcessChannelMode(QProcess::MergedChannels);
-#ifdef Q_OS_WIN
-    mklink.start("mklink", QStringList() << appLink.filePath() << config->scrcpyPath());
-#else
-    mklink.start("ln", QStringList() << "-s" << config->scrcpyPath() << appLink.filePath());
-#endif
-    mklink.waitForFinished();
-    // QString out = mklink.readAll();
+    // Per-device settings; a device without its own key gets the global value.
+    const QString codec = config->videoCodec(id());
+    if (codec != "h264")
+        args << "--video-codec=" + codec;
 
-    QProcess* scrcpy = new QProcess(0);
+    // Phone mirror: phone icon. Virtual desktop: desktop icon. Otherwise the app's own icon.
+    QString iconPath;
+    {
+        const QString iconsDir = Defs::localIconsPath(id());
+        iconPath = iconsDir + "/" + pkgId;
+        const QString res = pkgId == Defs::ActionMainScreen ? QStringLiteral(":/phone")
+                          : pkgId == Defs::ActionVirtualDesktop ? QStringLiteral(":/computer")
+                          : QString();
+        if (!res.isEmpty()) {
+            QDir().mkpath(iconsDir);
+            if (!QFileInfo::exists(iconPath))
+                QFile::copy(res, iconPath);
+            ensureSquareIcon(iconPath);
+        }
+    }
+
+    // On Unix scrcpy runs through a per-app symlink so every window is a process with its own
+    // name. The title comes from the phone, so it is reduced to a safe file name first.
+    QString scrcpyExe = config->scrcpyPath();
+#ifndef Q_OS_WIN
+    const QString linkName = processNameFor(title);
+    const QString appsDir = Defs::localPath(id()) + "/apps";
+    Defs::ensurePrivateDir(appsDir);
+    const QString appLinkPath = appsDir + "/" + linkName;
+    const BlockingResult mklink = runBlocking("ln", QStringList()
+                                              << "-sfn" << config->scrcpyPath() << appLinkPath);
+    if (mklink.ok && mklink.exitCode == 0 && QFileInfo(appLinkPath).exists())
+        scrcpyExe = QFileInfo(appLinkPath).absoluteFilePath();
+#ifdef Q_OS_MAC
+    // The Dock takes the icon and name from the .app that holds the running executable, so each
+    // mirror window runs a copy of scrcpy inside a small bundle with the app's icon.
+    {
+        const QString exe = macMirrorExecutable(config->scrcpyPath(), appsDir, linkName, title,
+                                                iconPath);
+        if (!exe.isEmpty())
+            scrcpyExe = exe;
+    }
+#endif
+#endif
+
+    QProcess* scrcpy = new ScrcpyProcess(this);
+    scrcpy->setProperty("startedMs", QDateTime::currentMSecsSinceEpoch());
+    scrcpy->setProperty("scrcpyTail", QStringList());
 
 
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert("PATH", env.value("PATH") + ":" +
-                           QFileInfo(config->adbPath()).dir().path());
-
-    env.insert("SCRCPY_ICON_PATH", Defs::localIconsPath(id()) + "/" + pkgId);
-    if (config->coherenceMode) {
-                              if (pkgId != Defs::ActionMainScreen &&
-            pkgId != Defs::ActionAudio) {
-            args << "--create-new-display=" + screenSize;
-                              }
+    if (QFileInfo(config->adbPath()).isAbsolute()) {
+        env.insert("PATH", env.value("PATH") + QDir::listSeparator() +
+                               QFileInfo(config->adbPath()).dir().path());
     }
-    env.insert("SCRCPY_SERVER_PATH", config->scrcpyServerPath());
+
+    // Official scrcpy reads scrcpy.png from the SCRCPY_ICON_DIR directory (it replaces the Dock icon
+    // at startup), so each window gets its own directory holding its icon.
+    if (QFileInfo::exists(iconPath)) {
+        const QString iconDir = Defs::localPath(id()) + "/apps/" + processNameFor(title) + ".icon";
+        QDir().mkpath(iconDir);
+        const QString target = iconDir + "/scrcpy.png";
+        if (!QFileInfo::exists(target)
+            || QFileInfo(target).lastModified() < QFileInfo(iconPath).lastModified()) {
+            QFile::remove(target);
+            QFile::copy(iconPath, target);
+        }
+        env.insert("SCRCPY_ICON_DIR", iconDir);
+    }
+    if (config->coherenceMode &&
+        pkgId != Defs::ActionMainScreen && !isAudioKey(pkgId)) {
+        // One virtual display per window. The density is halved, as before, so the app
+        // gets room like on a desktop. When the id is a package, scrcpy starts it there
+        // (force-stopping it first) and -x keeps the display sized to the window.
+        QString newDisplay = "--new-display=" + screenSize;
+        bool dpiOk = false;
+        const int dpi = screenDpi().toInt(&dpiOk);
+        // A density set for this device (per app window or virtual desktop) wins over the
+        // phone's own density.
+        const int customDpi = config->displayDpi(
+            id(), pkgId == Defs::ActionVirtualDesktop ? QStringLiteral("desktop")
+                                                      : QStringLiteral("default"));
+        if (customDpi > 0)
+            newDisplay += "/" + QString::number(customDpi);
+        else if (dpiOk && dpi > 0)
+            newDisplay += "/" + QString::number(dpi / 2);
+        // The fork (3.3.3 + resizable-virtual-display) resizes the display with ":r"; the
+        // official scrcpy needs -x and --render-fit instead.
+        const bool resizableFork = scrcpyHasResizableDisplay(config->scrcpyPath());
+        if (resizableFork)
+            newDisplay += ":r";
+        args << newDisplay;
+        const bool isDesktop = pkgId == Defs::ActionVirtualDesktop;
+        if (isValidPackageId(pkgId) || isDesktop) {
+            // A per-app window shows only the app: no status bar, no navigation bar. Back
+            // stays available with right click or MOD+b in the scrcpy window. The desktop
+            // window starts no app: FUP Desktop (the shell) is started on it later and draws
+            // its own bars, with the same flex-resize flags as the app windows.
+            args << "--no-vd-system-decorations";
+            if (!isDesktop)
+                args << "--start-app=+" + pkgId;
+            if (!resizableFork && config->flexDisplay(id())) {
+                // -x alone renders unscaled. With the "scale to window" setting on, letterbox
+                // stretches the picture to the window when the encoder caps the video below it.
+                args << "-x";
+                // The patched server sends the real window size (software encoder if the
+                // hardware one rejects it), so the picture fills the window: letterbox. Only
+                // "center" draws it unscaled at its real size.
+                args << (config->renderMode(id()) == "center" ? "--render-fit=unscaled"
+                                                          : "--render-fit=letterbox");
+            }
+        }
+    }
+    if (!config->scrcpyServerPath().isEmpty()) {
+        env.insert("SCRCPY_SERVER_PATH", config->scrcpyServerPath());
+    }
 
     scrcpy->setProcessChannelMode(QProcess::MergedChannels);
-    QString screenId = QString().setNum(lastScreenId().toInt()+1);
-    scrcpy->setProperty("screenId", screenId);
+    scrcpy->setProperty("scrcpyOutput", QByteArray());
     scrcpyProcess.insert(pkgId, scrcpy);
-    connect(scrcpy, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, scrcpy, pkgId](int, QProcess::ExitStatus){
-        QMetaObject::invokeMethod(this, [scrcpy, pkgId, this]() {
-            scrcpyProcess.take(pkgId);
-            QString out = QString(scrcpy->readAll()).remove("\r");
-            for(QString &l: out.split("\n")){
-                if(l.isEmpty())
-                    continue;
-                qDebug() << "dev: "+ id() +" pkg: "+ pkgId +" > "+l;
+    QPointer<QProcess> scrcpyGuard = scrcpy;
+    connect(scrcpy, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, scrcpyGuard, pkgId](int, QProcess::ExitStatus){
+        QMetaObject::invokeMethod(this, [this, scrcpyGuard, pkgId]() {
+            if (scrcpyGuard.isNull())
+                return;
+            QProcess *scrcpy = scrcpyGuard.data();
+            if (scrcpyProcess.value(pkgId, nullptr) != scrcpy) {
+                scrcpy->deleteLater();
+                return;
             }
+
+            readScrcpyOutput(scrcpy, pkgId, true);
+            scrcpyProcess.remove(pkgId);
             qDebug() << scrcpy->exitCode()<< scrcpy->exitStatus();
-            // p->deleteLater();
-            delete scrcpy;
+            // A scrcpy that dies with an error right after starting did not mirror anything.
+            const qint64 aliveMs = QDateTime::currentMSecsSinceEpoch()
+                                   - scrcpy->property("startedMs").toLongLong();
+            if (scrcpy->exitCode() != 0 && aliveMs < 15000) {
+                emit scrcpyFailed(id(), pkgId,
+                                  scrcpy->property("scrcpyTail").toStringList().join('\n'));
+            }
+            if (!isAudioKey(pkgId) && config->coherenceMode &&
+                scrcpyProcess.count() <= 1)
+                stopScrcpy(Defs::ActionAudio);
+            scrcpy->deleteLater();
             emit appClosed(id(), pkgId);
         }, Qt::QueuedConnection);
     });
+    connect(scrcpy, &QProcess::errorOccurred, this,
+            [this, scrcpyGuard, pkgId](QProcess::ProcessError) {
+                if (scrcpyGuard.isNull())
+                    return;
+                QProcess *scrcpy = scrcpyGuard.data();
+                if (scrcpyProcess.value(pkgId, nullptr) != scrcpy) {
+                    scrcpy->deleteLater();
+                    return;
+                }
+                if (scrcpy->state() != QProcess::NotRunning)
+                    return;
+                readScrcpyOutput(scrcpy, pkgId, true);
+                scrcpyProcess.remove(pkgId);
+                emit scrcpyFailed(id(), pkgId, scrcpy->errorString());
+                if (!isAudioKey(pkgId) && config->coherenceMode &&
+                    scrcpyProcess.count() <= 1)
+                    stopScrcpy(Defs::ActionAudio);
+                scrcpy->deleteLater();
+                emit appClosed(id(), pkgId);
+            });
 
-    connect(scrcpy, &QProcess::readyRead, this, [this, pkgId]() {
+    connect(scrcpy, &QProcess::readyRead, this,
+            [this, scrcpyGuard, pkgId]() {
         QMetaObject::invokeMethod(
             this,
-            [pkgId, this]() {
-                if (pkgId != Defs::ActionMainScreen) {
-                    QString screenId = "N/A";
-                    QProcess* scr = scrcpyProcess.value(pkgId);
-                    if(scr != nullptr){
-                        QString out = scr->readAll();
-                        for(const QString &l: out.split("\n")){
-                            if(l.isEmpty())
-                                continue;
-                            qDebug() << "dev: "+ id() +" pkg: "+ pkgId +" > "+l;
-                        }
-                        if(out.contains("Virtual display id is ")){
-                            screenId = out.split("Virtual display id is ").last().split("\n").first().remove("\r");
-                            _lastScreenId = screenId;
-                        }
-                        if(out.contains("Texture: ")){
-                            QString size = out.split("Texture: ").last().split("\n").first().trimmed();
-                            config->setScreenSize4Pkg(id(), size, pkgId);
-                        }
-                        //"[server] DEBUG: New size is 816x912 dpi=210\n"
-                        if(out.contains("New size is ")){
-                            QString size = out.split("New size is ").last()
-                                               .split(" ").first()
-                                               .split("\n").first().trimmed();
-                            config->setScreenSize4Pkg(id(), size, pkgId);
-                        }
-                        QString dpi = QString().setNum(screenDpi().toDouble() / 2);
-                        if (screenId != "0" && screenId != "N/A")
-                            runInAdb("wm density " + dpi + " -d " + screenId);
-                    }
-                }
+            [pkgId, scrcpyGuard, this]() {
+                if (scrcpyGuard.isNull())
+                    return;
+                QProcess *scrcpy = scrcpyGuard.data();
+                if (scrcpyProcess.value(pkgId, nullptr) == scrcpy)
+                    readScrcpyOutput(scrcpy, pkgId);
             },
             Qt::QueuedConnection);
     });
 
 
-    if(pkgId != Defs::ActionAudio && config->coherenceMode){
+    // Mirror windows are silent unless audio is on for this device (default: on only when
+    // coherence mode is off, as before).
+    if(!isAudioKey(pkgId) && !config->audioEnabled(id())){
         args << "--no-audio";
     }
     args << params;
     args << "--window-title="+title;
-    QStringList l = env.toStringList();
     scrcpy->setProcessEnvironment(env);
     scrcpy->setWorkingDirectory(QFileInfo(config->scrcpyPath()).dir().absolutePath());
-    scrcpy->start(appLink.absoluteFilePath(), args);
+    scrcpy->start(scrcpyExe, args);
 }
 
 void Device::setLine(QString line) {
@@ -721,52 +1189,85 @@ void Device::setLine(QString line) {
 }
 
 bool Device::nulled(){
-    return this == nullptr || config == nullptr;
+    return config == nullptr;
 }
 
-QString Device::lastScreenId() {
-    if (_lastScreenId.isEmpty()) {
-        QProcess *p = new QProcess();
-        p->setProcessChannelMode(QProcess::MergedChannels);
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert("PATH", env.value("PATH") + ":" +
-                               QFileInfo(config->adbPath()).dir().path());
-        env.insert("SCRCPY_SERVER_PATH", config->scrcpyServerPath());
-        QStringList l = env.toStringList();
-        QPixmap pixmap(":/refresh");
-        QString path = Defs::localIconsPath(id())+"/refresh";
-        pixmap.save(path, "png");
-        env.insert("SCRCPY_ICON_PATH", path);
-        p->setProcessEnvironment(env);
+bool Device::isValidActivityName(const QString &name)
+{
+    static const QRegularExpression pattern(QRegularExpression::anchoredPattern(
+        QStringLiteral("\\.?[A-Za-z_][A-Za-z0-9_]*([.$][A-Za-z_][A-Za-z0-9_]*)*")));
+    return name.size() <= 200 && pattern.match(name).hasMatch();
+}
 
-        p->start(config->scrcpyPath(), {"--create-new-display=10x10"});
-        while (p->waitForReadyRead()) {
-            // Virtual display id is
-            QString out = p->readAll();
-            for(const QString &l: out.split("\n")){
-                if(l.isEmpty())
-                    continue;
-                qDebug() << "dev: "+ id() +" pkgid: _lastscreen > "+l;
-            }
-            if(out.contains("Virtual display id is ")){
-                _lastScreenId = out.split("Virtual display id is ")
-                .last()
-                    .split("\n")
-                    .first()
-                    .remove("\r");
-                qDebug() << "Last screen found: " +_lastScreenId+" -> ending";
-                p->terminate();
-                p->kill();
-                break;
-            }else{
-                continue;
-            }
-            if(p->state()!= QProcess::Running){
-                break;
-            }
-        }
+void Device::startDesktopShell(QProcess *scrcpy, const QString &line)
+{
+    if (scrcpy->property("desktopShellStarted").toBool()
+        || scrcpyProcess.value(Defs::ActionVirtualDesktop, nullptr) != scrcpy)
+        return;
+    // The id is parsed by the same strict pattern the exit watcher uses (digits only).
+    const int displayId = VirtualDisplayTaskParser::displayIdFromScrcpyLine(line);
+    if (displayId <= 0)
+        return;
+    scrcpy->setProperty("desktopShellStarted", true);
+    scrcpy->setProperty("vdDisplayId", displayId);
+    const QStringList args = QStringList()
+        << "-s" << id() << "shell" << "am" << "start" << "--display" << QString::number(displayId)
+        << "-n" << QStringLiteral("org.santech.fup/.desktop.DesktopShellActivity");
+    QPointer<QProcess> guard = scrcpy;
+    startAdb(args, [this, guard](QProcess *adb) {
+        const QString out = QString::fromUtf8(adb->readAll());
+        const bool missing = out.contains("does not exist") || out.contains("Error type 3");
+        if (adb->exitCode() == 0 && !missing && !out.contains("Error:"))
+            return;
+        if (guard.isNull())
+            return;
+        // Same failure path as a scrcpy that could not start: the window is closed and the
+        // main window shows the message.
+        const QString msg = missing
+            ? QStringLiteral("The FUP companion app on the phone is missing or out of date, so "
+                             "FUP Desktop cannot start. Install or update it from the FUP menu "
+                             "and try again.")
+            : QStringLiteral("FUP Desktop could not start on the virtual display: ")
+                  + out.left(200);
+        emit scrcpyFailed(id(), Defs::ActionVirtualDesktop, msg);
+        stopScrcpy(Defs::ActionVirtualDesktop);
+        emit appClosed(id(), Defs::ActionVirtualDesktop);
+    });
+}
+
+QString Device::launchOnDesktopDisplay(const QString &pkg, const QString &activity, int displayId)
+{
+    QProcess *scrcpy = scrcpyProcess.value(Defs::ActionVirtualDesktop, nullptr);
+    if (scrcpy == nullptr || scrcpy->state() != QProcess::Running)
+        return QStringLiteral("no_desktop");
+    // Only the display this device's own desktop window owns is accepted.
+    if (displayId <= 0 || scrcpy->property("vdDisplayId").toInt() != displayId)
+        return QStringLiteral("bad_display");
+    if (!isValidPackageId(pkg) || !isValidActivityName(activity))
+        return QStringLiteral("bad_request");
+    const QString component = pkg + "/" + activity;
+    startAdb(QStringList() << "-s" << id() << "shell" << "am" << "start" << "--display"
+                           << QString::number(displayId) << "-n" << component,
+             [](QProcess *) {});
+    return QString();
+}
+
+bool Device::isValidPackageId(const QString &pkgId)
+{
+    // anchoredPattern is \A...\z: a trailing newline does not match, unlike "$".
+    static const QRegularExpression pattern(QRegularExpression::anchoredPattern(
+        QStringLiteral("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")));
+    return pattern.match(pkgId).hasMatch();
+}
+
+void Device::launchApp(const QString &pkgId)
+{
+    if (!isValidPackageId(pkgId)) {
+        qWarning() << "refusing to launch invalid package id" << pkgId;
+        return;
     }
-    return _lastScreenId;
+    // The package id is validated above, so it is safe inside the device shell command.
+    runInAdb("monkey -p " + pkgId + " -c android.intent.category.LAUNCHER 1");
 }
 
 int Device::scrcpyCount() {
@@ -775,24 +1276,21 @@ int Device::scrcpyCount() {
 
 void Device::processLaunchers(const QString strJson)
 {
-    appAdder->processStrJson(strJson);
+    if (appAdder != nullptr)
+        appAdder->processStrJson(strJson);
 }
 
-void Device::saveIcon(const QString fileName, const QByteArray body) {
-    if(appAdder == nullptr)
-        init();
-    appAdder->saveIcon(fileName, body);
+bool Device::saveIcon(const QString fileName, const QByteArray body) {
+    return appAdder != nullptr && appAdder->saveIcon(fileName, body);
 }
 
-bool Device::checkIcon(const QString fileName, const int size) {
-    if(appAdder == nullptr)
-        init();
-    return appAdder->checkIcon(fileName, size);
+bool Device::checkIcon(const QString fileName, const QByteArray &body) {
+    return appAdder != nullptr && appAdder->checkIcon(fileName, body);
 }
 
 void Device::parseNotif(const QString body, QString deviceId)
 {
-    if(notifHere)
+    if(notifHere && notifHelper)
         notifHelper->parse(body, deviceId);
 }
 
@@ -815,4 +1313,363 @@ void Device::setAllowedNotif(bool tf) {
 
 bool Device::allowedAccessNotif() {
     return allowAccessToNotif;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Contract v2: pairing token
+// ---------------------------------------------------------------------------------------------
+
+Device::TokenCheck Device::checkToken(const QString &presented)
+{
+    if (nulled())
+        return TokenCheck::Bad;
+    if (presented.isEmpty())
+        return TokenCheck::Missing;
+    if (presented.size() > 256)
+        return TokenCheck::Bad;
+    const QString stored = config->pairingToken(id());
+    if (stored.isEmpty())
+        return TokenCheck::Bad;
+    return PairingAuth::constantTimeEquals(presented, stored) ? TokenCheck::Ok : TokenCheck::Bad;
+}
+
+void Device::markAuthenticated()
+{
+    if (!nulled())
+        config->markDeviceV2(id());
+    refreshPairing();
+}
+
+bool Device::legacyWindowOpen()
+{
+    return !nulled() && !config->authEnforced() && !config->isDeviceV2(id());
+}
+
+void Device::noteLegacyRequest()
+{
+    if (nulled() || legacyRequestSeen)
+        return;
+    legacyRequestSeen = true;
+    refreshPairing();
+}
+
+bool Device::shouldLogLegacyRequest()
+{
+    const qint64 now = PairingAuth::monotonicMs();
+    if (now - lastLegacyLogMs < 60000)
+        return false;
+    lastLegacyLogMs = now;
+    return true;
+}
+
+void Device::sendPair(bool force)
+{
+    if (nulled())
+        return;
+    const qint64 now = PairingAuth::monotonicMs();
+    if (force)
+        unpairedByUser = false;
+    else if (unpairedByUser)
+        return;   // explicit user unpair: never re-pair automatically
+    if (!force && now - lastPairMs < 30000)
+        return;
+    lastPairMs = now;
+    pairSent = true;
+    refreshPairing();
+    const QString token = config->pairingToken(id());
+    if (token.isEmpty())
+        return;
+    // Plain action name (the v1 actions keep their "fup:" prefix). The token only contains
+    // [A-Za-z0-9_-], so it is shell safe even before quoting. It is never logged.
+    QMap<QString, QString> extras;
+    extras.insert("token", token);
+    QMap<QString, int> intExtras;
+    intExtras.insert("contract", 2);
+    requestAction("pair", extras, intExtras, nullptr);
+}
+
+void Device::sendWake()
+{
+    if (nulled())
+        return;
+    const qint64 now = PairingAuth::monotonicMs();
+    if (now - lastWakeMs < 10000)
+        return;
+    lastWakeMs = now;
+    requestAction("connect");
+}
+
+void Device::warnTray(const QString &title, const QString &text)
+{
+    if (notifHelper)
+        notifHelper->showInfo(title, text);
+}
+
+void Device::setPhoneHello(int contract, const QString &appVersion, int sdk, const QJsonObject &capabilities)
+{
+    Q_UNUSED(appVersion)
+    Q_UNUSED(sdk)
+    _phoneContract = contract;
+    _phoneCapabilities = capabilities;
+    emit helloReceived(contract, capabilities);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Contract v2: command channel
+// ---------------------------------------------------------------------------------------------
+
+void Device::deliverCommandFailure(const CommandResult &result, const CommandCallback &callback)
+{
+    QPointer<Device> self(this);
+    QTimer::singleShot(0, this, [self, result, callback]() {
+        if (self.isNull())
+            return;
+        if (callback)
+            callback(result);
+        emit self->commandFinished(result);
+    });
+}
+
+QString Device::sendCommand(const QString &type, const QJsonObject &fields,
+                            CommandCallback callback, int timeoutMs)
+{
+    if (timeoutMs <= 0)
+        timeoutMs = type.startsWith(QLatin1String("call_")) ? 3000 : 5000;
+
+    CommandResult failure;
+    if (commandServer == nullptr || !_commandChannelUp) {
+        // No queue: the UI is expected to disable actions. The app is woken for the next try,
+        // unless the user turned automatic reconnection off for this device.
+        if (config->autoReconnect(id()))
+            sendWake();
+        failure.error = QStringLiteral("not_connected");
+        failure.detail = QStringLiteral("command channel is down");
+        deliverCommandFailure(failure, callback);
+        return QString();
+    }
+    const QString commandId = commandServer->sendCommand(id(), type, fields, timeoutMs);
+    if (commandId.isEmpty()) {
+        failure.error = QStringLiteral("send_failed");
+        failure.detail = QStringLiteral("could not send the command");
+        deliverCommandFailure(failure, callback);
+        return QString();
+    }
+    if (callback)
+        pendingCallbacks.insert(commandId, callback);
+    return commandId;
+}
+
+QString Device::notificationAction(const QString &key, int index, const QString &reply,
+                                   qint64 postTime, CommandCallback callback)
+{
+    if (key.isEmpty() || key.size() > 1024 || index < 0 || index > 1000 || reply.size() > 4096) {
+        CommandResult failure;
+        failure.error = QStringLiteral("bad_request");
+        deliverCommandFailure(failure, callback);
+        return QString();
+    }
+    QJsonObject fields;
+    fields.insert("key", key);
+    fields.insert("index", index);
+    if (!reply.isEmpty())
+        fields.insert("reply", reply);
+    if (postTime > 0)
+        fields.insert("postTime", static_cast<double>(postTime));
+    return sendCommand("notification_action", fields, callback);
+}
+
+QString Device::dismissNotification(const QString &key, CommandCallback callback)
+{
+    if (key.isEmpty() || key.size() > 1024) {
+        CommandResult failure;
+        failure.error = QStringLiteral("bad_request");
+        deliverCommandFailure(failure, callback);
+        return QString();
+    }
+    QJsonObject fields;
+    fields.insert("key", key);
+    return sendCommand("dismiss", fields, callback);
+}
+
+namespace {
+bool isValidCallId(const QString &callId)
+{
+    static const QRegularExpression pattern(
+        QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9_.-]{1,64}")));
+    return pattern.match(callId).hasMatch();
+}
+} // namespace
+
+static QString sendCallCommand(Device *device, const char *type, const QString &callId,
+                               Device::CommandCallback callback)
+{
+    QJsonObject fields;
+    fields.insert("callId", callId);
+    return device->sendCommand(QString::fromLatin1(type), fields, callback);
+}
+
+QString Device::answerCall(const QString &callId, CommandCallback callback)
+{
+    if (!isValidCallId(callId)) {
+        CommandResult failure;
+        failure.error = QStringLiteral("bad_request");
+        deliverCommandFailure(failure, callback);
+        return QString();
+    }
+    return sendCallCommand(this, "call_answer", callId, callback);
+}
+
+QString Device::rejectCall(const QString &callId, CommandCallback callback)
+{
+    if (!isValidCallId(callId)) {
+        CommandResult failure;
+        failure.error = QStringLiteral("bad_request");
+        deliverCommandFailure(failure, callback);
+        return QString();
+    }
+    return sendCallCommand(this, "call_reject", callId, callback);
+}
+
+QString Device::hangupCall(const QString &callId, CommandCallback callback)
+{
+    if (!isValidCallId(callId)) {
+        CommandResult failure;
+        failure.error = QStringLiteral("bad_request");
+        deliverCommandFailure(failure, callback);
+        return QString();
+    }
+    return sendCallCommand(this, "call_hangup", callId, callback);
+}
+
+void Device::setCommandChannelUp(bool up)
+{
+    if (_commandChannelUp == up)
+        return;
+    _commandChannelUp = up;
+    refreshPairing();
+    if (!up && callActive) {
+        // After a reconnect the phone sends a snapshot when a call is still active.
+        callActive = false;
+        emit callStateChanged(QStringLiteral("idle"), QStringLiteral("unknown"), QString(),
+                              QString(), activeCallId, QDateTime::currentMSecsSinceEpoch());
+    }
+    emit commandChannelChanged(up);
+}
+
+void Device::handleCommandResult(const CommandResult &result)
+{
+    const CommandCallback callback = pendingCallbacks.take(result.id);
+    if (callback)
+        callback(result);
+    emit commandFinished(result);
+}
+
+void Device::handleCallState(const QJsonObject &message)
+{
+    const QString state = message.value("state").toString();
+    if (state != QLatin1String("ringing") && state != QLatin1String("offhook")
+            && state != QLatin1String("idle"))
+        return;
+    QString direction = message.value("direction").toString();
+    if (direction != QLatin1String("incoming") && direction != QLatin1String("outgoing"))
+        direction = QStringLiteral("unknown");
+    const QString callId = message.value("callId").toString();
+    const QString safeCallId = isValidCallId(callId) ? callId : QString();
+    const QString number = message.value("number").toString().left(64);
+    const QString displayName = message.value("displayName").toString().left(256);
+    const qint64 timestamp = static_cast<qint64>(message.value("timestamp").toDouble(0));
+
+    callActive = state != QLatin1String("idle");
+    activeCallId = safeCallId;
+    emit callStateChanged(state, direction, number, displayName, safeCallId, timestamp);
+}
+
+// ---------------------------------------------------------------------------------------------
+// UI support: pairing state, notification routing, call audio
+// ---------------------------------------------------------------------------------------------
+
+Device::PairingState Device::pairingState()
+{
+    if (nulled())
+        return PairingState::Unpaired;
+    if (config->isDeviceV2(id()))
+        return PairingState::Paired;
+    // connectDevice() broadcasts the token on every connect, so pairSent alone says nothing
+    // about the phone: Legacy wins once it answered with plain v1 requests, Pending lasts only
+    // while nothing (or only v2 traffic without a token yet) has arrived.
+    if (legacyRequestSeen)
+        return PairingState::Legacy;
+    if (pairSent)
+        return PairingState::Pending;
+    return PairingState::Unpaired;
+}
+
+void Device::refreshPairing()
+{
+    const PairingState state = pairingState();
+    if (state == lastPairingState && _commandChannelUp == lastWsUp)
+        return;
+    lastPairingState = state;
+    lastWsUp = _commandChannelUp;
+    emit pairingChanged();
+}
+
+void Device::unpair()
+{
+    if (nulled())
+        return;
+    // Tell the phone first so it drops its token; otherwise it re-pairs within a second.
+    requestAction("unpair");
+    unpairedByUser = true;
+    config->resetPairing(id());
+    pairSent = false;
+    legacyRequestSeen = false;
+    if (commandServer != nullptr)
+        commandServer->closeDevice(id());
+    refreshPairing();
+}
+
+NotificationHelper::Route Device::notificationRoute(bool hasOtp)
+{
+    if (nulled())
+        return NotificationHelper::Route::Tray;
+    if (config->uiSetting("ui/popupsPaused", false).toBool())
+        return NotificationHelper::Route::Silent;
+    // Notifications switched off for this device: kept for the helper's bookkeeping, never shown
+    // (no popup card, no native or tray message).
+    if (!config->notificationsEnabled(id()))
+        return NotificationHelper::Route::Silent;
+    if (config->notificationStyle() == QLatin1String("system")) {
+#ifdef Q_OS_MACOS
+        return NotificationHelper::Route::Native;
+#else
+        // Tray messages have no buttons: an OTP notification goes to the FUP popup, which has Copy.
+        if (!hasOtp)
+            return NotificationHelper::Route::Tray;
+#endif
+    }
+    if (pairingState() == PairingState::Paired && _commandChannelUp
+            && !popup_style::systemIsBusy())
+        return NotificationHelper::Route::Popup;
+    return NotificationHelper::Route::Tray;
+}
+
+bool Device::callListenRunning() const
+{
+    return scrcpyProcess.contains(Defs::ActionCallAudio);
+}
+
+void Device::startCallListen()
+{
+    // Audio only: no video, no control, no window. `voice-call` captures the call audio and the
+    // call microphone together (uplink and downlink).
+    QStringList params;
+    params << "--no-video" << "--no-control" << "--no-window"
+           << "--audio-source=voice-call";
+    runScrcpy(Defs::ActionCallAudio, QStringLiteral("FUP call audio"), params);
+}
+
+void Device::stopCallListen()
+{
+    stopScrcpy(Defs::ActionCallAudio);
 }

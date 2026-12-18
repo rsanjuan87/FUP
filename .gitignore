@@ -4,3 +4,25 @@ server/build/*
 .idea/*
 /app/mainwindow.ui.autosave
 *Icon?
+
+# qmake / Qt build output
+app/*.o
+app/Makefile
+app/moc_*
+app/qrc_*
+app/ui_*.h
+app/qmake_qmake_qm_files.qrc
+app/*.pro.user*
+*.app/
+# local leftovers
+/app.old/
+/fup/
+/server/app/release/
+
+# signing keystore (PKCS#12) must never be tracked
+/key
+/key/
+*.jks
+*.keystore
+*.p12
+*.pfx

@@ -9,6 +9,9 @@ namespace Ui {
 class ConfigDialog;
 }
 
+class QCheckBox;
+class QComboBox;
+
 class ConfigDialog : public QDialog
 {
     Q_OBJECT
@@ -40,6 +43,14 @@ private slots:
 private:
     Ui::ConfigDialog *ui;
     Config* config;
+    QComboBox *styleCombo = nullptr;
+    QComboBox *cornerCombo = nullptr;
+    QComboBox *motionCombo = nullptr;
+    QCheckBox *listenCheck = nullptr;
+    QCheckBox *otpCheck = nullptr;
+    QCheckBox *updatesCheck = nullptr;
+    void buildPopupSettings();
+    void buildToolsSettings();
 };
 
 #endif // CONFIGDIALOG_H

@@ -1,12 +1,25 @@
 #include "configdialog.h"
 #include "ui_configdialog.h"
+#include "onboarding_dialog.h"
+#include "tools_manager.h"
+#include "mac_effects.h"
 
+#include <QCheckBox>
+#include <QPushButton>
+#include <QMessageBox>
+#include <QLabel>
+#include <QComboBox>
 #include <QFileDialog>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
 
 ConfigDialog::ConfigDialog(QWidget *parent)
     : QDialog(parent), ui(new Ui::ConfigDialog){
     this->config = new Config();
     ui->setupUi(this);
+    // The .ui file carries the placeholder "Dialog".
+    setWindowTitle(tr("Settings"));
     ui->adbEdit->setText(config->adbPath(false).remove("!"));
     ui->adbCheck->setChecked(config->adbPath(false) != Config::adbDefaultPath ||
                              config->adbPath(false).startsWith("!"));
@@ -22,7 +35,39 @@ ConfigDialog::ConfigDialog(QWidget *parent)
         config->scrcpyServerPath(false).startsWith("!"));
 
 
+    buildToolsSettings();
+    buildPopupSettings();
     ui->coherenceCheck->setChecked(config->coherenceMode);
+    auto *renderLabel = new QLabel(tr("Video in windows", "device.render"), this);
+    auto *renderCombo = new QComboBox(this);
+    renderCombo->addItem(tr("Scale to the window", "device.render.scale"), "scale");
+    renderCombo->addItem(tr("Center, real size", "device.render.center"), "center");
+    renderCombo->addItem(tr("Force a large resolution", "device.render.force"), "force");
+    renderCombo->setToolTip(tr("Scale: the picture is stretched to the window. Center: real size, with "
+                               "borders if the window is bigger. Force: large resolution, experimental.",
+                               "device.render.tip"));
+    renderCombo->setCurrentIndex(qMax(0, renderCombo->findData(config->renderMode())));
+    ui->formLayout->addRow(renderLabel, renderCombo);
+    connect(renderCombo, QOverload<int>::of(&QComboBox::activated), this, [this, renderCombo](int) {
+        const QString mode = renderCombo->currentData().toString();
+        if (mode == "force") {
+            QMessageBox warn(QMessageBox::Warning, tr("Force a large resolution", "device.render.force"),
+                             tr("The phone will encode the video with its software encoder, which accepts "
+                                "resolutions above what the hardware encoder allows. This can be unstable: "
+                                "high CPU use and heat on the phone, more battery drain, more delay or "
+                                "dropped frames, and some phones reject it and the window will not open.\n\n"
+                                "Use it only if you need a sharper picture in big windows.",
+                                "device.render.force.warn"),
+                             QMessageBox::Yes | QMessageBox::Cancel, this);
+            warn.setDefaultButton(QMessageBox::Cancel);
+            warn.button(QMessageBox::Yes)->setText(tr("Enable", "device.render.enable"));
+            if (warn.exec() != QMessageBox::Yes) {
+                renderCombo->setCurrentIndex(qMax(0, renderCombo->findData(config->renderMode())));
+                return;
+            }
+        }
+        config->setRenderMode(mode);
+    });
     bool a = !config->customScreenSize(false).isEmpty();
     bool b = !config->customScreenSize(false).startsWith("!");
     ui->customScreenSizeCheck->setChecked(a && b);
@@ -42,7 +87,85 @@ void ConfigDialog::setCoherenceMode(bool v){
     config->coherenceMode = v;
 }
 
+void ConfigDialog::buildPopupSettings(){
+    auto *form = new QWidget(this);
+    auto *layout = new QFormLayout(form);
+    layout->setContentsMargins(6, 0, 6, 0);
+
+    styleCombo = new QComboBox(form);
+    styleCombo->addItem(tr("Popup with buttons", "ui.style.popup"), "popup");
+    styleCombo->addItem(tr("System notification", "ui.style.system"), "system");
+    cornerCombo = new QComboBox(form);
+    cornerCombo->addItem(tr("Automatic", "ui.corner.auto"), "auto");
+    cornerCombo->addItem(tr("Top right", "ui.corner.top_right"), "topRight");
+    cornerCombo->addItem(tr("Bottom right", "ui.corner.bottom_right"), "bottomRight");
+    cornerCombo->addItem(tr("Top left", "ui.corner.top_left"), "topLeft");
+    cornerCombo->addItem(tr("Bottom left", "ui.corner.bottom_left"), "bottomLeft");
+    motionCombo = new QComboBox(form);
+    motionCombo->addItem(tr("Automatic", "ui.motion.auto"), "auto");
+    motionCombo->addItem(tr("On", "ui.motion.on"), "on");
+    motionCombo->addItem(tr("Off", "ui.motion.off"), "off");
+    listenCheck = new QCheckBox(tr("Listen (experimental)", "call.listen"), form);
+    listenCheck->setToolTip(tr("Plays the call audio from the phone on this computer. You can hear the call, but the other person cannot hear you. It may stay silent on some phones.",
+                               "call.listen.tooltip"));
+
+    layout->addRow(tr("Notification style", "ui.style.label"), styleCombo);
+#ifdef Q_OS_MACOS
+    auto *notificationSettingsButton = new QPushButton(
+        tr("Open macOS Notification Settings...", "ui.notifications.system_settings"), form);
+    connect(notificationSettingsButton, &QPushButton::clicked, this, []() {
+        mac_effects::openNotificationSettings();
+    });
+    layout->addRow(QString(), notificationSettingsButton);
+#endif
+    layout->addRow(tr("Popup position", "ui.corner.label"), cornerCombo);
+    layout->addRow(tr("Reduce motion", "ui.reduced_motion"), motionCombo);
+    otpCheck = new QCheckBox(tr("Automatically copy OTP codes", "otp.auto_copy"), form);
+    otpCheck->setToolTip(tr("When a notification contains a one-time code, copy only the code to the clipboard.",
+                            "otp.auto_copy.tip"));
+    layout->addRow(QString(), listenCheck);
+    layout->addRow(QString(), otpCheck);
+
+    auto select = [](QComboBox *combo, const QString &value) {
+        const int index = combo->findData(value);
+        combo->setCurrentIndex(index >= 0 ? index : 0);
+    };
+    select(styleCombo, config->notificationStyle());
+    select(cornerCombo, config->uiSetting("ui/popupCorner", "auto").toString());
+    select(motionCombo, config->uiSetting("ui/reducedMotion", "auto").toString());
+    listenCheck->setChecked(config->uiSetting("calls/listenExperimental", true).toBool());
+    otpCheck->setChecked(config->otpAutoCopy());
+
+    ui->gridLayout->removeWidget(ui->buttonBox);
+    ui->gridLayout->addWidget(form, 1, 0, 1, 1);
+    ui->gridLayout->addWidget(ui->buttonBox, 2, 0, 1, 1);
+}
+
+void ConfigDialog::buildToolsSettings(){
+    // "Check tools..." opens the setup wizard on its Tools page; the automatic check is a setting.
+    auto *box = new QWidget(this);
+    auto *layout = new QHBoxLayout(box);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *checkButton = new QPushButton(tr("Check tools...", "settings.check_tools"), box);
+    updatesCheck = new QCheckBox(tr("Check for tool updates automatically", "tools.auto_check_settings"), box);
+    updatesCheck->setChecked(config->checkUpdates());
+    layout->addWidget(checkButton);
+    layout->addWidget(updatesCheck, 1);
+    ui->gridLayout_2->addWidget(box, 4, 0);
+    connect(checkButton, &QPushButton::clicked, this, [this]() {
+        OnboardingDialog::runToolsCheck(this);
+        // The wizard may have changed what "automatic" resolves to.
+        ToolsManager::instance().invalidateCache();
+    });
+}
+
 void ConfigDialog::accept(){
+    config->setCheckUpdates(updatesCheck->isChecked());
+    config->setUiSetting("ui/notificationStyle", styleCombo->currentData().toString());
+    config->setUiSetting("ui/popupCorner", cornerCombo->currentData().toString());
+    config->setUiSetting("ui/reducedMotion", motionCombo->currentData().toString());
+    config->setUiSetting("calls/listenExperimental", listenCheck->isChecked());
+    config->setOtpAutoCopy(otpCheck->isChecked());
     config->save();
     QDialog::accept();
 }

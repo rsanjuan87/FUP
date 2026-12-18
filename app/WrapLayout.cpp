@@ -122,6 +122,10 @@ int WrapLayout::doLayout(const QRect &rect, bool testOnly) const {
 
     for (QLayoutItem *item : itemList) {
         QWidget *wid = item->widget();
+        // Widgets the caller hid on purpose (search filter) take no room. A widget that was
+        // never shown is not "explicitly hidden", so it still gets a slot.
+        if (wid->isHidden() && wid->testAttribute(Qt::WA_WState_ExplicitShowHide))
+            continue;
         int spaceX = horizontalSpacing();
         if (spaceX == -1) spaceX = wid->style()->layoutSpacing(
                 QSizePolicy::PushButton, QSizePolicy::PushButton, Qt::Horizontal);

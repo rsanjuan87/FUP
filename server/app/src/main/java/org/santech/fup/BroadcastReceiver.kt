@@ -4,136 +4,158 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import org.json.JSONObject
 import android.util.Log
-import java.io.File
-import java.io.FileOutputStream
 
 
 class BroadcastReceiver : BroadcastReceiver() {
+    private companion object {
+        val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         try {
-            val data = intent.getStringExtra("action")
-            when (data) {
+            val action = intent.getStringExtra("action")
+            FeedBack.init(context)
+            val deviceId = intent.getStringExtra("deviceId")
+            if (!deviceId.isNullOrEmpty()) FeedBack.deviceId = deviceId
+            when (action) {
                 Defs.KEY_START_SERVICE -> {
-                    context.startService(Intent(context, NotificationService::class.java))
-                }
-
-                Defs.KEY_STOP_SERVICE -> {
-                    context.startService(Intent(context, NotificationService::class.java))
-                }
-
-                Defs.KEY_GET_LAUNCHERS -> {
-                    val pm = context.packageManager
-                    val l = mutableListOf<String>()
-                    val list = MsgHelper.getLauncherApps(context)
-                    for (i in list) {
-                        var s = "{"
-//                        val actyName = "${i.activityInfo.packageName}-${i.activityInfo.name}"
-                        val pkg = i.activityInfo.packageName
-                        val activity = i.activityInfo.targetActivity
-                        MsgHelper.saveIcon(context, pkg, i.loadIcon(pm))
-                        s += "\"LAUNCHER_LABEL\": \"${i.loadLabel(pm)}\","
-                        s += "\"LAUNCHER_ACTY\": \"${activity}\","
-                        s += "\"LAUNCHER_PKG\": \"${pkg}\""
-                        s += "}"
-                        l.add(s)
-                    }
-                    val text = "[" + l.joinToString(",") + "]"
-
-                    val dir = Defs.KEY_FUP_DIR(context)
-                    val file = File(dir, "launchers.json")
                     try {
-
-                        var fos: FileOutputStream? = null
-                        if (file.exists()) {
-                            file.delete()
-                        }
-                        file.createNewFile()
-                        fos = FileOutputStream(file)
-                        fos.write(text.toByteArray())
-                        fos.close()
+                        NotificationListenerService.requestRebind(
+                            ComponentName(context, NotificationService::class.java)
+                        )
                     } catch (e: Exception) {
                         e.printStackTrace()
                     }
-                    MsgHelper.print(context, Defs.KEY_GET_LAUNCHERS, file.path)
                 }
 
-                Defs.KEY_GET_PACKAGES -> {
+                Defs.KEY_STOP_SERVICE -> {
+                    context.stopService(Intent(context, NotificationService::class.java))
+                }
 
+                Defs.KEY_GET_LAUNCHERS -> {
+                    // Heavy work (package scan, PNG encoding, HTTP) runs on the FeedBack worker.
+                    // goAsync keeps the process alive until it finishes.
+                    val pending = goAsync()
+                    val appContext = context.applicationContext
+                    FeedBack.io.execute {
+                        try {
+                            MsgHelper.syncLaunchers(appContext)
+                        } catch (e: Exception) {
+                            Log.w("broadcast", "launchers not sent: ${e.message}")
+                        } finally {
+                            pending.finish()
+                        }
+                    }
                 }
 
                 Defs.KEY_GET_PACKAGE_INFO -> {
-                    val pkg = intent.getStringExtra("package")!!
+                    val pkg = intent.getStringExtra("package") ?: return
                     val pm = context.packageManager
                     val appInfo = pm.getApplicationInfo(pkg, 0)
                     val appLabel = pm.getApplicationLabel(appInfo).toString()
-                    val appIcon = pm.getApplicationIcon(appInfo)
-                    var s = "{"
-                    s += "\"APP_LABEL\": \"${appLabel}\","
-                    s += "\"APP_PKG\": \"${pkg}\""
-                    s += "}"
+                    val s = JSONObject()
+                        .put("APP_LABEL", appLabel)
+                        .put("APP_PKG", pkg)
+                        .toString()
                     MsgHelper.print(context, Defs.KEY_GET_PACKAGE_INFO, s)
                 }
 
-                Defs.KEY_LAUCH_ACTIVITY -> {
-                    val pm = context.packageManager
-                    val pkg = intent.getStringExtra("package")!!
-                    val appInfo = pm.getApplicationInfo(pkg, 0)
-                    val appIcon = pm.getApplicationIcon(appInfo)
-                    NotificationService.updater?.updateApp(pkg, appIcon)
-//                    val appLabel = pm.getApplicationLabel(appInfo).toString()
-                    var acty = intent.getStringExtra("activity")!!
-                    val i = Intent()
-                    if (acty.isEmpty() || acty == "null") {
-                        i.action = Intent.ACTION_MAIN
-                        i.addCategory(Intent.CATEGORY_LAUNCHER)
-                        acty = pm.getLaunchIntentForPackage(pkg)?.component?.className!!
-                    }
-                    i.component = ComponentName(pkg, acty)
-                    i.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    context.startActivity(i)
-
-                }
+                Defs.KEY_LAUCH_ACTIVITY -> launchActivity(context, intent)
 
                 Defs.KEY_GET_NOTIFICATIONS_STATUS -> {
-                    val status = isNotificationServiceEnabled(context)
-                    MsgHelper.print(context, Defs.KEY_GET_NOTIFICATIONS_STATUS, status.toString())
+                    val status = MsgHelper.isNotificationServiceEnabled(context)
+                    val body = JSONObject().put("notifStatus", status.toString()).toString()
+                    FeedBack.i.postNotifStatus(body)
                 }
+
+                Defs.KEY_PAIR -> pair(context, intent)
+
+                Defs.KEY_UNPAIR -> {
+                    Pairing.clear()
+                    CommandSocket.stop()
+                    Handshake.cancel()
+                }
+
+                Defs.KEY_CONNECT -> reconnect(context)
 
                 Defs.KEY_GET_REQUEST_NOTIFICATIONS_ACCESS -> {
-                    openNotificationAccessSettings(context)
+                    if (!MsgHelper.isNotificationServiceEnabled(context))
+                        openNotificationAccessSettings(context)
+                    else {
+                        FeedBack.i.postNotifStatus(
+                            "{ " +
+                                    "\"notifStatus\": \"true\"" +
+                                    " }"
+                        )
+                    }
                 }
 
+                else -> if (!DebugTools.handleBroadcast(context, action))
+                    Log.w("broadcast", "ignored unknown action")
             }
 
-
-
-
-            Log.d("broadcast", data ?: "done");
+            Log.d("broadcast", action ?: "done")
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
-    private fun isNotificationServiceEnabled(context: Context): Boolean {
-        val pkgName = context.packageName
-        val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-        if (!flat.isNullOrEmpty()) {
-            val names = flat.split(":").toTypedArray()
-            for (name in names) {
-                val componentName = ComponentName.unflattenFromString(name)
-                if (componentName != null && componentName.packageName == pkgName) {
-                    return true
-                }
-            }
+    /** Stores the token from the desktop and opens the session. The token is never logged. */
+    private fun pair(context: Context, intent: Intent) {
+        val token = intent.getStringExtra("token")
+        if (token == null || !Pairing.isValidToken(token)) {
+            Log.w("broadcast", "pair ignored: invalid token")
+            return
         }
-        return false
+        Pairing.setToken(token)
+        reconnect(context)
     }
 
-    fun openNotificationAccessSettings(context: Context) {
+    /** Drops the socket and runs /hello again; the socket reopens once the desktop accepts the phone. */
+    private fun reconnect(context: Context) {
+        CommandSocket.stop()
+        CallMonitor.refresh(context)
+        val pending = goAsync()
+        Handshake.request(context, force = true) { pending.finish() }
+    }
+
+    /** Starts a launcher activity of another app, only if package and activity really exist. */
+    private fun launchActivity(context: Context, intent: Intent) {
+        val pkg = intent.getStringExtra("package")
+        if (pkg.isNullOrEmpty() || !PACKAGE_NAME.matches(pkg)) return
+        val pm = context.packageManager
+        try {
+            var acty = intent.getStringExtra("activity")
+            val launch = Intent()
+            if (acty.isNullOrEmpty() || acty == "null") {
+                launch.action = Intent.ACTION_MAIN
+                launch.addCategory(Intent.CATEGORY_LAUNCHER)
+                acty = pm.getLaunchIntentForPackage(pkg)?.component?.className
+            }
+            if (acty.isNullOrEmpty()) return
+            val component = ComponentName(pkg, acty)
+            // Throws NameNotFoundException when the activity is not declared by that package.
+            val info = pm.getActivityInfo(component, 0)
+            if (!info.exported || !info.enabled) return
+            NotificationService.updater?.updateApp(pkg, pm.getApplicationIcon(pkg))
+            launch.component = component
+            launch.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            context.startActivity(launch)
+        } catch (e: PackageManager.NameNotFoundException) {
+            Log.w("broadcast", "launch rejected: $pkg/${intent.getStringExtra("activity")}")
+        }
+    }
+
+    private fun openNotificationAccessSettings(context: Context) {
         // El servicio de escucha de notificaciones no está habilitado, redirigir para habilitar
-        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
         context.startActivity(intent)
     }
 }

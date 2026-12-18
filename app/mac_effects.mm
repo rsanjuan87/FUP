@@ -1,0 +1,712 @@
+#include "mac_effects.h"
+
+#ifdef Q_OS_MACOS
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+
+#include <QGuiApplication>
+#include <QHash>
+#include <QPointer>
+#include <QWidget>
+#include <QWindow>
+
+#include <memory>
+#include <vector>
+
+namespace mac_effects {
+namespace {
+
+bool g_dockVisible = false;
+
+/// Native effect views created by applyMaterial(), by handle. The view is retained manually
+/// (CFRetain) so the file builds the same with or without ARC.
+struct Entry
+{
+    QPointer<QWidget> window;
+    CFTypeRef view = nullptr;
+    /// BehindWindow blending only shows through a non-opaque window.
+    bool needsTranslucentWindow = true;
+};
+QHash<int, Entry> g_entries;
+int g_nextHandle = 1;
+
+NSWindow *nativeWindow(QWidget *widget)
+{
+    // winId() is an NSView only on the cocoa platform plugin (not offscreen / minimal).
+    if (!widget || QGuiApplication::platformName() != QLatin1String("cocoa"))
+        return nil;
+    QWidget *top = widget->window();
+    // winId() creates the native window on demand; for a hidden widget this is still valid.
+    NSView *view = (__bridge NSView *)reinterpret_cast<void *>(top->winId());
+    return view.window;
+}
+
+NSRect nativeFrame(NSWindow *window, const QRect &r)
+{
+    const NSRect content = window.contentView.frame;
+    return NSMakeRect(content.origin.x + r.x(),
+                      content.origin.y + content.size.height - (r.y() + r.height()), r.width(),
+                      r.height());
+}
+
+/// Puts `effect` right below the Qt content view, in the content view's frame view. Returns
+/// false when the window has no content / frame view yet. Idempotent: an effect that already sits
+/// below the content in that frame view is left alone; one in another view (the native window or
+/// its frame view was replaced) or above the content is moved.
+bool attachBelowContent(NSVisualEffectView *effect, NSWindow *nswin)
+{
+    NSView *content = nswin.contentView;
+    NSView *frameView = content.superview;
+    if (!effect || !content || !frameView)
+        return false;
+    if (effect.superview == frameView) {
+        NSArray<NSView *> *subs = frameView.subviews;
+        if ([subs indexOfObject:effect] < [subs indexOfObject:content])
+            return true;
+    }
+    [effect removeFromSuperview];
+    [frameView addSubview:effect positioned:NSWindowBelow relativeTo:content];
+    return true;
+}
+
+NSVisualEffectMaterial nativeMaterial(Material m)
+{
+    if (@available(macOS 10.14, *)) {
+        switch (m) {
+        case Material::Sidebar: return NSVisualEffectMaterialSidebar;
+        case Material::HUD: return NSVisualEffectMaterialHUDWindow;
+        case Material::Popover: return NSVisualEffectMaterialPopover;
+        case Material::Menu: return NSVisualEffectMaterialMenu;
+        case Material::Sheet: return NSVisualEffectMaterialSheet;
+        case Material::WindowBackground: return NSVisualEffectMaterialUnderWindowBackground;
+        }
+    }
+    // macOS 10.13 and older: the closest pre-semantic materials.
+    switch (m) {
+    case Material::Sidebar: return NSVisualEffectMaterialSidebar;
+    case Material::Menu: return NSVisualEffectMaterialMenu;
+    default: return NSVisualEffectMaterialPopover;
+    }
+}
+
+NSVisualEffectView *viewFor(int handle)
+{
+    auto it = g_entries.constFind(handle);
+    if (it == g_entries.constEnd() || !it->view)
+        return nil;
+    return (__bridge NSVisualEffectView *)it->view;
+}
+
+NSColor *namedColor(const QString &name)
+{
+    if (name == QLatin1String("windowBackgroundColor")) return [NSColor windowBackgroundColor];
+    if (name == QLatin1String("controlBackgroundColor")) return [NSColor controlBackgroundColor];
+    if (name == QLatin1String("labelColor")) return [NSColor labelColor];
+    if (name == QLatin1String("secondaryLabelColor")) return [NSColor secondaryLabelColor];
+    if (name == QLatin1String("tertiaryLabelColor")) return [NSColor tertiaryLabelColor];
+    if (name == QLatin1String("separatorColor")) {
+        if (@available(macOS 10.14, *))
+            return [NSColor separatorColor];
+        return [NSColor gridColor];
+    }
+    if (name == QLatin1String("controlAccentColor")) {
+        if (@available(macOS 10.14, *))
+            return [NSColor controlAccentColor];
+        return [NSColor alternateSelectedControlColor];
+    }
+    return nil;
+}
+
+QColor toQColor(NSColor *color)
+{
+    NSColor *rgb = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+    if (!rgb)
+        return QColor();
+    return QColor::fromRgbF(rgb.redComponent, rgb.greenComponent, rgb.blueComponent,
+                            rgb.alphaComponent);
+}
+
+CGImageRef cgImageFrom(const QImage &image)
+{
+    const QImage src = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(const_cast<uchar *>(src.constBits()), src.width(),
+                                             src.height(), 8, src.bytesPerLine(), space,
+                                             kCGImageAlphaPremultipliedLast);
+    CGImageRef out = ctx ? CGBitmapContextCreateImage(ctx) : nullptr;
+    if (ctx)
+        CGContextRelease(ctx);
+    CGColorSpaceRelease(space);
+    return out;
+}
+
+} // namespace
+
+// ------------------------------------------------------------------ Dock / notifications
+
+void setDockVisible(bool visible)
+{
+    if (g_dockVisible == visible)
+        return;
+    g_dockVisible = visible;
+    NSApplication *app = [NSApplication sharedApplication];
+    if (visible) {
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [app activateIgnoringOtherApps:YES];
+    } else {
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    }
+}
+
+bool isDockVisible()
+{
+    return g_dockVisible;
+}
+
+void openNotificationSettings()
+{
+    NSString *urlString = nil;
+    if (@available(macOS 13.0, *)) {
+        NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier];
+        urlString = bundleId.length > 0
+                        ? [NSString stringWithFormat:
+                              @"x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=%@", bundleId]
+                        : @"x-apple.systempreferences:com.apple.Notifications-Settings.extension";
+    } else {
+        urlString = @"x-apple.systempreferences:com.apple.preference.notifications";
+    }
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:urlString]];
+}
+
+// ------------------------------------------------------------------ Materials
+
+int applyMaterial(QWidget *window, const QRect &region, Material m, Blending b, int cornerRadius)
+{
+    NSWindow *nswin = nativeWindow(window);
+    NSView *content = nswin.contentView;
+    NSView *frameView = content.superview;
+    if (!nswin || !content || !frameView)
+        return -1;
+
+    NSVisualEffectView *effect = [[NSVisualEffectView alloc] initWithFrame:nativeFrame(nswin, region)];
+    effect.material = nativeMaterial(m);
+    effect.blendingMode = b == Blending::BehindWindow ? NSVisualEffectBlendingModeBehindWindow
+                                                      : NSVisualEffectBlendingModeWithinWindow;
+    // Sidebars dim with the window like native ones; floating surfaces never look "inactive".
+    effect.state = m == Material::Sidebar ? NSVisualEffectStateFollowsWindowActiveState
+                                          : NSVisualEffectStateActive;
+    effect.autoresizingMask = NSViewNotSizable;
+    if (cornerRadius > 0) {
+        effect.wantsLayer = YES;
+        effect.layer.cornerRadius = cornerRadius;
+        effect.layer.masksToBounds = YES;
+    }
+    // Below the Qt content view: Qt paints on top and leaves the region transparent.
+    attachBelowContent(effect, nswin);
+
+    Entry entry;
+    entry.window = window->window();
+    entry.view = CFRetain((__bridge CFTypeRef)effect);
+    entry.needsTranslucentWindow = b == Blending::BehindWindow;
+#if !__has_feature(objc_arc)
+    [effect release];
+#endif
+    const int handle = g_nextHandle++;
+    g_entries.insert(handle, entry);
+    return handle;
+}
+
+void updateRegion(int handle, const QRect &region)
+{
+    NSVisualEffectView *effect = viewFor(handle);
+    NSWindow *nswin = nativeWindow(g_entries.value(handle).window);
+    if (effect && nswin)
+        effect.frame = nativeFrame(nswin, region);
+}
+
+bool materialOnScreen(int handle, const QRect &region)
+{
+    NSVisualEffectView *effect = viewFor(handle);
+    NSWindow *nswin = nativeWindow(g_entries.value(handle).window);
+    if (!effect || !nswin)
+        return false;
+    if (!attachBelowContent(effect, nswin))
+        return false;
+    effect.frame = nativeFrame(nswin, region);
+    const NSRect bounds = nswin.contentView.frame;
+    const NSRect frame = effect.frame;
+    return !effect.hidden && effect.window == nswin && frame.size.width > 0 && frame.size.height > 0
+           && NSIntersectsRect(frame, bounds)
+           && !(g_entries.value(handle).needsTranslucentWindow && nswin.isOpaque);
+}
+
+void setMaterialVisible(int handle, bool visible)
+{
+    if (NSVisualEffectView *effect = viewFor(handle))
+        effect.hidden = !visible;
+}
+
+void setMaterialAppearance(int handle, int appearance)
+{
+    NSVisualEffectView *effect = viewFor(handle);
+    if (!effect)
+        return;
+    if (@available(macOS 10.14, *)) {
+        if (appearance == 1)
+            effect.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        else if (appearance == 2)
+            effect.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        else
+            effect.appearance = nil;
+    }
+}
+
+void removeMaterial(int handle)
+{
+    auto it = g_entries.find(handle);
+    if (it == g_entries.end())
+        return;
+    if (it->view) {
+        NSVisualEffectView *effect = (__bridge NSVisualEffectView *)it->view;
+        [effect removeFromSuperview];
+        CFRelease(it->view);
+    }
+    g_entries.erase(it);
+}
+
+bool setSystemShadow(QWidget *window, bool enabled)
+{
+    NSWindow *nswin = nativeWindow(window);
+    if (!nswin)
+        return false;
+    nswin.hasShadow = enabled ? YES : NO;
+    [nswin invalidateShadow];
+    // The shadow follows the rendered alpha; recompute once the first frame has been composed.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [nswin invalidateShadow];
+    });
+    return true;
+}
+
+void setPanelBehavior(QWidget *window)
+{
+    NSWindow *nswin = nativeWindow(window);
+    if (!nswin)
+        return;
+    nswin.collectionBehavior = nswin.collectionBehavior | NSWindowCollectionBehaviorCanJoinAllSpaces
+                               | NSWindowCollectionBehaviorFullScreenAuxiliary;
+}
+
+void useUnifiedTitleBar(QWidget *window, bool hideTitle)
+{
+    NSWindow *nswin = nativeWindow(window);
+    if (!nswin)
+        return;
+    nswin.titlebarAppearsTransparent = YES;
+    nswin.styleMask |= NSWindowStyleMaskFullSizeContentView;
+    if (hideTitle)
+        nswin.titleVisibility = NSWindowTitleHidden;
+}
+
+void setTrafficLightsVisible(QWidget *window, bool minimize, bool zoom)
+{
+    NSWindow *nswin = nativeWindow(window);
+    if (!nswin)
+        return;
+    NSButton *mini = [nswin standardWindowButton:NSWindowMiniaturizeButton];
+    NSButton *zoomButton = [nswin standardWindowButton:NSWindowZoomButton];
+    mini.hidden = !minimize;
+    mini.enabled = minimize;
+    zoomButton.hidden = !zoom;
+    zoomButton.enabled = zoom;
+}
+
+// ------------------------------------------------------------------ Native toolbar (NSToolbar)
+
+} // namespace mac_effects
+
+#if __has_feature(objc_arc)
+#define FUP_AUTORELEASE(x) (x)
+#else
+#define FUP_AUTORELEASE(x) [(x) autorelease]
+#endif
+
+/// Delegate of the window toolbar. Owns the item descriptions and the activation callback. The
+/// buttons are plain NSButtons in textured style (the toolbar style of AppKit): flat, with the
+/// system hover / pressed / "on" look, template images and full accessibility information.
+@interface FupToolbarDelegate : NSObject <NSToolbarDelegate>
+{
+@public
+    QList<mac_effects::ToolbarItem> items;
+    std::function<void(const QString &)> activated;
+    NSMutableDictionary<NSString *, NSButton *> *buttons;
+}
+- (void)buttonClicked:(id)sender;
+@end
+
+namespace {
+
+NSString *toolbarIdentifier(const mac_effects::ToolbarItem &item)
+{
+    switch (item.kind) {
+    case mac_effects::ToolbarItem::Kind::FlexibleSpace: return NSToolbarFlexibleSpaceItemIdentifier;
+    case mac_effects::ToolbarItem::Kind::Space: return NSToolbarSpaceItemIdentifier;
+    case mac_effects::ToolbarItem::Kind::Button: break;
+    }
+    return item.id.toNSString();
+}
+
+/// SF Symbol when available, else the template fallback image. Never nil for a valid item
+/// unless both are missing.
+NSImage *toolbarImage(const mac_effects::ToolbarItem &item)
+{
+    const QString &name = item.checked && !item.checkedSymbol.isEmpty() ? item.checkedSymbol : item.symbol;
+    NSImage *image = nil;
+    if (@available(macOS 11.0, *)) {
+        if (!name.isEmpty()) {
+            image = [NSImage imageWithSystemSymbolName:name.toNSString()
+                              accessibilityDescription:item.label.toNSString()];
+        }
+    }
+    if (!image && !item.fallback.isNull()) {
+        CGImageRef cg = mac_effects::cgImageFrom(item.fallback);
+        if (cg) {
+            const qreal dpr = item.fallback.devicePixelRatio() > 0 ? item.fallback.devicePixelRatio() : 1;
+            image = FUP_AUTORELEASE([[NSImage alloc] initWithCGImage:cg
+                                                                 size:NSMakeSize(item.fallback.width() / dpr,
+                                                                                 item.fallback.height() / dpr)]);
+            CGImageRelease(cg);
+            image.accessibilityDescription = item.label.toNSString();
+        }
+    }
+    [image setTemplate:YES];
+    return image;
+}
+
+void applyButtonState(NSButton *button, const mac_effects::ToolbarItem &item)
+{
+    button.image = toolbarImage(item);
+    button.enabled = item.enabled;
+    button.toolTip = item.toolTip.isEmpty() ? nil : item.toolTip.toNSString();
+    // VoiceOver reads the label; checkable buttons also report their on / off value.
+    button.accessibilityLabel = item.label.toNSString();
+    if (item.checkable)
+        button.accessibilityValue = item.checked ? @"1" : @"0";
+    button.state = item.checked ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+struct ToolbarEntry
+{
+    QPointer<QWidget> window;
+    CFTypeRef delegate = nullptr;
+};
+QList<ToolbarEntry> g_toolbars;
+
+FupToolbarDelegate *delegateFor(QWidget *window)
+{
+    for (const ToolbarEntry &entry : qAsConst(g_toolbars)) {
+        if (entry.window == window->window() && entry.delegate)
+            return (__bridge FupToolbarDelegate *)entry.delegate;
+    }
+    return nil;
+}
+
+} // namespace
+
+@implementation FupToolbarDelegate
+
+- (NSArray<NSToolbarItemIdentifier> *)identifiers
+{
+    NSMutableArray *ids = [NSMutableArray array];
+    for (const mac_effects::ToolbarItem &item : items)
+        [ids addObject:toolbarIdentifier(item)];
+    return ids;
+}
+
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar
+{
+    Q_UNUSED(toolbar);
+    return [self identifiers];
+}
+
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar
+{
+    Q_UNUSED(toolbar);
+    return [self identifiers];
+}
+
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+        itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
+    willBeInsertedIntoToolbar:(BOOL)flag
+{
+    Q_UNUSED(toolbar);
+    Q_UNUSED(flag);
+    for (const mac_effects::ToolbarItem &item : items) {
+        if (item.kind != mac_effects::ToolbarItem::Kind::Button || item.id.toNSString() == nil
+            || ![item.id.toNSString() isEqualToString:identifier])
+            continue;
+        NSButton *button = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 38, 28)];
+        button.bezelStyle = NSBezelStyleTexturedRounded;
+        button.imagePosition = NSImageOnly;
+        button.imageScaling = NSImageScaleProportionallyDown;
+        [button setButtonType:item.checkable ? NSButtonTypePushOnPushOff : NSButtonTypeMomentaryPushIn];
+        button.target = self;
+        button.action = @selector(buttonClicked:);
+        button.identifier = identifier;
+        // A checkbox-like button flips its own state on click; the caller re-asserts the real
+        // state through updateToolbarItem(), so the two never drift apart.
+        applyButtonState(button, item);
+        [buttons setObject:button forKey:identifier];
+#if !__has_feature(objc_arc)
+        [button release];
+#endif
+        NSToolbarItem *toolbarItem = FUP_AUTORELEASE([[NSToolbarItem alloc] initWithItemIdentifier:identifier]);
+        toolbarItem.view = button;
+        toolbarItem.label = item.label.toNSString();
+        toolbarItem.paletteLabel = item.label.toNSString();
+        toolbarItem.toolTip = item.toolTip.isEmpty() ? nil : item.toolTip.toNSString();
+        if (@available(macOS 10.15, *))
+            toolbarItem.bordered = NO;
+        return toolbarItem;
+    }
+    return nil;
+}
+
+- (void)buttonClicked:(id)sender
+{
+    NSString *identifier = ((NSButton *)sender).identifier;
+    if (!identifier || !activated)
+        return;
+    const QString id = QString::fromNSString(identifier);
+    // Run after the click finished so the callback can safely rebuild the toolbar.
+    auto callback = activated;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        callback(id);
+    });
+}
+
+@end
+
+namespace mac_effects {
+
+bool installToolbar(QWidget *window, const QList<ToolbarItem> &items,
+                    std::function<void(const QString &id)> activated)
+{
+    NSWindow *nswin = nativeWindow(window);
+    if (!nswin)
+        return false;
+    // Replace a previous toolbar of this window.
+    for (int i = g_toolbars.size() - 1; i >= 0; --i) {
+        if (!g_toolbars.at(i).window || g_toolbars.at(i).window == window->window()) {
+            if (g_toolbars.at(i).delegate)
+                CFRelease(g_toolbars.at(i).delegate);
+            g_toolbars.removeAt(i);
+        }
+    }
+    FupToolbarDelegate *delegate = [[FupToolbarDelegate alloc] init];
+    delegate->items = items;
+    delegate->activated = std::move(activated);
+    delegate->buttons = [[NSMutableDictionary alloc] init];
+
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"org.santech.fup.main_toolbar"];
+    toolbar.delegate = delegate;
+    toolbar.displayMode = NSToolbarDisplayModeIconOnly;
+    toolbar.allowsUserCustomization = NO;
+    toolbar.autosavesConfiguration = NO;
+    if (@available(macOS 11.0, *)) {
+        // Unified: the toolbar shares the title bar row with the traffic lights.
+        nswin.toolbarStyle = NSWindowToolbarStyleUnified;
+        nswin.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    }
+    nswin.toolbar = toolbar;
+
+    ToolbarEntry entry;
+    entry.window = window->window();
+    entry.delegate = CFRetain((__bridge CFTypeRef)delegate);
+    g_toolbars.append(entry);
+#if !__has_feature(objc_arc)
+    [toolbar release];
+    [delegate release];
+#endif
+    return true;
+}
+
+void updateToolbarItem(QWidget *window, const ToolbarItem &item)
+{
+    if (!window)
+        return;
+    FupToolbarDelegate *delegate = delegateFor(window);
+    if (!delegate)
+        return;
+    for (ToolbarItem &stored : delegate->items) {
+        if (stored.kind != ToolbarItem::Kind::Button || stored.id != item.id)
+            continue;
+        stored.label = item.label;
+        stored.toolTip = item.toolTip;
+        stored.enabled = item.enabled;
+        stored.checked = item.checked;
+        if (!item.symbol.isEmpty())
+            stored.symbol = item.symbol;
+        if (!item.checkedSymbol.isEmpty())
+            stored.checkedSymbol = item.checkedSymbol;
+        if (!item.fallback.isNull())
+            stored.fallback = item.fallback;
+        NSButton *button = [delegate->buttons objectForKey:item.id.toNSString()];
+        if (button)
+            applyButtonState(button, stored);
+        return;
+    }
+}
+
+void setToolbarVisible(QWidget *window, bool visible)
+{
+    NSWindow *nswin = nativeWindow(window);
+    if (nswin && nswin.toolbar)
+        nswin.toolbar.visible = visible;
+}
+
+int titleBarInset(QWidget *window)
+{
+    NSWindow *nswin = nativeWindow(window);
+    if (!nswin || !(nswin.styleMask & NSWindowStyleMaskFullSizeContentView))
+        return 0;
+    const CGFloat inset = nswin.contentView.frame.size.height - nswin.contentLayoutRect.size.height;
+    return inset > 0 ? int(inset + 0.5) : 0;
+}
+
+void registerSystemMenus(const QString &windowMenuTitle, const QString &helpMenuTitle)
+{
+    NSMenu *mainMenu = [NSApp mainMenu];
+    if (!mainMenu)
+        return;
+    for (NSMenuItem *item in mainMenu.itemArray) {
+        if (!item.submenu)
+            continue;
+        const QString title = QString::fromNSString(item.submenu.title);
+        if (!windowMenuTitle.isEmpty() && title == windowMenuTitle)
+            [NSApp setWindowsMenu:item.submenu];
+        else if (!helpMenuTitle.isEmpty() && title == helpMenuTitle)
+            [NSApp setHelpMenu:item.submenu];
+    }
+}
+
+
+// ------------------------------------------------------------------ Accessibility and system
+
+bool reduceTransparency()
+{
+    return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceTransparency];
+}
+
+bool reduceMotion()
+{
+    return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+}
+
+bool increaseContrast()
+{
+    return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldIncreaseContrast];
+}
+
+QColor systemColor(const QString &name)
+{
+    NSColor *color = namedColor(name);
+    if (!color)
+        return QColor();
+    __block QColor result;
+    auto resolve = ^{
+        result = toQColor(color);
+    };
+    if (@available(macOS 11.0, *))
+        [NSApp.effectiveAppearance performAsCurrentDrawingAppearance:resolve];
+    else
+        resolve();
+    return result;
+}
+
+QColor accentColor()
+{
+    return systemColor(QStringLiteral("controlAccentColor"));
+}
+
+void hapticLevelChange()
+{
+    [[NSHapticFeedbackManager defaultPerformer]
+        performFeedbackPattern:NSHapticFeedbackPatternLevelChange
+               performanceTime:NSHapticFeedbackPerformanceTimeDefault];
+}
+
+void observeAccessibility(std::function<void()> changed)
+{
+    if (!changed)
+        return;
+    auto shared = std::make_shared<std::function<void()>>(std::move(changed));
+    [[[NSWorkspace sharedWorkspace] notificationCenter]
+        addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification *) {
+                    (*shared)();
+                }];
+}
+
+bool setFolderIcon(const QString &path, const QImage &badge)
+{
+    NSString *nsPath = path.toNSString();
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+    if (badge.isNull())
+        return [workspace setIcon:nil forFile:nsPath options:0];
+
+    NSImage *folder = [workspace iconForFileType:NSFileTypeForHFSTypeCode(kGenericFolderIcon)];
+    CGImageRef cg = cgImageFrom(badge);
+    if (!folder || !cg)
+        return false;
+    const NSSize size = NSMakeSize(512, 512);
+    NSImage *out = [[NSImage alloc] initWithSize:size];
+    NSImage *badgeImage = [[NSImage alloc] initWithCGImage:cg size:NSZeroSize];
+    CGImageRelease(cg);
+    [out lockFocus];
+    [folder drawInRect:NSMakeRect(0, 0, size.width, size.height)
+              fromRect:NSZeroRect
+             operation:NSCompositingOperationSourceOver
+              fraction:1.0];
+    // Centered above the folder tab: the label area sits in the lower-middle of the folder.
+    const CGFloat side = size.width * 0.42;
+    [badgeImage drawInRect:NSMakeRect((size.width - side) / 2, size.height * 0.20, side, side)
+                  fromRect:NSZeroRect
+                 operation:NSCompositingOperationSourceOver
+                  fraction:1.0];
+    [out unlockFocus];
+    const bool ok = [workspace setIcon:out forFile:nsPath options:0];
+#if !__has_feature(objc_arc)
+    [out release];
+    [badgeImage release];
+#endif
+    return ok;
+}
+
+QString debugDescribe(QWidget *window)
+{
+    NSWindow *nswin = nativeWindow(window);
+    if (!nswin)
+        return QString();
+    QString out = QStringLiteral("window number=%1 opaque=%2 hasShadow=%3 collection=%4 alpha=%5\n")
+                      .arg(int(nswin.windowNumber)).arg(nswin.isOpaque).arg(nswin.hasShadow)
+                      .arg(int(nswin.collectionBehavior)).arg(nswin.alphaValue);
+    for (NSView *view in nswin.contentView.superview.subviews) {
+        out += QStringLiteral("  %1 frame=(%2,%3 %4x%5) hidden=%6")
+                   .arg(QString::fromNSString(NSStringFromClass([view class])))
+                   .arg(view.frame.origin.x).arg(view.frame.origin.y)
+                   .arg(view.frame.size.width).arg(view.frame.size.height).arg(view.hidden);
+        if ([view isKindOfClass:[NSVisualEffectView class]]) {
+            NSVisualEffectView *effect = (NSVisualEffectView *)view;
+            out += QStringLiteral(" material=%1 blending=%2 state=%3")
+                       .arg(int(effect.material)).arg(int(effect.blendingMode)).arg(int(effect.state));
+        }
+        out += QLatin1Char('\n');
+    }
+    return out;
+}
+
+} // namespace mac_effects
+#endif

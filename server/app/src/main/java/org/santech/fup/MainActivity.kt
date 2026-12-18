@@ -1,203 +1,186 @@
 package org.santech.fup
 
-import android.app.ActivityOptions
-import android.content.ComponentName
-import android.content.Intent
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
+import org.json.JSONObject
+import org.santech.fup.ui.HomeActions
+import org.santech.fup.ui.HomeScreen
+import org.santech.fup.ui.MirroredNotification
+import org.santech.fup.ui.SetupChecker
+import org.santech.fup.ui.SetupId
+import org.santech.fup.ui.SetupSnapshot
+import org.santech.fup.ui.SystemScreens
+import org.santech.fup.ui.XiaomiScreen
 import org.santech.fup.ui.theme.FUPTheme
-import java.util.*
-
 
 class MainActivity : ComponentActivity(), UpdaterInterface {
-    private var txt by mutableStateOf("")
-    private var iconBitmap by mutableStateOf<ImageBitmap?>(null)
-    private var pkgName: String? = null
-    private var handled = false
+    private var snapshot by mutableStateOf(SetupSnapshot())
+    private var message by mutableStateOf<String?>(null)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Plain UI preferences (no secrets): when the desktop was last seen paired. */
+    private val uiPrefs by lazy { getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE) }
+    private var lastMirrored: MirroredNotification? = null
+    private val permanentlyDenied = mutableSetOf<SetupId>()
+    private var pendingPermission: SetupId? = null
+
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val id = pendingPermission
+            pendingPermission = null
+            if (id != null && !granted) {
+                // After the second refusal Android stops showing the dialog: only app info can fix it.
+                val perm = id.runtimePermission
+                if (perm != null && !shouldShowRequestPermissionRationale(perm)) permanentlyDenied.add(id)
+            } else if (id != null) {
+                permanentlyDenied.remove(id)
+            }
+            CallMonitor.refresh(this)
+            refresh()
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        NotificationService().setListener(this)
+        enableEdgeToEdge()
+        NotificationService.updater = this
+        FeedBack.init(applicationContext)
+        Pairing.listener = Runnable { mainHandler.post { refresh() } }
+        refresh()
+        val actions = HomeActions(
+            onSetupAction = ::onSetupAction,
+            onCheckConnection = {
+                message = getString(R.string.status_checking_done)
+                Handshake.request(this, force = true)
+                mainHandler.postDelayed({ refresh() }, 1500)
+            },
+            onOpenAppInfo = { open(SystemScreens.openAppInfo(this)) },
+            onOpenNotificationSettings = { open(SystemScreens.openAppNotificationSettings(this)) },
+            onAboutPhone = { open(SystemScreens.openAboutPhone(this)) },
+            onXiaomi = { screen ->
+                open(
+                    when (screen) {
+                        XiaomiScreen.AUTOSTART -> SystemScreens.openXiaomiAutostart(this)
+                        XiaomiScreen.BATTERY -> SystemScreens.openXiaomiBattery(this)
+                        XiaomiScreen.PERMISSIONS -> SystemScreens.openXiaomiPermissions(this)
+                        XiaomiScreen.DEVELOPER -> SystemScreens.openDeveloperOptions(this)
+                    }
+                )
+            },
+            // The debug build has the rich QA notification; release has the plain stub. Both are harmless.
+            onSendTestNotification = if (SetupChecker.isDebuggable(this)) ({
+                DebugTools.postTestNotification(this)
+                message = getString(R.string.about_test_sent)
+            }) else null
+        )
         setContent {
             FUPTheme {
-                // A surface container using the 'background' color from the theme
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column {
-//                        Button(onClick = {
-//                            val mNotificationManager: NotificationManager? =
-//                                getSystemService(NOTIFICATION_SERVICE) as NotificationManager?
-//                            val mBuilder: NotificationCompat.Builder =
-//                                NotificationCompat.Builder(this@MainActivity, default_notification_channel_id)
-//                            mBuilder.setContentTitle("My Notification")
-//                            mBuilder.setContentText("Notification Listener Service Example")
-//                            mBuilder.setTicker("Notification Listener Service Example")
-//                            mBuilder.setSmallIcon(R.drawable.ic_launcher_foreground)
-//                            mBuilder.setAutoCancel(true)
-//                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-//                                val importance: Int = NotificationManager.IMPORTANCE_HIGH
-//                                val notificationChannel = NotificationChannel(
-//                                    NOTIFICATION_CHANNEL_ID,
-//                                    "NOTIFICATION_CHANNEL_NAME",
-//                                    importance
-//                                )
-//                                mBuilder.setChannelId(NOTIFICATION_CHANNEL_ID)
-//                                assert(mNotificationManager != null)
-//                                mNotificationManager?.createNotificationChannel(notificationChannel)
-//                            }
-//                            assert(mNotificationManager != null)
-//                            val id = System.currentTimeMillis().toInt()
-//                            mNotificationManager?.notify(
-//                                id,
-//                                mBuilder.build()
-//                            )
-//                        }) {
-//                            Text("Create Notification")
-//                        }
-//                        iconBitmap?.let {
-//                            Image(bitmap = it, contentDescription = "App Icon")
-//                        }
-//                        Text(txt)
-                        (iconBitmap ?: getIcon())?.let {
-                            Image(
-                                bitmap = it,
-                                contentDescription = "App Icon",
-                                modifier = Modifier.fillMaxSize().padding(
-                                    if (iconBitmap == null) 50.dp else 150.dp
-                                ),
-                            )
-                        }
-                    }
+                HomeScreen(
+                    snapshot = snapshot,
+                    appVersion = versionName(),
+                    contractVersion = Defs.CONTRACT_VERSION,
+                    message = message,
+                    onMessageShown = { message = null },
+                    actions = actions
+                )
+            }
+        }
+    }
+
+    private fun onSetupAction(id: SetupId) {
+        when (id) {
+            SetupId.NOTIFICATION_ACCESS -> open(SystemScreens.openListenerSettings(this))
+            SetupId.BATTERY ->
+                open(if (snapshot.isGranted(id)) SystemScreens.openBatterySettings(this) else SystemScreens.requestBatteryExemption(this))
+            SetupId.USB_DEBUGGING -> open(SystemScreens.openDeveloperOptions(this))
+            else -> {
+                val perm = id.runtimePermission ?: return
+                if (id in permanentlyDenied) {
+                    open(SystemScreens.openAppInfo(this))
+                } else {
+                    pendingPermission = id
+                    permissionLauncher.launch(perm)
                 }
             }
         }
-        // Verificar acceso al servicio de escucha de notificaciones
-//        if (!isNotificationServiceEnabled()) {
-//            openNotificationAccessSettings()
-//        } else {
-//            // El servicio de escucha de notificaciones está habilitado
-//        }
-
-//        this.startService(Intent(this, NotificationService::class.java))
-
-
-        handleIntent(intent)
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleIntent(intent)
+    /** Tells the user when a system screen could not be opened on this phone. */
+    private fun open(opened: Boolean) {
+        if (!opened) message = getString(R.string.error_cannot_open)
     }
 
-    private fun handleIntent(intent: Intent) {
-        try {
-            val pkg = intent.getStringExtra("package") ?: return
-            val appInfo = packageManager.getApplicationInfo(pkg, 0)
-            val appIcon = packageManager.getApplicationIcon(appInfo)
-            NotificationService.updater?.updateApp(pkg, appIcon)
+    private fun versionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+    } catch (e: Exception) {
+        ""
+    }
 
-            val acty = intent.getStringExtra("activity")
+    /** Rebuilds the immutable UI state from the live system state. Main thread only. */
+    private fun refresh() {
+        val paired = Pairing.state == PairState.PAIRED || Pairing.state == PairState.LEGACY
+        if (paired) uiPrefs.edit().putLong(KEY_LAST_CONNECTED, System.currentTimeMillis()).apply()
+        // A permission that is granted again (for example from app info) is no longer "denied for good".
+        permanentlyDenied.removeAll { SetupChecker.isGranted(this, it) }
+        snapshot = SetupSnapshot(
+            granted = SetupId.values().associateWith { SetupChecker.isGranted(this, it) },
+            pairState = Pairing.state,
+            probed = Pairing.probed,
+            lastConnectedAt = uiPrefs.getLong(KEY_LAST_CONNECTED, 0L),
+            lastMirrored = lastMirrored,
+            developerOptionsEnabled = SetupChecker.developerOptionsEnabled(this),
+            isXiaomiFamily = SetupChecker.isXiaomiFamily(),
+            permanentlyDenied = permanentlyDenied.toSet()
+        )
+    }
 
-            var i = Intent()
-            if (acty.isNullOrEmpty() || acty == "null") {
-                i = packageManager.getLaunchIntentForPackage(pkg)!!
-            }else{
-                i.action = Intent.ACTION_MAIN
-                i.addCategory(Intent.CATEGORY_LAUNCHER)
-                i.component = ComponentName(pkg, acty)
-            }
-
-            handled = false
-
-            val options = ActivityOptions.makeBasic()
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                val displayId = intent.getStringExtra("display") ?: "0"
-                options.setLaunchDisplayId(displayId.toInt())
-                i.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-
-            startActivity(i, options.toBundle())
-        } catch (e: PackageManager.NameNotFoundException) {
-            // Manejo de errores si el paquete no se encuentra
-            e.printStackTrace()
-        } catch (e: Exception) {
-            // Manejo de cualquier otro error inesperado
-            e.printStackTrace()
-            intent.putExtra("activity", "null")
-            handleIntent(intent)
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        Pairing.listener = null
+        if (NotificationService.updater === this) {
+            NotificationService.updater = null
         }
-    }
-
-
-    private fun getIcon(): ImageBitmap? {
-        return getDrawable(R.mipmap.ic_launcher_foreground)?.toBitmap(1024, 1024)?.asImageBitmap()
-    }
-
-    private fun isNotificationServiceEnabled(): Boolean {
-        val pkgName = packageName
-        val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
-        if (!flat.isNullOrEmpty()) {
-            val names = flat.split(":").toTypedArray()
-            for (name in names) {
-                val componentName = ComponentName.unflattenFromString(name)
-                if (componentName != null && componentName.packageName == pkgName) {
-                    return true
-                }
-            }
-        }
-        return false
+        super.onDestroy()
     }
 
     override fun onResume() {
         super.onResume()
-        Timer().schedule(object : TimerTask() {
-            override fun run() {
-                iconBitmap = null
-            }
-        }, 1000)
-        if(!handled && intent.extras?.getString("package") != null) {
-            handled=true;
-            return;
-        }
-        MsgHelper.print(this, Defs.KEY_APP_RESUMED, pkgName ?: "null")
+        val notifEnabled = MsgHelper.isNotificationServiceEnabled(this)
+        FeedBack.i.postNotifStatus(JSONObject().put("notifStatus", notifEnabled.toString()).toString())
+        CallMonitor.refresh(this)
+        Handshake.request(this)
+        refresh()
     }
 
-    fun openNotificationAccessSettings() {
-        // El servicio de escucha de notificaciones no está habilitado, redirigir para habilitar
-        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-        startActivity(intent)
+    /** Callable from any thread: Compose state is only touched on the main thread. */
+    override fun updateApp(packageName: String?, icon: Drawable?) {
+        if (packageName == null || icon == null) return
+        mainHandler.post {
+            lastMirrored = MirroredNotification(appLabel(packageName), System.currentTimeMillis())
+            refresh()
+        }
+    }
+
+    private fun appLabel(pkg: String): String = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString().take(60)
+    } catch (e: PackageManager.NameNotFoundException) {
+        pkg.take(60)
     }
 
     companion object {
         const val NOTIFICATION_CHANNEL_ID = "10001"
-        private const val default_notification_channel_id = "default"
-    }
-
-    override fun updateApp(packageName: String?, icon: Drawable?) {
-        txt += (" \n $packageName")
-        val bitmap = icon?.toBitmap()
-        val imageBitmap = bitmap?.asImageBitmap()
-        iconBitmap = imageBitmap
-        pkgName = packageName
+        private const val UI_PREFS = "fup_ui"
+        private const val KEY_LAST_CONNECTED = "lastConnectedAt"
     }
 }
-
-
-

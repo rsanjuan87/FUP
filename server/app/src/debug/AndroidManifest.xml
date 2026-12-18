@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug only: target of the actions of the QA test notification. Internal, never exported. -->
+        <receiver
+            android:name=".TestActionReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

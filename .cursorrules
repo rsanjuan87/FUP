@@ -1,0 +1,37 @@
+# FUP — Cursor AI Rules
+
+## Project
+Cross-platform phone-mirroring app. Desktop: Qt6/C++ system tray app. Android: Kotlin/Compose companion APK.
+
+## Build
+- Desktop: `cd app && qmake fup.pro && make`
+- Android: `cd server && ./gradlew assembleDebug`
+
+## Conventions
+
+### C++ (Qt)
+- Header guards: `#ifndef CLASSNAME_H`
+- Slots: `someActionSlot()`
+- Resources: `:/imgs/icon_name`
+- Memory: parent-child ownership, `deleteLater()` for QProcess
+- C++17, Qt 6.8, qmake
+
+### Kotlin (Android)
+- Compose UI, Material3
+- Retrofit for HTTP
+- minSdk 24, targetSdk 34
+- Package: `org.santech.fup`
+
+## Architecture
+- Desktop = HTTP server (port 44333), Android = HTTP client
+- ADB for device communication
+- scrcpy for screen mirroring (one process per app/screen)
+- QSettings for desktop config
+
+## Key Files
+- `app/Device.{h,cpp}` — device model, ADB, scrcpy
+- `app/server.{h,cpp}` — HTTP server
+- `app/mainwindow.{h,cpp,ui}` — tray UI
+- `server/.../MainActivity.kt` — Android entry
+- `server/.../NotificationService.kt` — notification listener
+- `server/.../FeedBack.kt` — Retrofit client

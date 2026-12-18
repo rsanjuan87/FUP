@@ -1,40 +1,52 @@
 package org.santech.fup
 
-import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import java.lang.ref.WeakReference
 
 class NotificationService : NotificationListenerService() {
-    private val TAG: String = "NOTIFICATION_CHANNEL"
-    private lateinit var context: Context
 
     override fun onCreate() {
         super.onCreate()
-        context = applicationContext
+        FeedBack.init(applicationContext)
+    }
+
+    override fun onListenerConnected() {
+        ActiveNotifications.service = this
+        // A live listener keeps the process up: open the v2 session and watch calls from here.
+        Handshake.request(applicationContext)
+    }
+
+    override fun onListenerDisconnected() {
+        clearActive()
+    }
+
+    override fun onDestroy() {
+        clearActive()
+        super.onDestroy()
+    }
+
+    private fun clearActive() {
+        if (ActiveNotifications.service === this) ActiveNotifications.service = null
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        MsgHelper.printNotif(context, TAG, "posted", sbn)
+        MsgHelper.printNotif(applicationContext, "posted", sbn)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        MsgHelper.printNotif(context, TAG, "removed", sbn)
-        try {
-            updater!!.updateApp(sbn.packageName, null)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    fun setListener(updater: UpdaterInterface?) {
-        Companion.updater = updater
+        MsgHelper.printNotif(applicationContext, "removed", sbn)
+        updater?.updateApp(sbn.packageName, null)
     }
 
     companion object {
-        var updater: UpdaterInterface? = null
+        private var updaterRef: WeakReference<UpdaterInterface>? = null
+
+        /** UI listener, held weakly so a destroyed activity is never kept alive. */
+        var updater: UpdaterInterface?
+            get() = updaterRef?.get()
+            set(value) {
+                updaterRef = value?.let { WeakReference(it) }
+            }
     }
-
-
 }
-
-

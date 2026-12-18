@@ -1,6 +1,9 @@
 #include "application.h"
 #include <QApplicationStateChangeEvent>
 #include <QDebug>
+#include <QFileOpenEvent>
+#include <QUrlQuery>
+#include "Defs.h"
 
 Application::Application(int &argc, char *argv[], bool allowSecondary, Options options, int timeout)
     :SingleApplication(argc, argv, allowSecondary, options, timeout)
@@ -10,7 +13,99 @@ Application::Application(int &argc, char *argv[], bool allowSecondary, Options o
 #endif // Q_OS_MACOS
 }
 
+bool Application::parseLaunchUrl(const QUrl &url, QString *deviceId, QString *pkgId)
+{
+    if (!url.isValid() || url.scheme().compare(Defs::UrlScheme, Qt::CaseInsensitive) != 0
+        || url.host().compare(Defs::UrlHostLaunch, Qt::CaseInsensitive) != 0)
+        return false;
+    const QUrlQuery query(url);
+    const QString device = query.queryItemValue("device", QUrl::FullyDecoded);
+    const QString pkg = query.queryItemValue("pkg", QUrl::FullyDecoded);
+    if (device.isEmpty() || pkg.isEmpty() || device.size() > 256 || pkg.size() > 256)
+        return false;
+    // Control characters have no place in a serial or a package name.
+    for (const QString &value : {device, pkg}) {
+        for (const QChar c : value) {
+            if (c.unicode() < 0x20 || c.unicode() == 0x7f)
+                return false;
+        }
+    }
+    *deviceId = device;
+    *pkgId = pkg;
+    return true;
+}
+
+bool Application::parseHomeUrl(const QUrl &url, QString *deviceId)
+{
+    if (!url.isValid() || url.scheme().compare(Defs::UrlScheme, Qt::CaseInsensitive) != 0
+        || url.host().compare(Defs::UrlHostHome, Qt::CaseInsensitive) != 0)
+        return false;
+    const QString device = QUrlQuery(url).queryItemValue("device", QUrl::FullyDecoded);
+    if (device.isEmpty() || device.size() > 256)
+        return false;
+    for (const QChar c : device) {
+        if (c.unicode() < 0x20 || c.unicode() == 0x7f)
+            return false;
+    }
+    *deviceId = device;
+    return true;
+}
+
+bool Application::handleLaunchUrl(const QUrl &url)
+{
+    QString deviceId, pkgId;
+    if (parseHomeUrl(url, &deviceId)) {
+        if (lastHomeRequest.isValid() && lastHomeRequest.elapsed() < 1000) {
+            qWarning() << "fup:// home ignored: too many requests";
+            return false;
+        }
+        lastHomeRequest.start();
+        emit homeRequested(deviceId);
+        return true;
+    }
+    if (!parseLaunchUrl(url, &deviceId, &pkgId)) {
+        qWarning() << "ignoring unsupported open request" << url.scheme();
+        return false;
+    }
+    // Rate limit: a page or script that fires links in a loop cannot flood the phone.
+    if (lastLaunchRequest.isValid() && lastLaunchRequest.elapsed() < 2000) {
+        qWarning() << "fup:// launch ignored: too many requests";
+        return false;
+    }
+    lastLaunchRequest.start();
+    emit launchRequested(deviceId, pkgId);
+    return true;
+}
+
+bool Application::handleLaunchMessage(const QByteArray &message)
+{
+    // A launch URL is short; anything bigger is not one.
+    if (message.size() > 2048)
+        return false;
+    const QString text = QString::fromUtf8(message).trimmed();
+    if (text == QLatin1String("show")) {
+        emit showRequested();
+        return true;
+    }
+    if (!text.startsWith(Defs::UrlScheme + QStringLiteral("://"), Qt::CaseInsensitive))
+        return false;
+    return handleLaunchUrl(QUrl(text, QUrl::StrictMode));
+}
+
 #ifdef Q_OS_MACOS
+bool Application::event(QEvent *event)
+{
+    if (event->type() == QEvent::FileOpen) {
+        handleLaunchUrl(static_cast<QFileOpenEvent *>(event)->url());
+        return true;
+    }
+    if (event->type() == QEvent::Quit && quitGuard && !quitGuard()) {
+        event->ignore();
+        return true;
+    }
+    return SingleApplication::event(event);
+}
+
 bool Application::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == this && event->type() == QEvent::ApplicationStateChange) {

@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "release": "fup-tools-5.1.1",
+  "tools": {
+    "adb": {
+      "version": "37.0.4",
+      "platforms": {
+        "macos-arm64": {
+          "url": "https://dl.google.com/android/repository/platform-tools_r37.0.4-darwin.zip",
+          "sha256": "afc79bd65189cd57bbd55ee86cecbf5ceac7df986eb44c089fe20b2797112045",
+          "archive": "zip",
+          "binary": "platform-tools/adb"
+        },
+        "macos-x64": {
+          "url": "https://dl.google.com/android/repository/platform-tools_r37.0.4-darwin.zip",
+          "sha256": "afc79bd65189cd57bbd55ee86cecbf5ceac7df986eb44c089fe20b2797112045",
+          "archive": "zip",
+          "binary": "platform-tools/adb"
+        },
+        "linux-x64": {
+          "url": "https://dl.google.com/android/repository/platform-tools_r37.0.4-linux.zip",
+          "sha256": "dc3b78d8707b2163a510bc6a4715315e7735df71282d5112544fceeb96ad9ec8",
+          "archive": "zip",
+          "binary": "platform-tools/adb"
+        },
+        "windows-x64": {
+          "url": "https://dl.google.com/android/repository/platform-tools_r37.0.4-win.zip",
+          "sha256": "03970b47fa3fa4115287c1ed1a47226bbee4d7af467abf42b31ddcdbac02722a",
+          "archive": "zip",
+          "binary": "platform-tools/adb.exe"
+        }
+      }
+    },
+    "scrcpy": {
+      "version": "5.1",
+      "platforms": {
+        "macos-arm64": {
+          "url": "https://github.com/rsanjuan87/scrcpy/releases/download/fup-tools-5.1.1/scrcpy-macos-aarch64-v5.1.tar.gz",
+          "sha256": "2649fdacfdb01fe94111e9246fda25c098e775595d87d4fc698d6baaa098a867",
+          "archive": "tar.gz",
+          "binary": "scrcpy-macos-aarch64-v5.1/scrcpy"
+        }
+      }
+    },
+    "scrcpy-server": {
+      "version": "5.1",
+      "url": "https://github.com/rsanjuan87/scrcpy/releases/download/fup-tools-5.1.1/scrcpy-server",
+      "sha256": "2e8d08bbf4e0302fcea6219810655ac31f3d62d6d34852efe126277d13178240",
+      "archive": "none",
+      "binary": "scrcpy-server"
+    }
+  }
+}

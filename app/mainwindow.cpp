@@ -1,11 +1,40 @@
 #include "mainwindow.h"
+#include "mac_effects.h"
+#include "mac_material.h"
+#include "ui/fup_badge.h"
+#include "ui/fup_button.h"
+#include "ui/fup_label.h"
+#include "ui/fup_shadow.h"
+#include "ui/fup_theme.h"
+#include <QCloseEvent>
+#include <QShowEvent>
+#include <QPushButton>
 #include "ui_mainwindow.h"
 #include "Defs.h"
 #include "configdialog.h"
+#include "call_permission_dialog.h"
+#include "popup_style.h"
+#include "application.h"
+#include "tools_manager.h"
+#include "device_center.h"
+#include "device_settings_panel.h"
+#include "brand_logos.h"
+#include <QPainterPath>
+#include <QListWidget>
+#include <QFormLayout>
+#include <QFrame>
+#include <QLabel>
+#include <QLineEdit>
+#include "launchpad_window.h"
+#include "launchpad_settings.h"
+#include "launchpad_settings_dialog.h"
+#include "onboarding_dialog.h"
 
 #include <QFileInfo>
 #include <QDir>
 #include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QStandardPaths>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -13,11 +42,65 @@
 #include <QMap>
 #include <QStringList>
 #include <QToolButton>
+#include <QToolBar>
 #include <QMenu>
+#include <QMenuBar>
+#include <QCheckBox>
 #include <QMessageBox>
 #include <QApplication>
+#include <QPointer>
+#include <QSignalBlocker>
+#include <QScopeGuard>
 #include <QScreen>
-#include <QMessageBox>
+#include <QTimer>
+#include <QClipboard>
+#include <QPainter>
+#include <QPixmap>
+#include <QLabel>
+#include <QLineEdit>
+#include <QProgressBar>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QShortcut>
+#include <QKeyEvent>
+#include <QAccessible>
+#include <QStylePainter>
+#include <QStyleOptionToolButton>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QCryptographicHash>
+#include <QDesktopServices>
+#include <QProcess>
+#include "dock_pin.h"
+
+namespace {
+
+/// "usb" or "tcp" from the adb serial: network devices are listed as host:port or as a
+/// wireless-debugging mDNS name.
+QString transportOf(const QString &serial) {
+    if (serial.contains(QLatin1Char(':')) || serial.contains(QLatin1String("_adb-tls-")))
+        return QStringLiteral("tcp");
+    return QStringLiteral("usb");
+}
+
+QString appDataDir() {
+    const QString override = qEnvironmentVariable("FUP_DATA_DIR");
+    if (QDir::isAbsolutePath(override) && !override.contains(QStringLiteral("..")))
+        return override;
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+}
+
+
+// Design sizes (logical pixels), see docs/design_desktop_ui.md section 4.2.
+constexpr int kCellSize = 88;
+constexpr int kAppIconPx = 48;
+constexpr int kCellGap = 8;
+constexpr int kBadgeDiameter = 14;
+constexpr int kCellInset = 6;          // 2 px border + 4 px padding of the button style
+constexpr int kLoadingGraceMs = 15000;
+constexpr int kFilterDelayMs = 80;
+constexpr int kMessageMs = 4000;
+constexpr int kErrorMessageMs = 8000;
 
 bool isDarkTheme() {
     QPalette palette = qApp->palette();
@@ -26,52 +109,374 @@ bool isDarkTheme() {
     return brightness < 128;
 }
 
+QPixmap newGlyphCanvas(int size, qreal dpr) {
+    QPixmap px(QSize(size, size) * dpr);
+    px.setDevicePixelRatio(dpr);
+    px.fill(Qt::transparent);
+    return px;
+}
+
+QPixmap searchGlyph(const QColor &color, int size, qreal dpr) {
+    QPixmap px = newGlyphCanvas(size, dpr);
+    QPainter p(&px);
+    p.setRenderHint(QPainter::Antialiasing);
+    const qreal s = size;
+    p.setPen(QPen(color, qMax<qreal>(1.4, s / 11), Qt::SolidLine, Qt::RoundCap));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(QRectF(s * 0.12, s * 0.12, s * 0.5, s * 0.5));
+    p.drawLine(QPointF(s * 0.58, s * 0.58), QPointF(s * 0.86, s * 0.86));
+    return px;
+}
+
+QPixmap gridGlyph(const QColor &color, int size, qreal dpr) {
+    QPixmap px = newGlyphCanvas(size, dpr);
+    QPainter p(&px);
+    p.setRenderHint(QPainter::Antialiasing);
+    const qreal s = size;
+    p.setPen(Qt::NoPen);
+    p.setBrush(color);
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 3; ++col)
+            p.drawRoundedRect(QRectF(s * (0.14 + 0.29 * col), s * (0.14 + 0.29 * row), s * 0.21, s * 0.21),
+                              s * 0.05, s * 0.05);
+    return px;
+}
+
+/// Icon that stays sharp at the usual toolbar and menu sizes (the app does not enable the
+/// high-DPI pixmap mode, so several sizes are provided instead of one device-pixel-ratio pixmap).
+QIcon iconFromGlyph(QPixmap (*draw)(const QColor &, int, qreal), const QColor &color) {
+    QIcon icon;
+    for (const int size : {16, 24, 32, 48, 64})
+        icon.addPixmap(draw(color, size, 1.0));
+    return icon;
+}
+
+QPixmap phoneGlyph(const QColor &color, int size, qreal dpr) {
+    return popup_style::glyph(popup_style::Glyph::Phone, color, size, dpr);
+}
+
+} // namespace
+
+/// One app of the grid. Paints its own icon, badge and elided label so the picture is sharp
+/// at any device pixel ratio and the text never overflows the fixed cell.
+class AppButton : public QToolButton
+{
+public:
+    explicit AppButton(QWidget *parent = nullptr) : QToolButton(parent)
+    {
+        setObjectName(QStringLiteral("appButton"));
+        setFixedSize(kCellSize, kCellSize);
+        setAutoRaise(false);
+        // Only the "current" button of the grid takes Tab focus (see MainWindow::setCurrentAppButton).
+        setFocusPolicy(Qt::NoFocus);
+    }
+
+    void setLabel(const QString &text) { label = text; update(); }
+    const QString &labelText() const { return label; }
+    void setIconFile(const QString &path) { source = QPixmap(path); scaled = QPixmap(); update(); }
+    void setMarked(bool value) { if (marked != value) { marked = value; update(); } }
+    bool filterMatch = true;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QStylePainter p(this);
+        QStyleOptionToolButton opt;
+        initStyleOption(&opt);
+        opt.text.clear();
+        opt.icon = QIcon();
+        opt.features = QStyleOptionToolButton::None;
+        opt.toolButtonStyle = Qt::ToolButtonIconOnly;
+        p.drawComplexControl(QStyle::CC_ToolButton, opt);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+
+        const qreal dpr = devicePixelRatioF();
+        const int iconX = (width() - kAppIconPx) / 2;
+        const int iconY = kCellInset + 2;
+        if (!source.isNull()) {
+            if (scaled.isNull() || scaledDpr != dpr) {
+                scaled = source.scaled(QSize(kAppIconPx, kAppIconPx) * dpr, Qt::KeepAspectRatio,
+                                       Qt::SmoothTransformation);
+                scaled.setDevicePixelRatio(dpr);
+                scaledDpr = dpr;
+            }
+            const QSizeF logical = QSizeF(scaled.size()) / dpr;
+            p.drawPixmap(QPointF(iconX + (kAppIconPx - logical.width()) / 2,
+                                 iconY + (kAppIconPx - logical.height()) / 2), scaled);
+        } else {
+            p.drawPixmap(iconX, iconY, popup_style::avatar(label, palette(), kAppIconPx, dpr));
+        }
+
+        if (marked) {
+            // Badge: a disc in the window color with the link glyph, bottom right of the icon.
+            const QRectF disc(iconX + kAppIconPx - kBadgeDiameter + 3, iconY + kAppIconPx - kBadgeDiameter + 3,
+                              kBadgeDiameter, kBadgeDiameter);
+            p.setPen(QPen(palette().color(QPalette::Mid), 1));
+            p.setBrush(palette().color(QPalette::Window));
+            p.drawEllipse(disc);
+            const int glyphSize = kBadgeDiameter - 4;
+            p.drawPixmap(QPointF(disc.x() + 2, disc.y() + 2),
+                         popup_style::glyph(popup_style::Glyph::Link, palette().color(QPalette::WindowText),
+                                            glyphSize, dpr));
+        }
+
+        const int textTop = iconY + kAppIconPx + 4;
+        const QRect textRect(kCellInset, textTop, width() - 2 * kCellInset, height() - textTop - 2);
+        p.setPen(isDown() ? palette().color(QPalette::HighlightedText) : palette().color(QPalette::WindowText));
+        // Plain text: drawText does not read '&' as a mnemonic unless asked to.
+        p.drawText(textRect, Qt::AlignHCenter | Qt::AlignTop | Qt::TextSingleLine,
+                   fontMetrics().elidedText(label, Qt::ElideRight, textRect.width()));
+    }
+
+private:
+    QString label;
+    QPixmap source;
+    QPixmap scaled;
+    qreal scaledDpr = 0;
+    bool marked = false;
+};
+
+namespace {
+
+AppButton *appAt(const QLayout *layout, int index) {
+    QLayoutItem *item = layout->itemAt(index);
+    return item != nullptr ? dynamic_cast<AppButton *>(item->widget()) : nullptr;
+}
+
+} // namespace
+
+namespace {
+constexpr int kSidebarWidth = 320;
+}
+
 MainWindow::MainWindow(QSystemTrayIcon *t, QMenu *trayMenu, HttpServer *server, QWidget *parent)    :
     QMainWindow(parent),
     ui(new Ui::MainWindow),
     tray(t),
     trayMenu(trayMenu),
-    appsLayout(new WrapLayout(0)),
+    appsLayout(new WrapLayout(0, kCellGap, kCellGap)),
     server(server)
 {
     ui->setupUi(this);
-    ui->toolBar->insertWidget(ui->actionCast_main_screen, ui->devices);
+#ifdef Q_OS_MACOS
+    // The sidebar shows the desktop through a native vibrancy view (MacMaterial). That needs a
+    // translucent window BEFORE its first show(); every other area paints its own opaque fill.
+    setAttribute(Qt::WA_TranslucentBackground);
+#endif
+    // The .ui file carries the placeholder "MainWindow"; the product name is not translated.
+    setWindowTitle(QStringLiteral("FUP"));
+    buildActions();
+    buildMainUi();
+    setupMacChrome();
+    // Right click on the empty background of the app grid.
+    ui->scrollAreaWidgetContents->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(ui->scrollAreaWidgetContents, &QWidget::customContextMenuRequested, this,
+            [this](const QPoint &p) { showGridMenuAt(ui->scrollAreaWidgetContents->mapToGlobal(p)); });
     init();
     connect(this, &MainWindow::reloadDevices, this, &MainWindow::loadDevices);
-
-    if(isDarkTheme()){
-        ui->actionReload_list->setIcon(QIcon(":/refresh-light"));
-        ui->actionSound->setIcon(QIcon(":/imgs/audio-on-light"));
-    }
+    refreshThemedIcons();
 
     //getAppList();
     requestAction(Defs::KEY_GET_LAUNCHERS);
 
     ui->appListLayout->insertLayout(0, appsLayout);
+
+    restartAppsWait();
+    appsWaitTimer.setSingleShot(true);
+    connect(&appsWaitTimer, &QTimer::timeout, this, &MainWindow::scheduleStateRefresh);
+    // Tool state: asked once after construction (it may start a version check) and on every change.
+    connect(&ToolsManager::instance(), &ToolsManager::statusChanged, this, &MainWindow::refreshToolsState);
+    QTimer::singleShot(0, this, &MainWindow::refreshToolsState);
+    scheduleStateRefresh();
 }
 
 MainWindow::~MainWindow()
 {
+    // Popups are parentless top-level windows: close them while the stack is still alive.
+    qDeleteAll(callPopups);
+    callPopups.clear();
+    // Home windows and the control center are parentless top-level windows owned here.
+    for (const QPointer<LaunchpadWindow> &window : qAsConst(launchpads))
+        delete window.data();
+    launchpads.clear();
+    delete deviceCenter.data();
     delete ui;
     delete devicesManager;
     tray->hide();
 }
 
 void MainWindow::init(){
-
-    trayMenu->addAction("Reconectar", this, &MainWindow::connectCurrentDevice);
+    profiles = new DeviceProfiles(this);
+    brandLogos = new BrandLogos(this);
+    connect(brandLogos, &BrandLogos::logoChanged, this, [this](const QString &) {
+        if (centerList != nullptr)
+            rebuildDeviceList();
+        refreshDeviceView();
+        for (const QString &id : launchpads.keys())
+            refreshLaunchpadIdentity(id);
+    });
+    connect(profiles, &DeviceProfiles::profileChanged, this, &MainWindow::onProfileChanged);
+    connect(profiles, &DeviceProfiles::knownDevicesChanged, this, [this]() {
+        refreshCenterAll();
+        refreshDeviceNames();
+    });
+    connect(this, &MainWindow::homePinRequested, this, &MainWindow::applyHomePin);
+#ifdef Q_OS_MACOS
+    if (MacNotifications::isSupported()) {
+        macNotifications = new MacNotifications(this);
+        connect(macNotifications, &MacNotifications::actionReceived, this,
+                [this](const QString &identity, int index, const QString &reply) {
+            const auto it = nativeEntries.constFind(identity);
+            if (it == nativeEntries.constEnd())
+                return;
+            QPointer<Device> dev = it->device;
+            const NotificationHelper::Entry entry = it->entry;
+            if (index == NotificationHelper::kOtpCopyActionIndex) {
+                // Local action: only the code goes to the clipboard; the phone is not involved.
+                QGuiApplication::clipboard()->setText(entry.otp.code);
+                macNotifications->remove(identity);
+                nativeEntries.remove(identity);
+                return;
+            }
+            if (dev.isNull())
+                return;
+            for (const NotificationHelper::Action &a : entry.actions) {
+                if (a.index == index && a.hasReply && reply.trimmed().isEmpty())
+                    return;
+            }
+            const QString deviceName = deviceDisplayName(dev->id());
+            dev->notificationAction(entry.key, index, reply.trimmed(), entry.postTime,
+                                    [this, identity, deviceName](const Device::CommandResult &result) {
+                if (macNotifications != nullptr)
+                    macNotifications->remove(identity);
+                nativeEntries.remove(identity);
+                if (result.ok)
+                    return;
+                const QString body = tr("Could not send the reply to %1. Open FUP to try again.",
+                                        "mac.notif.reply_failed").arg(deviceName);
+                if (macNotifications->permission() == MacNotifications::Permission::Allowed) {
+                    macNotifications->post(QStringLiteral("fup.error.") + identity + QLatin1Char('.')
+                                               + QString::number(QDateTime::currentMSecsSinceEpoch()),
+                                           QStringLiteral("FUP"), deviceName, body, QString(),
+                                           0, QStringLiteral(":/imgs/tray/tray_dark"), {});
+                } else if (tray != nullptr) {
+                    tray->showMessage(QStringLiteral("FUP"), body, QSystemTrayIcon::Warning, 8000);
+                }
+            });
+        });
+        connect(macNotifications, &MacNotifications::dismissed, this,
+                [this](const QString &identity) {
+            const auto it = nativeEntries.constFind(identity);
+            if (it == nativeEntries.constEnd())
+                return;
+            const QPointer<Device> dev = it->device;
+            const NotificationHelper::Entry entry = it->entry;
+            nativeEntries.remove(identity);
+            if (dev.isNull() || !dev->commandChannelUp() || entry.key.isEmpty())
+                return;
+            dev->dismissNotification(entry.key, [](const Device::CommandResult &result) {
+                if (!result.ok && result.error != QLatin1String("not_dismissable")
+                    && result.error != QLatin1String("not_found"))
+                    qWarning() << "dismiss failed:" << result.error;
+            });
+        });
+        connect(macNotifications, &MacNotifications::activated, this,
+                [this](const QString &identity) {
+            const auto it = nativeEntries.constFind(identity);
+            if (it == nativeEntries.constEnd())
+                return;
+            const QPointer<Device> dev = it->device;
+            showControlCenter();
+            if (!dev.isNull())
+                enterDevice(dev->id());
+        });
+        connect(macNotifications, &MacNotifications::deliveryFailed, this,
+                [this](const QString &identity) {
+            const auto it = nativeEntries.constFind(identity);
+            if (it == nativeEntries.constEnd())
+                return;
+            const QPointer<Device> dev = it->device;
+            NotificationHelper::Entry entry = it->entry;
+            nativeEntries.remove(identity);
+            if (dev.isNull())
+                return;
+            // In system-notification mode this is not a fallback to a custom desktop card.
+            // Keep it quiet and leave the notification in the macOS permission/settings state.
+            entry.native = false;
+            if (tray != nullptr && macNotifications != nullptr
+                    && macNotifications->permission() == MacNotifications::Permission::Denied) {
+                // No custom popup: the tray menu remains the only app-owned fallback.
+                tray->setToolTip(tr("Notifications are disabled. Open FUP Settings to review macOS permissions.",
+                                     "notif.permission.tooltip"));
+            }
+        });
+    }
+#endif
+    // Tray menu, top to bottom (design 3.3). The status row of each phone is inserted above
+    // "Show launcher" by updateTrayStatus().
+    trayShowAction = trayMenu->addAction(tr("Show launcher", "tray.show"), this, [this]() {
+        openControlCenter();
+    });
+    connect(tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::DoubleClick) {
+            openControlCenter();
+        } else if (reason == QSystemTrayIcon::Trigger) {
+            // One click on the notification area icon opens the Launchpad menu of the phone.
+            if (currentDeviceId.isEmpty() && devicesManager != nullptr) {
+                const QList<Device *> devs = devicesManager->allDevices();
+                if (!devs.isEmpty())
+                    currentDeviceId = devs.first()->id();
+            }
+            if (currentDeviceId.isEmpty())
+                openControlCenter();
+            else
+                openHome(currentDeviceId);
+        }
+    });
+    trayMenu->addAction(tr("Open Home", "home.menu.tray"), this, [this]() { openHome(currentDeviceId); });
+    trayMenu->addAction(tr("Control center...", "cc.menu"), this, &MainWindow::openControlCenter);
     trayMenu->addSeparator();
-    trayMenu->addAction("Mostrar Lanzador", this, SLOT(show()));
+    trayMenu->addAction(tr("Reconnect", "tray.reconnect"), this, &MainWindow::connectCurrentDevice);
     trayMenu->addSeparator();
-    trayMenu->addAction("Salir", qApp, SLOT(quit()));
+    // Notification items (added by setupPopupUi, followed by their own separator).
+    setupPopupUi();
+    // Explicit and off by default: nothing is written to the user's applications folder
+    // until one of these is chosen.
+    nativeLaunchers = NativeLauncherWriter::create();
+    if (nativeLaunchers->isSupported()) {
+        trayMenu->addAction(tr("Add all launchers", "launcher.menu.add_all"), this,
+                            &MainWindow::createNativeLaunchers);
+        trayMenu->addAction(tr("Remove all launchers", "launcher.menu.remove_all"), this,
+                            &MainWindow::removeNativeLaunchers);
+        trayMenu->addSeparator();
+    }
+    trayMenu->addAction(tr("Check tools...", "tools.menu.check"), this, &MainWindow::openToolsCheck);
+#ifndef Q_OS_MAC
+    // On macOS the application menu already carries Settings.
+    trayMenu->addAction(tr("Settings...", "tray.settings"), this,
+                        [this]() { ui->actionSettings->trigger(); });
+#endif
+    trayMenu->addSeparator();
+    trayMenu->addAction(tr("Quit", "tray.quit"), this, [this]() {
+        if (confirmQuit())
+            qApp->quit();
+    });
 
-    trayMenu->setDefaultAction(trayMenu->actions().first());
+    trayMenu->setDefaultAction(trayShowAction);
 
     devicesManager = new DevicesManager(&config, tray, this);
     server->setManager(devicesManager);
     connect(devicesManager, &DevicesManager::deviceAdded, this, &MainWindow::addDevice);
     connect(devicesManager, &DevicesManager::deviceUpdated, this, &MainWindow::addDevice);
     connect(devicesManager, &DevicesManager::deviceRemoved, this, &MainWindow::removeDevice);
+    connect(devicesManager, &DevicesManager::unauthorizedChanged, this, &MainWindow::onUnauthorizedChanged);
+    connect(devicesManager, &DevicesManager::deviceDisconected,
+            this, &MainWindow::diconectDevice, Qt::UniqueConnection);
+    connect(devicesManager, &DevicesManager::appClosed,
+            this, &MainWindow::appClosedSlot, Qt::UniqueConnection);
+    connect(devicesManager, &DevicesManager::scrcpyFailed,
+            this, &MainWindow::scrcpyFailedSlot, Qt::UniqueConnection);
 
     connect(devicesManager, &DevicesManager::addLauncher, this, &MainWindow::addLauncherSlot);
     connect(devicesManager, &DevicesManager::launchersClearred, this, &MainWindow::launchersClearredSlot);
@@ -86,33 +491,77 @@ void MainWindow::loadDevices(){
 }
 
 void MainWindow::addDevice(Device* dev){
+    if (dev == nullptr)
+        return;
+    const QString deviceId = dev->id();
+    const auto refresh = qScopeGuard([this, deviceId] {
+        scheduleStateRefresh();
+        refreshCenterDevice(deviceId);
+        refreshLaunchpadIdentity(deviceId);
+    });
+    // Remember the phone (name hint, transport, last seen) before anything shows its name.
+    profiles->noteSeen(deviceId, dev->model(), transportOf(deviceId));
+    connect(dev, &Device::identityChanged, this, [this, deviceId, dev]() {
+        if (!dev->deviceName().isEmpty())
+            profiles->setPhoneName(deviceId, dev->deviceName());
+        const QString hint = !dev->marketName().isEmpty() ? dev->marketName() : dev->model();
+        profiles->noteSeen(deviceId, hint, transportOf(deviceId));
+        refreshDeviceNames();
+        refreshCenterDevice(deviceId);
+        refreshLaunchpadIdentity(deviceId);
+        refreshDeviceView();
+    }, Qt::UniqueConnection);
+    requestBrand(deviceId);
+    prepareNativeNames(deviceId);
     updateNotifStatus();
+    hookDevice(dev);
     QIcon icon(":/imgs/status/"+dev->status());
     for (int i = 0; i < ui->devices->count(); i++) {
         if(ui->devices->itemData(i).toString() == dev->id()){
-            ui->devices->setItemText(i, dev->model());
+            ui->devices->setItemText(i, deviceDisplayName(deviceId));
             ui->devices->setItemIcon(i, icon);
+            refreshStatusStrip();
+            refreshCallPopupNames();
             return;
         }
     }
 
-    ui->devices->addItem(icon, dev->model(), dev->id());
+    ui->devices->addItem(icon, deviceDisplayName(deviceId), dev->id());
+    refreshStatusStrip();
+    refreshCallPopupNames();
+    // A new phone is set up at once (install, permissions, pairing), not only when selected.
+    QPointer<Device> guard(dev);
+    QTimer::singleShot(0, this, [guard]() {
+        if (!guard.isNull())
+            guard->connectDevice();
+    });
 }
 
 void MainWindow::removeDevice(QString id){
-    int c = ui->devices->count();
-    for (int i = 0; i < c; ++i) {
+    const auto refresh = qScopeGuard([this, id] {
+        scheduleStateRefresh();
+        refreshCenterDevice(id);
+        refreshLaunchpadIdentity(id);
+    });
+    unhookDevice(id);
+    const bool wasCurrent = currentDeviceId == id;
+    for (int i = 0; i < ui->devices->count(); ++i) {
         QString _id = ui->devices->itemData(i).toString();
         if(_id == id){
+            const QSignalBlocker blocker(ui->devices);
             ui->devices->removeItem(i);
             devicesManager->deviceRemovedSlot(id);
             break;
         }
     }
 
-    if(currentDeviceId == id){
-        if (c > 0){
+    if(wasCurrent){
+        ui->actionCast_main_screen->setChecked(false);
+        ui->actionCast_virtual_desktop_size_screen->setChecked(false);
+        ui->actionSound->setChecked(false);
+        if (ui->devices->count() > 0){
             currentDeviceId = ui->devices->itemData(0).toString();
+            ui->devices->setCurrentIndex(0);
         }else{
             currentDeviceId = "";
         }
@@ -152,23 +601,26 @@ void MainWindow::removeDevice(QString id){
 
 void MainWindow::connectCurrentDevice()
 {
-    if(!currentDeviceId.isEmpty() && !devicesManager->isEmpty() ){
-        devicesManager->get(currentDeviceId)->connectDevice();
-        // reloadLaunchers();
-    }
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
+    device->connectDevice();
+    // reloadLaunchers();
 }
 
 
 void MainWindow::requestAction(QString action, std::function<void(QProcess*)> onAdbFinished){
-    if(currentDeviceId.isEmpty() && !devicesManager->isEmpty() ){
-        return devicesManager->get(currentDeviceId)->requestAction(action, onAdbFinished);
-    }
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
+    return device->requestAction(action, onAdbFinished);
 }
 
 void MainWindow::requestAction(QString action, QMap<QString, QString> extras, std::function<void(QProcess*)> onAdbFinished) {
-    if(currentDeviceId.isEmpty() && !devicesManager->isEmpty() ){
-        return devicesManager->get(currentDeviceId)->requestAction(action, extras, onAdbFinished);
-    }
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
+    return device->requestAction(action, extras, onAdbFinished);
 }
 
 
@@ -198,6 +650,13 @@ void MainWindow::requestAction(QString action, QMap<QString, QString> extras, st
 
 
 void MainWindow::launchersClearredSlot(QString id){
+    if (loadedLaunchersDeviceId == id)
+        loadedLaunchersDeviceId.clear();
+    if (currentDeviceId == id)
+        pendingLaunchersDeviceId = id;
+    restartAppsWait();
+    if (LaunchpadWindow *home = launchpads.value(id).data())
+        home->setApps(QList<LaunchpadApp>());
     if (currentDeviceId != "" && currentDevice() != nullptr && currentDevice()->id() != id){
         return;
     }
@@ -210,6 +669,8 @@ void MainWindow::launchersClearredSlot(QString id){
         }
         delete item;
     }
+    currentApp = nullptr;
+    scheduleStateRefresh();
     // ui->appListLayout->layout()->removeItem(appsLayout);
     // delete appsLayout;
 }
@@ -225,200 +686,599 @@ void MainWindow::on_devices_currentIndexChanged(int index)
     // }
     QString id = ui->devices->itemData(index).toString();
     currentDeviceId = id;
+    restartAppsWait();
+    scheduleStateRefresh();
     connectCurrentDevice();
     reloadLaunchers();
+    refreshStatusStrip();
 
 }
 
 
 void MainWindow::reloadLaunchers(){
     launchersClearredSlot(currentDeviceId);
-    loadLaunchers();
+    loadedLaunchersDeviceId.clear();
+    pendingLaunchersDeviceId = currentDeviceId;
+    restartAppsWait();
+    requestAction(Defs::KEY_GET_LAUNCHERS);
+    scheduleStateRefresh();
 }
 
 void MainWindow::loadLaunchers(){
-    if(currentDeviceId.isEmpty()){
+    Device *device = currentDevice();
+    if (device == nullptr)
         return;
-    }
     // appsLayout = new WrapLayout(0);
     // ui->appListLayout->insertLayout(0, appsLayout);
-    connect(currentDevice(), &Device::addLauncher, this, &MainWindow::addLauncherSlot);
-    connect(currentDevice(), &Device::launchersClearred, this, &MainWindow::launchersClearredSlot);
-    connect(currentDevice(), &Device::deviceDisconected, this, &MainWindow::diconectDevice);
-    connect(currentDevice(), &Device::appClosed, this, &MainWindow::appClosedSlot);
-    launchersSetSlot(currentDevice()->launchers(), currentDeviceId);
+    launchersSetSlot(device->launchers(), currentDeviceId);
 }
 
-void MainWindow::appClosedSlot(QString pkgid){
+void MainWindow::appClosedSlot(Device *device, QString pkgid){
+    if (pkgid == Defs::ActionCallAudio)
+        return; // call "Listen" audio: handled by the call panel
+    if (device == nullptr || device != currentDevice())
+        return;
     if(pkgid == Defs::ActionMainScreen){
         ui->actionCast_main_screen->setChecked(false);
     }else if(pkgid == Defs::ActionVirtualDesktop){
         ui->actionCast_virtual_desktop_size_screen->setChecked(false);
     }else{
-        currentDevice()->stopScrcpy(pkgid);
+        device->stopScrcpy(pkgid);
     }
-    if(config.coherenceMode && currentDevice()->scrcpyCount() <= 1){
-        currentDevice()->castAudioStop();
+    if(config.coherenceMode && device->scrcpyCount() <= 1){
+        device->castAudioStop();
         ui->actionSound->setChecked(false);
     }
 }
 
 void MainWindow::launchersSetSlot(QSet<LauncherInfo*> launchers, QString deviceId){
-    if(deviceId != currentDevice()->id()){
+    // Only a payload for the currently selected serial can complete the loading state.
+    Device *device = currentDevice();
+    if (device == nullptr || deviceId != device->id())
         return;
-    }
+
+    loadedLaunchersDeviceId = deviceId;
+    if (pendingLaunchersDeviceId == deviceId)
+        pendingLaunchersDeviceId.clear();
+    // A pending fup:// request may be waiting for exactly this launcher list.
+    const auto retry = qScopeGuard([this] { retryPendingLaunch(); });
+    if (launchpads.contains(deviceId))
+        fillLaunchpad(deviceId);
     foreach (LauncherInfo *info, launchers) {
         addLauncherSlot(info, deviceId);
+    }
+    if (appListRefreshPending) {
+        appListRefreshPending = false;
+        showTrayInfo(tr("List refreshed: %n app(s)", "msg.apps.refreshed", appsLayout->count()));
     }
 }
 
 void MainWindow::addLauncherSlot(LauncherInfo* info, QString id){
-    QString iconPath = Defs::localIconsPath(id)+info->pkgId;
-    QIcon icon(iconPath);
-    if(id != currentDevice()->id()){
-        return;
+    if (LaunchpadWindow *home = launchpads.value(id).data()) {
+        LaunchpadApp app;
+        app.pkgId = info->pkgId;
+        app.activity = info->activityId;
+        app.label = info->label;
+        home->addApp(app);
+        home->reloadIcons(info->pkgId);
     }
+    Device *device = currentDevice();
+    if (device == nullptr || id != device->id())
+        return;
+    QString iconPath = Defs::localIconsPath(id)+info->pkgId;
     for (int i = 0; i < appsLayout->count(); i++) {
-        auto item = appsLayout->itemAt(i);
-        QWidget* btn = item->widget();
-        if (btn->property(Defs::KEY_GET_PACKAGES.toUtf8()) == info->pkgId &&
-            btn->property(Defs::KEY_GET_LAUNCHERS.toUtf8()) == info->activityId &&
-            btn->property(Defs::KEY_GET_LABEL.toUtf8()) == info->label) {
+        AppButton *existing = appAt(appsLayout, i);
+        if (existing == nullptr)
+            continue;
+        if (existing->property(Defs::KEY_GET_PACKAGES.toUtf8()) == info->pkgId &&
+            existing->property(Defs::KEY_GET_LAUNCHERS.toUtf8()) == info->activityId &&
+            existing->property(Defs::KEY_GET_LABEL.toUtf8()) == info->label) {
+            existing->setIconFile(iconPath);
             return;
         }
     }
-    // if(launchers.contains(info))return;
-    // launchers.insert(info);
-    QToolButton *btn = new QToolButton(0);
-    btn->setIcon(icon);
-    btn->setIconSize(QSize(56, 56));
-    btn->setText(info->label);
+    AppButton *btn = new AppButton(nullptr);
+    btn->setIconFile(iconPath);
+    // The label comes from the phone: painted as plain text, never as a mnemonic.
+    btn->setLabel(info->label);
     btn->setProperty(Defs::KEY_GET_PACKAGES.toUtf8(), info->pkgId);
     btn->setProperty(Defs::KEY_GET_LAUNCHERS.toUtf8(), info->activityId);
     btn->setProperty(Defs::KEY_GET_LABEL.toUtf8(), info->label);
     btn->setProperty("deviceId", id);
-    btn->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    btn->setAutoRaise(false);
-    btn->setFixedWidth(70);
-    btn->setToolTip(info->label);
-    connect(btn, &QToolButton::clicked, this, [this, btn]() { onAppClick(btn); });
-    btn->setFocusPolicy(Qt::TabFocus);
+    btn->setProperty("fupBaseIconPath", iconPath);
+    const QString query = searchEdit->text().trimmed();
+    btn->filterMatch = query.isEmpty() || info->label.contains(query, Qt::CaseInsensitive);
+    if (!btn->filterMatch)
+        btn->setVisible(false);
+    connect(btn, &QToolButton::clicked, this, [this, btn]() {
+        setCurrentAppButton(static_cast<AppButton *>(btn), false);
+        onAppClick(btn);
+    });
+    btn->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(btn, &QWidget::customContextMenuRequested, this, [this, btn](const QPoint &p) {
+        showAppContextMenu(btn, btn->mapToGlobal(p));
+    });
+    btn->installEventFilter(this);
+    updateLauncherMark(btn);  // also sets the tooltip and the accessible texts
     appsLayout->addWidget(btn);
+    scheduleStateRefresh();
+}
+
+// Sets the tooltip, the accessible texts and the badge of an app that already has a native launcher.
+void MainWindow::updateLauncherMark(QToolButton *btn){
+    AppButton *app = dynamic_cast<AppButton *>(btn);
+    if (app == nullptr)
+        return;
+    const QString pkgId = app->property(Defs::KEY_GET_PACKAGES.toUtf8()).toString();
+    const QString deviceId = app->property("deviceId").toString();
+    const QString label = app->property(Defs::KEY_GET_LABEL.toUtf8()).toString();
+    const bool marked = nativeLaunchers && nativeLaunchers->isSupported()
+                        && Device::isValidPackageId(pkgId) && nativeLaunchers->hasLauncher(deviceId, pkgId);
+    // Tooltips auto-detect rich text: the phone text is escaped and wrapped so it stays plain.
+    QString tip = "<span>" + label.toHtmlEscaped() + "</span>";
+    if (marked)
+        tip += "<br><span>" + tr("Has a launcher on this computer", "launcher.tooltip.has").toHtmlEscaped()
+               + "</span>";
+    app->setToolTip(tip);
+    app->setAccessibleName(marked ? tr("%1, with launcher", "ui.app.with_launcher").arg(label) : label);
+    app->setAccessibleDescription(tr("Click to open. The context menu has more options.", "ui.app.hint"));
+    app->setMarked(marked);
+}
+
+void MainWindow::refreshLauncherMarks(){
+    for (int i = 0; i < appsLayout->count(); i++)
+        updateLauncherMark(appAt(appsLayout, i));
+}
+
+// Builds the writer spec for an app of the device's launcher list (package id validated).
+bool MainWindow::launcherSpecFor(Device *device, const QString &pkgId, NativeLauncherSpec *spec) const{
+    if (device == nullptr || !Device::isValidPackageId(pkgId))
+        return false;
+    foreach (LauncherInfo *info, device->launchers()) {
+        if (info->pkgId != pkgId)
+            continue;
+        spec->pkgId = info->pkgId;
+        spec->label = info->label;
+        spec->iconPath = Defs::localIconsPath(device->id()) + info->pkgId;
+        spec->deviceName = deviceDisplayName(device->id());
+        return true;
+    }
+    return false;
+}
+
+void MainWindow::addAppLauncher(const QString &deviceId, const QString &pkgId){
+    Device *device = devicesManager->get(deviceId);
+    if (device == nullptr || !nativeLaunchers)
+        return;
+    prepareNativeNames(deviceId);
+    NativeLauncherSpec spec;
+    if (!launcherSpecFor(device, pkgId, &spec)) {
+        showTrayInfo(tr("This app is not in the phone list.", "launcher.msg.unknown"));
+        return;
+    }
+    const NativeLauncherResult r = nativeLaunchers->createLauncher(deviceId, spec);
+    if (r.succeeded > 0)
+        showTrayInfo(tr("Launcher created for %1.", "launcher.msg.created").arg(spec.label));
+    else
+        showTrayInfo(tr("Could not create the launcher for %1.", "launcher.msg.create_failed").arg(spec.label)
+                     + (r.errorText.isEmpty() ? QString() : " " + r.errorText), true);
+    refreshLauncherMarks();
+}
+
+void MainWindow::removeAppLauncher(const QString &deviceId, const QString &pkgId){
+    Device *device = devicesManager->get(deviceId);
+    if (device == nullptr || !nativeLaunchers || !Device::isValidPackageId(pkgId))
+        return;
+    NativeLauncherSpec spec;
+    const QString name = launcherSpecFor(device, pkgId, &spec) ? spec.label : pkgId;
+    const NativeLauncherResult r = nativeLaunchers->removeLauncher(deviceId, pkgId);
+    if (r.failed > 0)
+        showTrayInfo(tr("Could not remove the launcher for %1.", "launcher.msg.remove_failed").arg(name), true);
+    else if (r.succeeded > 0)
+        showTrayInfo(tr("Launcher removed for %1.", "launcher.msg.removed").arg(name));
+    else
+        showTrayInfo(tr("%1 had no launcher.", "launcher.msg.none").arg(name));
+    refreshLauncherMarks();
+}
+
+void MainWindow::copyAppLink(const QString &deviceId, const QString &pkgId){
+    if (!Device::isValidPackageId(pkgId))
+        return;
+    QApplication::clipboard()->setText(NativeLauncherWriter::launchUrl(deviceId, pkgId));
+    showTrayInfo(tr("Link copied.", "launcher.msg.link_copied"));
+}
+
+bool MainWindow::isPinnedToHome(const QString &deviceId, const QString &pkgId) const{
+    if (deviceId.isEmpty() || !Device::isValidPackageId(pkgId))
+        return false;
+    LaunchpadSettings settings(deviceId);
+    settings.load();
+    return settings.isPinned(pkgId);
+}
+
+void MainWindow::applyHomePin(const QString &deviceId, const QString &pkgId, bool pin){
+    if (deviceId.isEmpty() || !Device::isValidPackageId(pkgId))
+        return;
+    LaunchpadSettings settings(deviceId);
+    settings.load();
+    if (settings.setPinnedFlag(pkgId, pin))
+        settings.save();
+    // An open Home keeps its own copy of the settings: make it read them again.
+    if (LaunchpadWindow *home = launchpads.value(deviceId).data())
+        home->reloadSettings();
+}
+
+void MainWindow::showAppContextMenu(QToolButton *btn, const QPoint &globalPos){
+    if (btn == nullptr || appMenuOpen)
+        return;
+    const QString pkgId = btn->property(Defs::KEY_GET_PACKAGES.toUtf8()).toString();
+    const QString label = btn->property(Defs::KEY_GET_LABEL.toUtf8()).toString();
+    const QString deviceId = btn->property("deviceId").toString();
+    if (!Device::isValidPackageId(pkgId))
+        return;
+    // The keyboard and the pointer can both ask for the menu: only one at a time.
+    appMenuOpen = true;
+    const auto reset = qScopeGuard([this] { appMenuOpen = false; });
+    QMenu menu(this);
+    QAction *open = menu.addAction(tr("Open", "launcher.menu.open"), this,
+                                   [this, deviceId, pkgId, label]() { launchApp(deviceId, pkgId, label); });
+    QFont bold = open->font();
+    bold.setBold(true);
+    open->setFont(bold);
+    menu.addAction(tr("Open as phone screen", "launcher.menu.open_phone"), this,
+                   [this, deviceId, pkgId, label]() {
+                       showTrayInfo(tr("Opening %1 on the phone screen...", "msg.opening_phone").arg(label));
+                       launchApp(deviceId, pkgId, label, true);
+                   });
+    menu.addSeparator();
+    const bool pinned = isPinnedToHome(deviceId, pkgId);
+    menu.addAction(pinned ? tr("Remove from Home", "home.unpin") : tr("Pin to Home", "home.pin"), this,
+                   [this, deviceId, pkgId, pinned]() { emit homePinRequested(deviceId, pkgId, !pinned); });
+    if (nativeLaunchers && nativeLaunchers->isSupported()) {
+        if (nativeLaunchers->hasLauncher(deviceId, pkgId))
+            menu.addAction(tr("Remove launcher", "launcher.menu.remove"), this,
+                           [this, deviceId, pkgId]() { removeAppLauncher(deviceId, pkgId); });
+        else
+            menu.addAction(tr("Add launcher", "launcher.menu.add"), this,
+                           [this, deviceId, pkgId]() { addAppLauncher(deviceId, pkgId); });
+    }
+    menu.addSeparator();
+    menu.addAction(tr("Copy fup:// link", "launcher.menu.copy_link"), this,
+                   [this, deviceId, pkgId]() { copyAppLink(deviceId, pkgId); });
+    menu.exec(globalPos);
+}
+
+void MainWindow::showGridContextMenu(const QPoint &pos){
+    showGridMenuAt(ui->scrollAreaWidgetContents->mapToGlobal(pos));
+}
+
+void MainWindow::showGridMenuAt(const QPoint &globalPos){
+    Device *device = currentDevice();
+    QMenu menu(this);
+    if (nativeLaunchers && nativeLaunchers->isSupported()) {
+        QAction *addAll = menu.addAction(tr("Add all launchers", "launcher.menu.add_all"), this,
+                                         &MainWindow::createNativeLaunchers);
+        QAction *removeAll = menu.addAction(tr("Remove all launchers", "launcher.menu.remove_all"), this,
+                                            &MainWindow::removeNativeLaunchers);
+        addAll->setEnabled(device != nullptr);
+        removeAll->setEnabled(device != nullptr);
+        menu.addSeparator();
+    }
+    QAction *refresh = menu.addAction(tr("Refresh app list", "launcher.menu.refresh"), this,
+                                      &MainWindow::refreshAppList);
+    refresh->setEnabled(device != nullptr);
+    menu.exec(globalPos);
 }
 
 
 void MainWindow::onAppClick(QWidget *w){
+    if (w == nullptr)
+        return;
 
-    if(currentDeviceId.isEmpty() || devicesManager->isEmpty() ){
+    const QString pkgId = w->property(Defs::KEY_GET_PACKAGES.toUtf8()).toString();
+    const QString actyLabel = w->property(Defs::KEY_GET_LABEL.toUtf8()).toString();
+    const QString deviceId = w->property("deviceId").toString();
+    launchApp(deviceId, pkgId, actyLabel);
+}
+
+void MainWindow::launchApp(const QString &deviceId, const QString &pkgId, const QString &actyLabel,
+                           bool onPhoneScreen){
+    QPointer<Device> device = currentDevice();
+    if (device.isNull())
+        return;
+
+    if (deviceId != currentDeviceId)
+        return;
+
+    // The package id arrives from the phone: only a valid package name goes any further.
+    if (!Device::isValidPackageId(pkgId)) {
+        qWarning() << "ignoring launcher with invalid package id" << pkgId;
         return;
     }
 
+    // Coherence mode: one scrcpy window and virtual display per app.
+    // Otherwise the app opens on the mirrored main screen.
+    // onPhoneScreen forces the second behaviour for this launch.
+    const bool virtualDisplay = config.coherenceMode && !onPhoneScreen;
+    const QString id = virtualDisplay ? pkgId : Defs::ActionMainScreen;
+    const QString label = virtualDisplay ? actyLabel : deviceDisplayName(deviceId);
+    if (!virtualDisplay)
+        ui->actionSound->setChecked(true);
 
-    QString pkgId = w->property(Defs::KEY_GET_PACKAGES.toUtf8()).toString();
-    QString actyId = w->property(Defs::KEY_GET_LAUNCHERS.toUtf8()).toString();
-    QString actyLabel = w->property(Defs::KEY_GET_LABEL.toUtf8()).toString();
-    QString deviceId = w->property("deviceId").toString();
-    if(deviceId != currentDeviceId){
+    if (device->scrcpyStatus(id) == QProcess::Running) {
+        device->raiseWindow(id, label);
+        if (!virtualDisplay)
+            device->launchApp(pkgId);
         return;
     }
-    QString id = pkgId;
-    QString label = actyLabel;
-    if(config.coherenceMode){
-        label = actyLabel;
-        currentDevice()->castAudioStart();
+
+    device->stopScrcpy(id);
+    if (virtualDisplay) {
+        device->castAudioStart();
         ui->actionSound->setChecked(true);
-    }else{
-        label = currentDevice()->model();
-        id = Defs::ActionMainScreen;
-        ui->actionSound->setChecked(true);
-    }
-
-
-    try{
-        QProcess::ProcessState status = currentDevice()->scrcpyStatus(id);
-        QString screenId = "0";
-        if(status != QProcess::Running){
-            currentDevice()->stopScrcpy(id);
-            QStringList screens = currentDevice()->screens();
-            currentDevice()->runScrcpy(id, label);
-            QStringList screens1 = currentDevice()->screens();
-            if (screens.length() == 0){
-                QMessageBox::critical(this, "Error", "Error getting displays on "+currentDevice()->id());
-                return;
-            }
-                while(screens.length() >= screens1.length() ){
-                    screens1 = currentDevice()->screens();
-                }
-                screenId = screens1.last();
-        }else{
-            currentDevice()->raiseWindow(id, label);
-            screenId = currentDevice()->screenId(id);
-        }
-
-        ///resend app to de window
-
-        // devices[currentDeviceIndex]->runInAdb("monkey -p " + Defs::KEY_PACKAGE_ID + "  -c android.intent.category.LAUNCHER 1", [this, pkgId, actyId](QProcess* p){
-        // QString out = QString(p.readAll()).remove("\r");
-
-        QMap<QString, QString> extras;
-        extras.insert("package", pkgId);
-        extras.insert("activity", actyId);
-        if(!config.coherenceMode){
-            screenId = "0";
-            currentDevice()->runInAdb(
-                "am start --display " + screenId + " -n " + pkgId + "/" +
-                    actyId,
-                [this, pkgId, screenId, actyId](QProcess *p) {
-                    QString out = QString(p->readAll()).remove("\r");
-                    if (out.contains("Exception") || out.contains("Error")) {
-                        currentDevice()->runInAdb(
-                            "am start --display " + screenId + " -n " +
-                            Defs::KEY_PACKAGE_ID + "/.MainActivity" +
-                            // " -f 0x04000000"+
-                            " --es package " + pkgId +
-                            " --es activity " + actyId +
-                            " --es display " + screenId);
-                    }
-                });
-        }else{
-        // requestAction(Defs::KEY_LAUCH_ACTIVITY, extras, [this, pkgId, actyId](QProcess* p){
-        // QString out = QString(p.readAll()).remove("\r");
-        // currentDevice()->runInAdb("am start --display " + screenId + " -n "+pkgId+"/"+actyId, [this, pkgId, screenId, actyId](QProcess* p){
-            // QString out = QString(p->readAll()).remove("\r");
-            // if (out.contains("Exception") || out.contains("Error")){
-                currentDevice()->runInAdb("am start --display " + screenId + " -n "+Defs::KEY_PACKAGE_ID+"/.MainActivity"+
-                                          // " -f 0x04000000"+
-                                          " --es package "+ pkgId +
-                                          " --es activity " + actyId +
-                                          " --es display "+ screenId );
-            // }
-        // });
-        // });
-        // });
-        }
-    }catch(QException e){
-        qDebug() << e.what();
+        // runScrcpy asks scrcpy for a new display and starts the app on it.
+        device->runScrcpy(id, label);
+    } else {
+        device->runScrcpy(id, label, QStringList() << "--start-app=" + pkgId);
     }
 }
 
-void MainWindow::diconectDevice(QString id){
-    devicesManager->diconectDevice(id);
-    int index = 0;
-    for (; index < ui->devices->count(); index++) {
-        if(ui->devices->itemData(index) == id){
-            ui->devices->removeItem(index);
+// Returns true when the request was handled (started or definitively rejected).
+bool MainWindow::tryLaunch(const QString &deviceId, const QString &pkgId){
+    if (!Device::isValidPackageId(pkgId))
+        return true;
+
+    int index = -1;
+    for (int i = 0; i < ui->devices->count(); ++i) {
+        if (ui->devices->itemData(i).toString() == deviceId) {
+            index = i;
             break;
         }
     }
-    if(currentDeviceId == id){
+    if (index < 0)
+        return false;
+
+    if (deviceId != currentDeviceId)
+        ui->devices->setCurrentIndex(index);
+    Device *device = currentDevice();
+    if (device == nullptr || device->id() != deviceId)
+        return false;
+
+    QString label;
+    bool found = false;
+    foreach (LauncherInfo *info, device->launchers()) {
+        if (info->pkgId == pkgId) {
+            label = info->label;
+            found = true;
+            break;
+        }
+    }
+    if (!found)
+        return false;
+
+    // Opened without asking: the link is the user's own launcher. Package ids are validated and
+    // requests are rate limited before this point.
+    launchApp(deviceId, pkgId, label);
+    return true;
+}
+
+void MainWindow::confirmUrlLaunch(const QString &deviceId, const QString &pkgId, const QString &label){
+    if (confirmingLaunch) {
+        qWarning() << "fup:// launch ignored: another confirmation is open";
+        return;
+    }
+    Device *device = currentDevice();
+    const QString deviceName = device != nullptr ? deviceDisplayName(deviceId) : deviceId;
+
+    confirmingLaunch = true;
+    QMessageBox *box = new QMessageBox(QMessageBox::Question, "FUP",
+                                       QString(), QMessageBox::Yes | QMessageBox::No, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    // Labels and names come from the phone: never interpreted as rich text.
+    box->setTextFormat(Qt::PlainText);
+    box->setText(tr("A link wants to open \"%1\" (%2) on %3. Open it?", "link.confirm.text")
+                     .arg(label, pkgId, deviceName));
+    box->setDefaultButton(QMessageBox::No);
+    QCheckBox *remember = new QCheckBox(tr("Do not ask again for this app", "link.confirm.remember"), box);
+    box->setCheckBox(remember);
+    QPointer<MainWindow> self(this);
+    connect(box, &QDialog::finished, this, [self, box, remember, deviceId, pkgId, label](int result) {
+        if (self.isNull())
+            return;
+        self->confirmingLaunch = false;
+        if (result != QMessageBox::Yes)
+            return;
+        if (remember->isChecked())
+            self->config.setUrlLaunchApproved(deviceId, pkgId);
+        // The device may have changed while the dialog was open: launchApp checks it again.
+        self->launchApp(deviceId, pkgId, label);
+        Q_UNUSED(box)
+    });
+    box->open();
+}
+
+bool MainWindow::confirmQuit(){
+    int running = 0;
+    const QList<Device*> devs = devicesManager->allDevices();
+    for (Device *dev : devs)
+        running += dev->runningScrcpyCount();
+    if (running == 0) {
+        quitting = true;
+        return true;
+    }
+
+    QMessageBox box(QMessageBox::Question, "FUP", QString(), QMessageBox::NoButton, this);
+    box.setText(tr("%n scrcpy window(s) opened from FUP are still open.", "quit.windows", running));
+    box.setInformativeText(tr("What do you want to do with them?", "quit.question"));
+    QPushButton *terminate = box.addButton(tr("End them", "quit.end"), QMessageBox::DestructiveRole);
+    QPushButton *keep = box.addButton(tr("Keep them", "quit.keep"), QMessageBox::AcceptRole);
+    QPushButton *cancel = box.addButton(tr("Cancel", "quit.cancel"), QMessageBox::RejectRole);
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
+    box.exec();
+    if (box.clickedButton() == terminate) {
+        for (Device *dev : devs)
+            dev->killScrcpy();
+        quitting = true;
+        return true;
+    }
+    if (box.clickedButton() == keep) {
+        for (Device *dev : devs)
+            dev->releaseScrcpy();
+        quitting = true;
+        return true;
+    }
+    return false;
+}
+
+void MainWindow::handleLaunchRequest(QString deviceId, QString pkgId){
+    if (!Device::isValidPackageId(pkgId)) {
+        qWarning() << "ignoring fup:// launch with invalid package id" << pkgId;
+        return;
+    }
+    // Clear first: selecting the device re-enters launchersSetSlot, which retries the pending one.
+    pendingLaunch = PendingLaunch();
+    if (tryLaunch(deviceId, pkgId))
+        return;
+    // FUP may have just been started by the click: the phone pushes its launcher list a bit
+    // later, so keep one request for a short while instead of failing at once.
+    qWarning() << "fup:// launch not ready yet (unknown device or package):" << deviceId << pkgId;
+    pendingLaunch.deviceId = deviceId;
+    pendingLaunch.pkgId = pkgId;
+    pendingLaunch.age.start();
+}
+
+void MainWindow::parceReceivedMessage(quint32 instanceId, QByteArray message){
+    Q_UNUSED(instanceId)
+    Application *application = qobject_cast<Application *>(QCoreApplication::instance());
+    if (application == nullptr)
+        return;
+    // Same parser and rate limit as the macOS QFileOpenEvent path; invalid input is ignored.
+    application->handleLaunchMessage(message);
+}
+
+void MainWindow::retryPendingLaunch(){
+    if (pendingLaunch.deviceId.isEmpty())
+        return;
+    if (!pendingLaunch.age.isValid() || pendingLaunch.age.elapsed() > 20000) {
+        qWarning() << "dropping expired fup:// launch" << pendingLaunch.pkgId;
+        pendingLaunch = PendingLaunch();
+        return;
+    }
+    const PendingLaunch request = pendingLaunch;
+    // Clear first: tryLaunch must not be able to re-enter through the device combo box.
+    pendingLaunch = PendingLaunch();
+    if (!tryLaunch(request.deviceId, request.pkgId))
+        pendingLaunch = request;  // keeps the original age, so it still expires
+}
+
+void MainWindow::showTrayInfo(const QString &text, bool isError){
+    if (deviceCenter && deviceCenter->isVisible())
+        deviceCenter->setStatusMessage(text);
+    if (isVisible() && !isMinimized()) {
+        statusBar()->showMessage(text, isError ? kErrorMessageMs : kMessageMs);
+        return;
+    }
+    tray->showMessage("FUP", text, QSystemTrayIcon::Information, 5000);
+}
+
+void MainWindow::createNativeLaunchers(){
+    createLaunchersFor(currentDeviceId);
+}
+
+void MainWindow::removeNativeLaunchers(){
+    removeLaunchersFor(currentDeviceId);
+}
+
+void MainWindow::createLaunchersFor(const QString &deviceId){
+    Device *device = deviceId.isEmpty() ? nullptr : devicesManager->get(deviceId);
+    if (device == nullptr || !nativeLaunchers) {
+        showTrayInfo(tr("Connect the device to use this", "cc.tip.offline"));
+        return;
+    }
+    prepareNativeNames(deviceId);
+    const QString name = deviceDisplayName(deviceId);
+    QList<NativeLauncherSpec> apps;
+    foreach (LauncherInfo *info, device->launchers()) {
+        if (!Device::isValidPackageId(info->pkgId))
+            continue;
+        NativeLauncherSpec spec;
+        spec.pkgId = info->pkgId;
+        spec.label = info->label;
+        spec.iconPath = Defs::localIconsPath(device->id()) + info->pkgId;
+        spec.deviceName = name;
+        apps.append(spec);
+    }
+    if (apps.isEmpty()) {
+        showTrayInfo(tr("There are no phone apps to create launchers for.", "launcher.msg.no_apps"));
+        return;
+    }
+    const NativeLauncherResult r = nativeLaunchers->createLaunchers(device->id(), apps);
+    showTrayInfo(tr("Launchers created: %1, failed: %2.%3", "launcher.msg.created_all")
+                     .arg(r.succeeded).arg(r.failed)
+                     .arg(r.errorText.isEmpty() ? QString() : " " + r.errorText), r.failed > 0);
+    refreshLauncherMarks();
+}
+
+void MainWindow::removeLaunchersFor(const QString &deviceId){
+    if (deviceId.isEmpty() || !nativeLaunchers) {
+        showTrayInfo(tr("Connect the device to use this", "cc.tip.offline"));
+        return;
+    }
+    const NativeLauncherResult r = nativeLaunchers->removeLaunchers(deviceId);
+    showTrayInfo(tr("Launchers removed: %1, failed: %2.", "launcher.msg.removed_all")
+                     .arg(r.succeeded).arg(r.failed), r.failed > 0);
+    refreshLauncherMarks();
+}
+
+void MainWindow::scrcpyFailedSlot(Device *device, QString pkgid, QString output){
+    if (device == nullptr || device != currentDevice())
+        return;
+    if (pkgid == Defs::ActionAudio || pkgid == Defs::ActionCallAudio)
+        return;
+    // The scrcpy output can echo text from the phone: show it as plain text.
+    QMessageBox box(QMessageBox::Critical, "Error", QString(), QMessageBox::Ok, this);
+    box.setTextFormat(Qt::PlainText);
+    box.setText(tr("scrcpy could not start on %1", "scrcpy.failed").arg(device->id()) +
+                (output.isEmpty() ? QString() : ":\n\n" + output));
+    box.exec();
+}
+
+void MainWindow::diconectDevice(QString id){
+    const auto refresh = qScopeGuard([this, id] {
+        scheduleStateRefresh();
+        refreshCenterDevice(id);
+        refreshLaunchpadIdentity(id);
+    });
+    unhookDevice(id);
+    const bool wasCurrent = currentDeviceId == id;
+    devicesManager->diconectDevice(id);
+    {
+        const QSignalBlocker blocker(ui->devices);
+        int index = 0;
+        for (; index < ui->devices->count(); index++) {
+            if(ui->devices->itemData(index) == id){
+                ui->devices->removeItem(index);
+                break;
+            }
+        }
+    }
+    if(wasCurrent){
         launchersClearredSlot(id);
+        currentDeviceId.clear();
+        ui->actionCast_main_screen->setChecked(false);
+        ui->actionCast_virtual_desktop_size_screen->setChecked(false);
+        ui->actionSound->setChecked(false);
+        if (ui->devices->count() > 0) {
+            currentDeviceId = ui->devices->itemData(0).toString();
+            ui->devices->setCurrentIndex(0);
+        }
     }
 }
 
 Device* MainWindow::currentDevice(){
-    if(currentDeviceId.isEmpty()){
+    if (currentDeviceId.isEmpty() || devicesManager == nullptr)
         return nullptr;
-    }
     return devicesManager->get(currentDeviceId);
 }
 
@@ -430,10 +1290,13 @@ void MainWindow::on_devices_activated(int index)
 
 void MainWindow::on_actionCast_main_screen_toggled(bool v)
 {
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
     if(v){
-        currentDevice()->runScrcpy(Defs::ActionMainScreen);
+        device->runScrcpy(Defs::ActionMainScreen);
     }else{
-        currentDevice()->stopScrcpy(Defs::ActionMainScreen);
+        device->stopScrcpy(Defs::ActionMainScreen);
     }
 }
 
@@ -441,37 +1304,69 @@ void MainWindow::on_actionCast_main_screen_toggled(bool v)
 
 void MainWindow::on_actionCast_virtual_desktop_size_screen_toggled(bool v)
 {
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
     if(v){
-        currentDevice()->runScrcpy(Defs::ActionVirtualDesktop, "Desktop");
+        device->runScrcpy(Defs::ActionVirtualDesktop, "Desktop");
     }else{
-        currentDevice()->stopScrcpy(Defs::ActionVirtualDesktop);
+        device->stopScrcpy(Defs::ActionVirtualDesktop);
     }
 }
 
 void MainWindow::on_actionSound_toggled(bool v) {
+    // The tooltip names the next action (the toolbar button has no label).
+    ui->actionSound->setToolTip(v ? tr("Stop casting audio", "act.sound.stop.tip")
+                                  : tr("Cast audio", "act.sound.tip"));
+    Device *device = currentDevice();
+    if (device == nullptr)
+        return;
     if (v) {
-        currentDevice()->castAudioStart();
+        device->castAudioStart();
     } else {
-        currentDevice()->castAudioStop();
+        device->castAudioStop();
     }
 }
 
 void MainWindow::on_actionClear_cache_triggered() {
-    QDir().remove(Defs::localPath(""));
+    // Only the icon cache of the current device. Never the cache root.
+    Device *device = currentDevice();
+    if (device == nullptr || currentDeviceId.isEmpty())
+        return;
+    const QString iconsDir = QDir::cleanPath(Defs::localIconsPath(currentDeviceId));
+    const QString root = QDir::cleanPath(Defs::localPath(QString()));
+    if (!iconsDir.startsWith(root + "/") || !iconsDir.endsWith("/icons"))
+        return;
+    if (!QDir(iconsDir).removeRecursively())
+        qWarning() << "could not remove the icon cache of the device";
+    Defs::ensurePrivateDir(iconsDir);
+    // The phone sends the launchers and their icons again.
+    requestAction(Defs::KEY_GET_LAUNCHERS);
 }
 
 void MainWindow::requestLoadDevices() { emit reloadDevices(); }
 
 void MainWindow::on_actionSettings_triggered() {
-    ConfigDialog configDlg;
+    // Global settings of the app (one window for all devices).
+    ConfigDialog configDlg(this);
     if(configDlg.exec()){
         config.load();
     }
 }
 
+void MainWindow::on_actionAbout_triggered()
+{
+    QMessageBox::about(this, tr("About FUP", "about.title"),
+                       tr("FUP shows your Android phone's notifications, calls and apps on this computer.",
+                          "about.body") + QStringLiteral("\n\n") + tr("Version %1", "about.version")
+                           .arg(QCoreApplication::applicationVersion()));
+}
+
 void MainWindow::on_actionExit_triggered()
 {
-    exit(0);
+    // Same path as the tray entry: ask what to do with the open scrcpy windows first.
+    if (confirmQuit())
+        qApp->quit();
 }
 
 void MainWindow::updateNotifStatus(){
@@ -488,19 +1383,23 @@ void MainWindow::updateNotifStatus(){
             ":/imgs/notif_warn.png"
         )
                                      );
+    ui->actionNotifications->setToolTip(allowed ? tr("Notifications", "act.notifications")
+                                                : tr("Notifications (the phone has not granted access)",
+                                                     "act.notifications.warn.tip"));
 }
 
 
 void MainWindow::on_actionNotifications_triggered(bool checked)
 {
-    Device* dev = currentDevice();
-    if(dev == nullptr)
+    QPointer<Device> device = currentDevice();
+    if (device.isNull())
         return;
-    dev->notifHere = !dev->notifHere;
+    device->notifHere = !device->notifHere;
     updateNotifStatus();
-    if(!currentDevice()->allowedAccessNotif() && checked &&
-        (QMessageBox::question(this, "Notification service",
-                               "For this action you need to allow to access to notification on your device") == QMessageBox::Yes)){
+    if(!device->allowedAccessNotif() && checked &&
+        (QMessageBox::question(this, tr("Notification service", "notif.service.title"),
+                               tr("To use this you need to allow notification access on your device. Open the setting now?",
+                                  "notif.service.body")) == QMessageBox::Yes)){
 
         //"com.android.settings/.Settings$NotificationListenerSettingsActivity";
 
@@ -510,8 +1409,2319 @@ void MainWindow::on_actionNotifications_triggered(bool checked)
         w.setProperty(Defs::KEY_GET_LABEL.toUtf8(), "Allow Notifications Access");
         w.setProperty("deviceId", currentDeviceId);
         onAppClick(&w);
-        currentDevice()->requestNotificationsAccess();
+        if (!device.isNull() && currentDevice() == device.data())
+            device->requestNotificationsAccess();
         return;
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Notification popups, calls and pairing status
+// ---------------------------------------------------------------------------------------------
+
+void MainWindow::setupPopupUi()
+{
+    stack = new NotificationStack(&config, this);
+    stack->setAnchorWindow(this);
+
+    // Tray rows: status rows (added per device), then the two popup items.
+    showNotificationsAction = new QAction(tr("Show notifications", "ui.show_notifications"), trayMenu);
+    connect(showNotificationsAction, &QAction::triggered, this, [this]() { stack->showAll(); });
+    pauseNotificationsAction = new QAction(tr("Pause notification popups", "ui.popups.pause"), trayMenu);
+    pauseNotificationsAction->setCheckable(true);
+    pauseNotificationsAction->setChecked(config.uiSetting("ui/popupsPaused", false).toBool());
+    connect(pauseNotificationsAction, &QAction::toggled, this, &MainWindow::applyPauseState);
+    callPermissionsAction = new QAction(tr("Call permissions...", "call.perm.menu"), trayMenu);
+    connect(callPermissionsAction, &QAction::triggered, this,
+            [this]() { showCallPermissionDialog(currentDevice()); });
+    QAction *separator = new QAction(trayMenu);
+    separator->setSeparator(true);
+    trayMenu->addAction(showNotificationsAction);
+    trayMenu->addAction(pauseNotificationsAction);
+    trayMenu->addAction(callPermissionsAction);
+    trayMenu->addAction(separator);
+    applyPauseState(pauseNotificationsAction->isChecked());
+}
+
+void MainWindow::applyPauseState(bool paused)
+{
+    config.setUiSetting("ui/popupsPaused", paused);
+    // Hint on the tray icon: no popups or tray messages while paused.
+    tray->setToolTip(paused ? tr("Pause notification popups", "ui.popups.pause") : QString());
+}
+
+void MainWindow::hookDevice(Device *dev)
+{
+    if (dev->property("uiHooked").toBool())
+        return;
+    dev->setProperty("uiHooked", true);
+    const QString id = dev->id();
+
+    connect(dev, &Device::notificationPosted, this,
+            [this, dev](const NotificationHelper::Entry &entry, bool isUpdate) {
+        autoCopyOtp(dev, entry, isUpdate);
+        if (macNotifications != nullptr
+                && config.notificationStyle() == QLatin1String("system")) {
+            if (entry.native) {
+                deliverNative(dev, entry);
+            } else {
+                auto it = nativeEntries.find(entry.identity);
+                if (it != nativeEntries.end()) {
+                    it->device = dev;
+                    it->entry = entry;
+                }
+            }
+            return;
+        }
+        stack->post(dev, entry);
+    });
+    connect(dev, &Device::notificationRemoved, stack, &NotificationStack::remove);
+    connect(dev, &Device::notificationRemoved, this, [this](const QString &identity) {
+        if (macNotifications != nullptr)
+            macNotifications->remove(identity);
+        nativeEntries.remove(identity);
+        otpCopied.remove(identity);
+    });
+    connect(dev, &Device::wallpaperChanged, this, [this, id]() {
+        refreshCenterDevice(id);
+        refreshDeviceView();
+        refreshLaunchpadIdentity(id);
+    });
+
+    auto *popup = new CallPopup(dev, &config, stack);
+    callPopups.insert(id, popup);
+    connect(dev, &QObject::destroyed, popup, &QObject::deleteLater);
+    connect(popup, &CallPopup::permissionPromptRequested, this, [this, dev]() { showCallPermissionDialog(dev); });
+    connect(popup, &CallPopup::missedCallExpired, this,
+            [this, dev](const NotificationHelper::Entry &entry) { stack->post(dev, entry); });
+
+    connect(dev, &Device::pairingChanged, this, [this, dev, id]() {
+        updateTrayStatus(dev);
+        refreshCenterDevice(id);
+        maybePromptCallPermissions(dev);
+    });
+    connect(dev, &Device::helloReceived, this, [this, dev, id]() {
+        helloSeen.insert(id);
+        refreshCenterDevice(id);
+        maybePromptCallPermissions(dev);
+    });
+    updateTrayStatus(dev);
+}
+
+void MainWindow::unhookDevice(const QString &deviceId)
+{
+    Device *dev = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
+    if (dev != nullptr)
+        stack->clearDevice(dev);
+    if (CallPopup *popup = callPopups.take(deviceId)) {
+        popup->hide();
+        popup->deleteLater();
+    }
+    if (QAction *action = trayStatusActions.take(deviceId)) {
+        trayMenu->removeAction(action);
+        action->deleteLater();
+    }
+    refreshCallPopupNames();
+}
+
+void MainWindow::updateTrayStatus(Device *dev)
+{
+    if (dev == nullptr)
+        return;
+    QAction *action = trayStatusActions.value(dev->id(), nullptr);
+    if (action == nullptr) {
+        action = new QAction(trayMenu);
+        action->setEnabled(false);
+        trayStatusActions.insert(dev->id(), action);
+        trayMenu->insertAction(trayShowAction, action);
+    }
+    // Same line as DeviceStatusWidget::trayLine, but with the name the user gave the phone.
+    QString name = popup_style::sanitizePlain(deviceDisplayName(dev->id()), 60);
+    name.replace(QLatin1Char('&'), QLatin1String("&&"));
+    action->setText(QCoreApplication::translate("DeviceStatusWidget", "%1 - %2", "pair.line")
+                        .arg(name, DeviceStatusWidget::describe(dev).label));
+    action->setIcon(QIcon(DeviceStatusWidget::describe(dev).iconPath));
+    if (dev->id() == currentDeviceId)
+        refreshStatusStrip();
+}
+
+void MainWindow::refreshStatusStrip()
+{
+    if (statusStrip != nullptr)
+        statusStrip->setDevice(currentDevice());
+}
+
+void MainWindow::refreshCallPopupNames()
+{
+    const bool several = callPopups.size() > 1;
+    for (CallPopup *popup : qAsConst(callPopups))
+        popup->setShowDeviceName(several);
+}
+
+void MainWindow::maybePromptCallPermissions(Device *dev)
+{
+    if (dev == nullptr || dev->pairingState() != Device::PairingState::Paired)
+        return;
+    if (!CallPermissionDialog::shouldPrompt(dev, &config))
+        return;
+    showCallPermissionDialog(dev);
+}
+
+void MainWindow::showCallPermissionDialog(Device *dev)
+{
+    if (dev == nullptr)
+        return;
+    auto *dialog = new CallPermissionDialog(dev, &config, this);
+    QPointer<Device> guard(dev);
+    connect(dialog, &CallPermissionDialog::granted, this, [guard]() {
+        // Make the app reopen its connection so it reports its capabilities again.
+        if (guard)
+            guard->sendWake();
+    });
+    dialog->show();
+    dialog->raise();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Main window layout (design section 4): header, search, grid, empty states, keyboard
+// ---------------------------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------------------------
+// Device profiles, control center, Home windows, tools and setup wizard
+// ---------------------------------------------------------------------------------------------
+
+QString MainWindow::notificationAppLabel(Device *device, const QString &pkgId) const
+{
+    if (device != nullptr) {
+        const QSet<LauncherInfo *> apps = device->launchers();
+        for (LauncherInfo *info : apps) {
+            if (info != nullptr && info->pkgId == pkgId && !info->label.isEmpty())
+                return info->label;
+        }
+    }
+    return pkgId;
+}
+
+void MainWindow::autoCopyOtp(Device *dev, const NotificationHelper::Entry &entry, bool isUpdate)
+{
+    Q_UNUSED(isUpdate)
+    constexpr qint64 kFreshMs = 2 * 60 * 1000;
+    if (dev == nullptr || entry.otp.confidence != OtpConfidence::High || entry.otp.code.isEmpty()
+            || entry.ongoing || !config.otpAutoCopy(dev->id()))
+        return;
+    // Only a notification that has just been posted: replays after a reconnect are not copied.
+    if (entry.postTime <= 0 || QDateTime::currentMSecsSinceEpoch() - entry.postTime > kFreshMs)
+        return;
+    // The same code in an updated notification is copied once. Kept in memory only.
+    if (otpCopied.value(entry.identity) == entry.otp.code)
+        return;
+    otpCopied.insert(entry.identity, entry.otp.code);
+    if (otpCopied.size() > 256)
+        otpCopied.remove(otpCopied.begin().key());
+    QGuiApplication::clipboard()->setText(entry.otp.code);
+}
+
+void MainWindow::deliverNative(Device *device, const NotificationHelper::Entry &entry)
+{
+    if (macNotifications == nullptr || device == nullptr)
+        return;
+    NativeEntry native;
+    native.device = device;
+    native.entry = entry;
+    nativeEntries.insert(entry.identity, native);
+
+    const QString appLabel = notificationAppLabel(device, entry.pkgId);
+    QString subtitle = appLabel;
+    const int knownCount = profiles != nullptr ? profiles->knownDeviceIds().size() : 0;
+    const int connectedCount = devicesManager != nullptr ? devicesManager->allDevices().size() : 0;
+    if (knownCount >= 2 || connectedCount >= 2)
+        subtitle = QStringLiteral("%1 · %2").arg(appLabel, deviceDisplayName(device->id()));
+    QString title = entry.pkgName.trimmed();
+    if (title.isEmpty())
+        title = !appLabel.isEmpty() ? appLabel : entry.pkgId;
+    QString iconPath = Defs::safeIconFile(device->id(), entry.icon);
+    if (iconPath.isEmpty())
+        iconPath = Defs::safeIconFile(device->id(), entry.pkgId);
+    if (iconPath.isEmpty())
+        iconPath = QStringLiteral(":/imgs/tray/tray_dark");
+    QList<MacNotifications::Action> actions;
+    if (entry.otp.confidence != OtpConfidence::Low && !entry.otp.code.isEmpty())
+        actions.append({NotificationHelper::kOtpCopyActionIndex, tr("Copy", "otp.copy"), false});
+    for (const NotificationHelper::Action &a : entry.actions)
+        actions.append({a.index, a.title, a.hasReply});
+    macNotifications->post(entry.identity, title, subtitle, entry.msg,
+                           device->id() + QLatin1Char('/') + entry.pkgId,
+                           entry.postTime, iconPath, actions);
+}
+
+QString MainWindow::deviceDisplayName(const QString &deviceId) const
+{
+    Device *dev = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
+    const QString model = dev != nullptr ? dev->model() : profiles->modelHint(deviceId);
+    return profiles->displayName(deviceId, model.isEmpty() ? deviceId : model);
+}
+
+brand_catalog::Brand MainWindow::deviceBrand(const QString &deviceId) const
+{
+    Device *dev = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
+    if (dev != nullptr)
+        return brand_catalog::identify(dev->manufacturer(), dev->brand(), dev->model(), dev->marketName());
+    const QString hint = profiles != nullptr ? profiles->modelHint(deviceId) : QString();
+    return brand_catalog::identify(QString(), QString(), hint, QString());
+}
+
+void MainWindow::requestBrand(const QString &deviceId) const
+{
+    if (brandLogos == nullptr)
+        return;
+    const brand_catalog::Brand brand = deviceBrand(deviceId);
+    if (brand.isValid())
+        const_cast<BrandLogos *>(brandLogos)->ensure(brand.id, brand.domain);
+}
+
+QImage MainWindow::wallpaperImage(const QString &deviceId) const
+{
+    if (deviceId.isEmpty())
+        return QImage();
+    const QString path = Defs::localWallpaperPath(deviceId);
+    if (!QFileInfo::exists(path))
+        return QImage();
+    QImage image(path);
+    return image;
+}
+
+QPixmap MainWindow::deviceIcon(const QString &deviceId, int size, qreal dpr) const
+{
+    if (profiles == nullptr || size <= 0)
+        return QPixmap();
+    requestBrand(deviceId);
+    const QString custom = profiles->iconPath(deviceId);
+    // A user-chosen image always wins over the generated brand + wallpaper icon.
+    if (!custom.isEmpty() && DeviceProfiles::presetOf(custom).isEmpty())
+        return profiles->icon(deviceId, size, dpr, palette());
+    const QImage wallpaper = wallpaperImage(deviceId);
+    const brand_catalog::Brand brand = deviceBrand(deviceId);
+    const qreal scale = dpr > 0 ? dpr : 1.0;
+    const int px = qRound(size * scale);
+    const QPixmap logo = brandLogos != nullptr && brand.isValid()
+                             ? brandLogos->pixmap(brand.id, qRound(px * 0.52), 1.0)
+                             : QPixmap();
+    if (wallpaper.isNull() && logo.isNull())
+        return profiles->icon(deviceId, size, dpr, palette());
+
+    QPixmap out(px, px);
+    out.fill(Qt::transparent);
+    QPainter painter(&out);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    QPainterPath clip;
+    clip.addRoundedRect(QRectF(0, 0, px, px), px * 0.22, px * 0.22);
+    painter.setClipPath(clip);
+    if (!wallpaper.isNull()) {
+        QImage square = wallpaper.scaled(px, px, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        const int x = (square.width() - px) / 2;
+        const int y = (square.height() - px) / 2;
+        painter.drawImage(QRect(0, 0, px, px), square.copy(x, y, px, px));
+        painter.fillRect(0, 0, px, px, QColor(0, 0, 0, 36));
+    } else {
+        painter.fillPath(clip, palette().color(QPalette::Highlight));
+    }
+    if (!logo.isNull()) {
+        const qreal badge = px * 0.68;
+        const QRectF badgeRect((px - badge) / 2.0, (px - badge) / 2.0, badge, badge);
+        painter.setClipping(false);
+        painter.setPen(Qt::NoPen);
+        // A light logo (white brand marks) would vanish on a white disc: pick a dark disc for it, by the
+        // alpha-weighted mean luminance of the logo, and add a thin rim so the disc reads on any wallpaper.
+        const QImage logoImage = logo.toImage().convertToFormat(QImage::Format_ARGB32);
+        qreal weight = 0.0;
+        qreal luminance = 0.0;
+        for (int y = 0; y < logoImage.height(); ++y) {
+            const QRgb *row = reinterpret_cast<const QRgb *>(logoImage.constScanLine(y));
+            for (int x = 0; x < logoImage.width(); ++x) {
+                const qreal a = qAlpha(row[x]) / 255.0;
+                weight += a;
+                luminance += a * (0.2126 * qRed(row[x]) + 0.7152 * qGreen(row[x]) + 0.0722 * qBlue(row[x])) / 255.0;
+            }
+        }
+        const bool lightLogo = weight > 0.0 && luminance / weight > 0.7;
+        painter.setBrush(lightLogo ? QColor(28, 30, 36, 235) : QColor(255, 255, 255, 225));
+        painter.setPen(QPen(lightLogo ? QColor(255, 255, 255, 90) : QColor(0, 0, 0, 40), qMax<qreal>(1.0, px * 0.012)));
+        painter.drawEllipse(badgeRect);
+        painter.setPen(Qt::NoPen);
+        // Keep the logo's proportions: fit it inside the square slot instead of stretching it.
+        const qreal slot = px * 0.52;
+        const QSizeF fitted = QSizeF(logo.size()).scaled(slot, slot, Qt::KeepAspectRatio);
+        const QRectF logoRect((px - fitted.width()) / 2.0, (px - fitted.height()) / 2.0, fitted.width(), fitted.height());
+        painter.drawPixmap(logoRect, logo, QRectF(logo.rect()));
+    }
+    painter.end();
+    out.setDevicePixelRatio(scale);
+    return out;
+}
+
+DeviceInfoSnapshot MainWindow::deviceSnapshot(const QString &deviceId) const
+{
+    DeviceInfoSnapshot s;
+    s.id = deviceId;
+    Device *dev = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
+    s.modelHint = dev != nullptr ? dev->model() : profiles->modelHint(deviceId);
+    const bool online = dev != nullptr && !dev->nulled() && dev->status() != QLatin1String("offline");
+    s.connected = online;
+    const QString transport = online ? transportOf(deviceId) : profiles->lastConnection(deviceId);
+    s.transport = transport == QLatin1String("tcp") ? DeviceInfoSnapshot::Transport::Tcp
+                  : transport == QLatin1String("usb") ? DeviceInfoSnapshot::Transport::Usb
+                                                       : DeviceInfoSnapshot::Transport::None;
+    if (dev != nullptr) {
+        const Device::PairingState state = dev->pairingState();
+        s.paired = state == Device::PairingState::Paired;
+        s.pairingPending = state == Device::PairingState::Pending;
+        s.legacyApp = state == Device::PairingState::Legacy;
+        // No explicit "installed" flag exists: any sign of the phone app counts.
+        s.companionInstalled = online && (state != Device::PairingState::Unpaired || helloSeen.contains(deviceId));
+        if (online)
+            s.lastSeen = QDateTime::currentDateTime();
+    }
+    const bool supported = nativeLaunchers && nativeLaunchers->isSupported();
+    s.launchersSupported = supported;
+    s.hasHomeLauncher = supported && nativeLaunchers->hasHomeLauncher(deviceId);
+    return s;
+}
+
+QList<DeviceInfoSnapshot> MainWindow::allSnapshots() const
+{
+    QStringList ids = profiles->knownDeviceIds();
+    if (devicesManager != nullptr) {
+        const QList<Device *> live = devicesManager->allDevices();
+        for (Device *dev : live) {
+            if (!ids.contains(dev->id()))
+                ids.append(dev->id());
+        }
+    }
+    QList<DeviceInfoSnapshot> list;
+    for (const QString &id : qAsConst(ids))
+        list.append(deviceSnapshot(id));
+    return list;
+}
+
+void MainWindow::refreshCenterDevice(const QString &deviceId)
+{
+    if (deviceCenter && !deviceId.isEmpty())
+        deviceCenter->updateDevice(deviceSnapshot(deviceId));
+    refreshMainCenterCard(deviceId);
+    if (!deviceId.isEmpty() && deviceId == boundDeviceId)
+        refreshDeviceView();
+}
+
+void MainWindow::refreshCenterAll()
+{
+    if (deviceCenter)
+        deviceCenter->setDevices(allSnapshots());
+    rebuildDeviceList();
+    refreshDeviceView();
+}
+
+void MainWindow::refreshDeviceNames()
+{
+    for (int i = 0; i < ui->devices->count(); ++i)
+        ui->devices->setItemText(i, deviceDisplayName(ui->devices->itemData(i).toString()));
+    if (devicesManager != nullptr) {
+        const QList<Device *> live = devicesManager->allDevices();
+        for (Device *dev : live)
+            updateTrayStatus(dev);
+    }
+    refreshCallPopupNames();
+    updateWindowTitle();
+}
+
+void MainWindow::onProfileChanged(const QString &deviceId)
+{
+    refreshDeviceNames();
+    refreshCenterDevice(deviceId);
+    refreshLaunchpadIdentity(deviceId);
+    if (!nativeLaunchers || !nativeLaunchers->isSupported())
+        return;
+    const QString name = deviceDisplayName(deviceId);
+    nativeLaunchers->setDeviceName(deviceId, name);
+    if (nativeNames.value(deviceId) != name) {
+        nativeNames.insert(deviceId, name);
+        nativeLaunchers->renameDevice(deviceId, name);
+    }
+    // The Home launcher carries the name and the icon of the device: write it again.
+    if (nativeLaunchers->hasHomeLauncher(deviceId))
+        nativeLaunchers->createHomeLauncher(deviceId, name, homeIconFile(deviceId));
+}
+
+void MainWindow::prepareNativeNames(const QString &deviceId)
+{
+    if (!nativeLaunchers || deviceId.isEmpty())
+        return;
+    const QString name = deviceDisplayName(deviceId);
+    nativeLaunchers->setDeviceName(deviceId, name);
+    nativeNames.insert(deviceId, name);
+    if (!migratedDevices.contains(deviceId)) {
+        migratedDevices.insert(deviceId);
+        nativeLaunchers->migrateLegacyLaunchers(deviceId, name);
+    }
+}
+
+QString MainWindow::homeIconFile(const QString &deviceId) const
+{
+    const QString dir = appDataDir() + QStringLiteral("/device_icons");
+    if (!QDir().mkpath(dir))
+        return QString();
+
+    // The native Home launcher uses the same composed icon as the card, view and Launchpad:
+    // custom image first, otherwise wallpaper + brand, otherwise the device preset.
+    const QPixmap icon = deviceIcon(deviceId, 256, 1.0);
+    if (icon.isNull())
+        return QString();
+
+    const QString hash = QString::fromLatin1(
+        QCryptographicHash::hash(deviceId.toUtf8(), QCryptographicHash::Sha1).toHex().left(16));
+    const QString path = dir + QStringLiteral("/home_") + hash + QStringLiteral(".png");
+    QImage image = icon.toImage().convertToFormat(QImage::Format_ARGB32);
+    image = NativeLauncherWriter::squaredIcon(image);
+    if (image.isNull() || !image.save(path, "PNG"))
+        return QString();
+    return path;
+}
+
+void MainWindow::addHomeLauncher(const QString &deviceId)
+{
+    if (!nativeLaunchers || !nativeLaunchers->isSupported())
+        return;
+    prepareNativeNames(deviceId);
+    const QString name = deviceDisplayName(deviceId);
+    const NativeLauncherResult r = nativeLaunchers->createHomeLauncher(deviceId, name, homeIconFile(deviceId));
+    if (r.succeeded > 0) {
+        showTrayInfo(tr("Home launcher created for %1.", "home.msg.launcher_created").arg(name));
+        showHomeLauncherCreated(deviceId, name);
+    } else {
+        const QString text = tr("Could not create the Home launcher for %1.", "home.msg.launcher_failed").arg(name);
+        showTrayInfo(text + (r.errorText.isEmpty() ? QString() : " " + r.errorText), true);
+        auto *box = new QMessageBox(QMessageBox::Warning, tr("Launcher not created", "home.err.title"), text,
+                                    QMessageBox::Ok, this);
+        box->setTextFormat(Qt::PlainText);
+        box->setInformativeText(tr("Check that FUP can write to the launchers folder and try again.", "home.err.body"));
+        if (!r.errorText.isEmpty())
+            box->setDetailedText(r.errorText);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+    }
+    refreshHomeLauncherUi(deviceId);
+}
+
+void MainWindow::toggleHomeLauncher(const QString &deviceId)
+{
+    if (deviceId.isEmpty())
+        return;
+    if (!nativeLaunchers || !nativeLaunchers->isSupported()) {
+        showTrayInfo(tr("Desktop launchers are not available on this system.", "home.msg.launcher_unsupported"), true);
+        return;
+    }
+    if (nativeLaunchers->hasHomeLauncher(deviceId))
+        removeHomeLauncher(deviceId);
+    else
+        addHomeLauncher(deviceId);
+}
+
+QString MainWindow::homeLauncherLocation(const QString &deviceId) const
+{
+#ifdef Q_OS_MACOS
+    // ~/Applications/Apps de FUP/<device>/<launcher>.app, found by the marker the writer leaves
+    // in each bundle ("fup-launcher-v1", device id, "@home").
+    const QDir root(QDir::homePath() + QStringLiteral("/Applications/Apps de FUP"));
+    const QStringList folders = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    for (const QString &folder : folders) {
+        const QDir dir(root.filePath(folder));
+        const QStringList bundles = dir.entryList(QStringList(QStringLiteral("*.app")), QDir::Dirs | QDir::NoSymLinks);
+        for (const QString &bundle : bundles) {
+            QFile marker(dir.filePath(bundle) + QStringLiteral("/Contents/Resources/fup_launcher.txt"));
+            if (!marker.open(QIODevice::ReadOnly))
+                continue;
+            const QList<QByteArray> lines = marker.read(4096).split('\n');
+            if (lines.size() >= 3 && lines.at(0) == "fup-launcher-v1" && QString::fromUtf8(lines.at(1)) == deviceId
+                && QString::fromUtf8(lines.at(2)) == NativeLauncherWriter::homeMarkerPkg())
+                return dir.filePath(bundle);
+        }
+    }
+    return QString();
+#elif defined(Q_OS_WIN)
+    Q_UNUSED(deviceId)
+    const QStringList programs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
+    return programs.isEmpty() ? QString() : programs.first() + QStringLiteral("/FUP");
+#else
+    Q_UNUSED(deviceId)
+    return QDir::homePath() + QStringLiteral("/.local/share/applications");
+#endif
+}
+
+void MainWindow::revealInFileManager(const QString &path)
+{
+    if (path.isEmpty())
+        return;
+#ifdef Q_OS_MACOS
+    // A bundle is selected in its folder; anything else is opened.
+    if (path.endsWith(QStringLiteral(".app")) && QProcess::startDetached(QStringLiteral("/usr/bin/open"),
+                                                                       {QStringLiteral("-R"), path}))
+        return;
+#endif
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+void MainWindow::showHomeLauncherCreated(const QString &deviceId, const QString &name)
+{
+    const QString location = homeLauncherLocation(deviceId);
+    auto *box = new QMessageBox(QMessageBox::Information, tr("Launcher created", "home.created.title"),
+                                tr("Home launcher created for %1.", "home.msg.launcher_created").arg(name),
+                                QMessageBox::NoButton, this);
+    box->setTextFormat(Qt::PlainText);
+    QString where = tr("Opening it shows the Home of this phone, without the control center.", "home.created.body");
+    if (!location.isEmpty())
+        where += QStringLiteral("\n\n") + tr("Location: %1", "home.created.where").arg(QDir::toNativeSeparators(location));
+    box->setInformativeText(where);
+    QPushButton *show = nullptr;
+    if (!location.isEmpty()) {
+#if defined(Q_OS_MACOS)
+        show = box->addButton(tr("Show in Finder", "home.created.show_mac"), QMessageBox::ActionRole);
+#elif defined(Q_OS_WIN)
+        show = box->addButton(tr("Show in File Explorer", "home.created.show_win"), QMessageBox::ActionRole);
+#else
+        show = box->addButton(tr("Show in file manager", "home.created.show_linux"), QMessageBox::ActionRole);
+#endif
+    }
+    QPushButton *pin = nullptr;
+#ifdef Q_OS_MACOS
+    // Never automatic: this button only opens a second question.
+    if (!location.isEmpty() && location.endsWith(QStringLiteral(".app")))
+        pin = box->addButton(tr("Pin to Dock...", "home.created.pin"), QMessageBox::ActionRole);
+#endif
+    QPushButton *close = box->addButton(tr("Close", "home.created.close"), QMessageBox::RejectRole);
+    box->setDefaultButton(close);
+    box->setEscapeButton(close);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    connect(box, &QMessageBox::buttonClicked, this, [this, box, show, pin, location, name](QAbstractButton *b) {
+        if (show != nullptr && b == show)
+            revealInFileManager(location);
+        else if (pin != nullptr && b == pin)
+            confirmPinToDock(location, name);
+        Q_UNUSED(box)
+    });
+    box->open();
+}
+
+void MainWindow::confirmPinToDock(const QString &bundlePath, const QString &name)
+{
+    auto *box = new QMessageBox(QMessageBox::Question, tr("Pin to Dock?", "home.dock.title"),
+                                tr("Add the launcher of %1 to the Dock?", "home.dock.text").arg(name),
+                                QMessageBox::NoButton, this);
+    box->setTextFormat(Qt::PlainText);
+    box->setInformativeText(tr("The Dock restarts for a moment to show it. You can remove it later by dragging it out of the Dock.",
+                               "home.dock.body"));
+    QPushButton *pin = box->addButton(tr("Pin to Dock", "home.dock.ok"), QMessageBox::AcceptRole);
+    QPushButton *cancel = box->addButton(tr("Cancel", "home.dock.cancel"), QMessageBox::RejectRole);
+    box->setDefaultButton(cancel);
+    box->setEscapeButton(cancel);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    connect(box, &QMessageBox::buttonClicked, this, [this, pin, bundlePath](QAbstractButton *b) {
+        if (b != pin)
+            return;
+        QString error;
+        if (dock_pin::pin(bundlePath, &error))
+            showTrayInfo(tr("Launcher pinned to the Dock.", "home.dock.done"));
+        else
+            showTrayInfo(tr("Could not pin the launcher to the Dock.", "home.dock.failed")
+                         + (error.isEmpty() ? QString() : QStringLiteral(" ") + error), true);
+    });
+    box->open();
+}
+
+void MainWindow::refreshHomeLauncherUi(const QString &deviceId)
+{
+    refreshCenterDevice(deviceId);
+    refreshLaunchpadIdentity(deviceId);
+    if (actionHomeLauncher != nullptr) {
+        const QString id = boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId;
+        const bool supported = nativeLaunchers && nativeLaunchers->isSupported();
+        const bool has = supported && !id.isEmpty() && nativeLaunchers->hasHomeLauncher(id);
+        actionHomeLauncher->setVisible(supported);
+        actionHomeLauncher->setEnabled(!id.isEmpty());
+        actionHomeLauncher->setText(has ? tr("Remove Home launcher", "cc.act.remove_home")
+                                        : tr("Add Home launcher", "cc.act.add_home"));
+    }
+}
+
+void MainWindow::removeHomeLauncher(const QString &deviceId)
+{
+    if (!nativeLaunchers || !nativeLaunchers->isSupported())
+        return;
+    const NativeLauncherResult r = nativeLaunchers->removeHomeLauncher(deviceId);
+    if (r.failed > 0)
+        showTrayInfo(tr("Could not remove the Home launcher.", "home.msg.launcher_remove_failed"), true);
+    else
+        showTrayInfo(tr("Home launcher removed.", "home.msg.launcher_removed"));
+    refreshHomeLauncherUi(deviceId);
+}
+
+void MainWindow::reconnectDevice(const QString &deviceId)
+{
+    Device *dev = devicesManager->get(deviceId);
+    if (dev != nullptr)
+        dev->connectDevice();
+    else
+        loadDevices();  // not listed by adb now: look for it again
+}
+
+void MainWindow::forgetDevice(const QString &deviceId)
+{
+    if (deviceId.isEmpty())
+        return;
+    Device *dev = devicesManager->get(deviceId);
+    if (nativeLaunchers && nativeLaunchers->isSupported()) {
+        nativeLaunchers->removeLaunchers(deviceId);
+        nativeLaunchers->removeHomeLauncher(deviceId);
+    }
+    if (dev != nullptr)
+        dev->unpair();  // tells the phone to drop its token too
+    config.resetPairing(deviceId);
+    config.clearDeviceSettings(deviceId);
+    // Cached icons of this device only (same guard as "Clear cache").
+    const QString iconsDir = QDir::cleanPath(Defs::localIconsPath(deviceId));
+    const QString root = QDir::cleanPath(Defs::localPath(QString()));
+    if (iconsDir.startsWith(root + "/") && iconsDir.endsWith("/icons"))
+        QDir(iconsDir).removeRecursively();
+    const QString wallpaperPath = QDir::cleanPath(Defs::localWallpaperPath(deviceId));
+    if (wallpaperPath.startsWith(root + "/"))
+        QFile::remove(wallpaperPath);
+    if (QPointer<LaunchpadWindow> home = launchpads.take(deviceId)) {
+        home->hide();
+        home->deleteLater();
+    }
+    nativeNames.remove(deviceId);
+    migratedDevices.remove(deviceId);
+    helloSeen.remove(deviceId);
+    profiles->forget(deviceId);
+    // A phone that is connected right now stays in the list as a new device.
+    if (dev != nullptr)
+        profiles->noteSeen(deviceId, dev->model(), transportOf(deviceId));
+    refreshLauncherMarks();
+    refreshCenterAll();
+    refreshDeviceNames();
+}
+
+void MainWindow::ensureDeviceCenter()
+{
+    if (deviceCenter)
+        return;
+    auto *center = new DeviceCenter(profiles, &config, nullptr);
+    center->setAttribute(Qt::WA_QuitOnClose, false);
+    deviceCenter = center;
+    connect(center, &DeviceCenter::reconnectRequested, this, &MainWindow::reconnectDevice);
+    connect(center, &DeviceCenter::pairRequested, this, [this](const QString &id) {
+        if (Device *dev = devicesManager->get(id))
+            dev->sendPair(true);
+        else
+            showTrayInfo(tr("Connect the device to use this", "cc.tip.offline"));
+    });
+    connect(center, &DeviceCenter::unpairRequested, this, [this](const QString &id) {
+        if (Device *dev = devicesManager->get(id))
+            dev->unpair();
+        else
+            showTrayInfo(tr("Connect the device to use this", "cc.tip.offline"));
+    });
+    connect(center, &DeviceCenter::openHomeRequested, this, &MainWindow::openHome);
+    connect(center, &DeviceCenter::addHomeLauncherRequested, this, &MainWindow::addHomeLauncher);
+    connect(center, &DeviceCenter::removeHomeLauncherRequested, this, &MainWindow::removeHomeLauncher);
+    connect(center, &DeviceCenter::configureHomeRequested, this, &MainWindow::configureHome);
+    connect(center, &DeviceCenter::addAllLaunchersRequested, this, &MainWindow::createLaunchersFor);
+    connect(center, &DeviceCenter::removeAllLaunchersRequested, this, &MainWindow::removeLaunchersFor);
+    connect(center, &DeviceCenter::forgetRequested, this, &MainWindow::forgetDevice);
+    connect(center, &DeviceCenter::setupRequested, this, &MainWindow::openSetupPhone);
+    center->setDevices(allSnapshots());
+}
+
+void MainWindow::showControlCenter()
+{
+    if (isMinimized())
+        setWindowState(windowState() & ~Qt::WindowMinimized);
+
+    // Opening FUP restores adb reverse, relaunches the companion helper and requests a fresh
+    // launcher list. It does not restart logcat or scrcpy processes already owned by the device.
+    if (devicesManager != nullptr) {
+        for (Device *dev : devicesManager->allDevices()) {
+            if (dev != nullptr && !dev->nulled())
+                dev->resumeHelper();
+        }
+    }
+
+    showListPage();
+    show();
+    raise();
+    activateWindow();
+}
+
+void MainWindow::openControlCenter()
+{
+    showControlCenter();
+}
+
+void MainWindow::openDeviceSettings(const QString &deviceId)
+{
+    const QString id = deviceId.isEmpty() ? currentDeviceId : deviceId;
+    if (id.isEmpty() || devicePanel == nullptr)
+        return;
+
+    showControlCenter();
+    if (boundDeviceId != id)
+        enterDevice(id);
+
+    const DeviceInfoSnapshot snapshot = deviceSnapshot(id);
+    devicePanel->setDevice(id, snapshot.connected);
+    devicePanel->setCurrentIndex(0);
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Settings for %1", "cc.dialog.title").arg(deviceDisplayName(id)));
+    dialog.resize(760, 560);
+    auto *layout = new QVBoxLayout(&dialog);
+    devicePanel->setParent(&dialog);
+    layout->addWidget(devicePanel, 1);
+    devicePanel->show();
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    buttons->button(QDialogButtonBox::Close)->setText(tr("Close", "cc.dialog.close"));
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    dialog.exec();
+    devicePanel->hide();
+    devicePanel->setParent(this);
+}
+
+void MainWindow::configureHome(const QString &deviceId)
+{
+    if (deviceId.isEmpty())
+        return;
+    LaunchpadSettingsDialog dialog(deviceId, deviceCenter ? static_cast<QWidget *>(deviceCenter.data())
+                                                          : static_cast<QWidget *>(this));
+    connect(&dialog, &LaunchpadSettingsDialog::settingsApplied, this, [this](const QString &id) {
+        if (LaunchpadWindow *home = launchpads.value(id).data())
+            home->reloadSettings();
+    });
+    const auto pushLauncherState = [this, &dialog](const QString &id) {
+        const bool ok = nativeLaunchers && nativeLaunchers->isSupported();
+        dialog.setHomeLauncherState(ok, ok && nativeLaunchers->hasHomeLauncher(id));
+    };
+    pushLauncherState(deviceId);
+    connect(&dialog, &LaunchpadSettingsDialog::homeLauncherRequested, this,
+            [this, pushLauncherState](const QString &id) {
+                toggleHomeLauncher(id);
+                pushLauncherState(id);
+            });
+    dialog.exec();
+}
+
+LaunchpadWindow *MainWindow::ensureLaunchpad(const QString &deviceId)
+{
+    if (LaunchpadWindow *existing = launchpads.value(deviceId).data())
+        return existing;
+    const QIcon icon(deviceIcon(deviceId, 64, devicePixelRatioF()));
+    auto *home = new LaunchpadWindow(deviceId, deviceDisplayName(deviceId), icon, nullptr);
+    home->setAttribute(Qt::WA_QuitOnClose, false);
+    home->setIconsDirectory(Defs::localIconsPath(deviceId));
+    home->setHandleSettingsInternally(false);
+    home->setLauncherActionsEnabled(nativeLaunchers && nativeLaunchers->isSupported());
+    launchpads.insert(deviceId, home);
+    connect(home, &LaunchpadWindow::appActivated, this,
+            [this](const QString &id, const QString &pkgId, const QString &) { launchFromHome(id, pkgId); });
+    connect(home, &LaunchpadWindow::appContextAction, this,
+            [this](const QString &id, const QString &pkgId, const QString &action) {
+                if (action == QLatin1String("add_launcher"))
+                    addAppLauncher(id, pkgId);
+                // "copy_link" is handled by the Home window itself.
+            });
+    connect(home, &LaunchpadWindow::settingsRequested, this, &MainWindow::openDeviceSettings);
+    connect(home, &LaunchpadWindow::homeLauncherRequested, this, &MainWindow::toggleHomeLauncher);
+    connect(home, &LaunchpadWindow::reconnectRequested, this, &MainWindow::reconnectDevice);
+    connect(home, &LaunchpadWindow::refreshRequested, this, [this](const QString &id) {
+        if (Device *dev = devicesManager->get(id))
+            dev->requestAction(Defs::KEY_GET_LAUNCHERS);
+    });
+    fillLaunchpad(deviceId);
+    return home;
+}
+
+void MainWindow::fillLaunchpad(const QString &deviceId)
+{
+    LaunchpadWindow *home = launchpads.value(deviceId).data();
+    if (home == nullptr)
+        return;
+    QList<LaunchpadApp> apps;
+    Device *dev = devicesManager->get(deviceId);
+    if (dev != nullptr) {
+        foreach (LauncherInfo *info, dev->launchers()) {
+            LaunchpadApp app;
+            app.pkgId = info->pkgId;
+            app.activity = info->activityId;
+            app.label = info->label;
+            apps.append(app);
+        }
+    }
+    home->setApps(apps);
+    refreshLaunchpadIdentity(deviceId);
+}
+
+void MainWindow::refreshLaunchpadIdentity(const QString &deviceId)
+{
+    LaunchpadWindow *home = launchpads.value(deviceId).data();
+    Device *dev = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
+    const bool launchersOk = nativeLaunchers && nativeLaunchers->isSupported();
+
+    if (home != nullptr) {
+        home->setDeviceName(deviceDisplayName(deviceId));
+        home->setDeviceIcon(QIcon(deviceIcon(deviceId, 64, devicePixelRatioF())));
+        home->setDeviceOnline(dev != nullptr && !dev->nulled() && dev->status() != QLatin1String("offline"));
+        home->setLauncherActionsEnabled(launchersOk);
+        home->setHomeLauncherState(launchersOk, launchersOk && nativeLaunchers->hasHomeLauncher(deviceId));
+    }
+
+    // Refresh an existing Home launcher when the composed device icon changes (wallpaper, brand,
+    // custom image or identity). Do not create a launcher implicitly.
+    if (launchersOk && nativeLaunchers->hasHomeLauncher(deviceId)) {
+        prepareNativeNames(deviceId);
+        nativeLaunchers->createHomeLauncher(deviceId, deviceDisplayName(deviceId), homeIconFile(deviceId));
+    }
+}
+
+void MainWindow::launchFromHome(const QString &deviceId, const QString &pkgId)
+{
+    if (!tryLaunch(deviceId, pkgId)) {
+        if (LaunchpadWindow *home = launchpads.value(deviceId).data())
+            home->showFooterMessage(tr("The app is not available now. Check the phone connection.",
+                                       "home.msg.launch_failed"));
+    }
+}
+
+void MainWindow::openHome(const QString &deviceId)
+{
+    QString id = deviceId;
+    if (id.isEmpty())
+        id = currentDeviceId;
+    if (id.isEmpty() && !profiles->knownDeviceIds().isEmpty())
+        id = profiles->knownDeviceIds().first();
+    if (id.isEmpty()) {
+        showTrayInfo(tr("Connect the device to use this", "cc.tip.offline"));
+        return;
+    }
+    // The id may come from a fup://home link: only phones FUP knows are accepted.
+    if (devicesManager->get(id) == nullptr && !profiles->knownDeviceIds().contains(id)) {
+        qWarning() << "ignoring fup:// home request for an unknown device";
+        return;
+    }
+    LaunchpadWindow *home = ensureLaunchpad(id);
+    fillLaunchpad(id);
+    home->showLaunchpad();
+}
+
+void MainWindow::openToolsCheck()
+{
+    OnboardingDialog::runToolsCheck(this);
+}
+
+void MainWindow::openSetupPhone()
+{
+    OnboardingDialog wizard(this, OnboardingDialog::PhonePageId);
+    wizard.exec();
+}
+
+void MainWindow::buildActions()
+{
+    // macOS moves any action whose text looks like "settings" or "setup" into the application
+    // menu by itself. Only the roles set explicitly (Preferences, About, Quit) should do that.
+    const QList<QAction *> all = findChildren<QAction *>();
+    for (QAction *action : all) {
+        if (action->menuRole() == QAction::TextHeuristicRole)
+            action->setMenuRole(QAction::NoRole);
+    }
+    ui->actionSettings->setShortcut(QKeySequence::Preferences);
+#ifdef Q_OS_MACOS
+    // Application menu: About, Preferences (Cmd+,) and Quit (Cmd+Q) come from the menu roles.
+    ui->actionExit->setShortcut(QKeySequence::Quit);
+    ui->actionExit->setMenuRole(QAction::QuitRole);
+    ui->actionAbout->setMenuRole(QAction::AboutRole);
+    ui->actionSettings->setMenuRole(QAction::PreferencesRole);
+    // File menu: Close Window (Cmd+W) sends the window to the notification area.
+    auto *closeWindowAction = new QAction(tr("Close Window", "act.close_window"), this);
+    closeWindowAction->setShortcut(QKeySequence::Close);
+    closeWindowAction->setMenuRole(QAction::NoRole);
+    connect(closeWindowAction, &QAction::triggered, this, [this]() { close(); });
+    if (!ui->menuFile->actions().isEmpty())
+        ui->menuFile->insertAction(ui->menuFile->actions().constFirst(), closeWindowAction);
+    else
+        ui->menuFile->addAction(closeWindowAction);
+    // Window menu: Minimize (Cmd+M) and Zoom; the system adds the list of open windows.
+    macWindowMenu = new QMenu(tr("Window", "menu.window"), this);
+    auto *minimizeAction = macWindowMenu->addAction(tr("Minimize", "act.minimize"));
+    minimizeAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+M")));
+    minimizeAction->setMenuRole(QAction::NoRole);
+    connect(minimizeAction, &QAction::triggered, this, [this]() { showMinimized(); });
+    auto *zoomAction = macWindowMenu->addAction(tr("Zoom", "act.zoom"));
+    zoomAction->setMenuRole(QAction::NoRole);
+    connect(zoomAction, &QAction::triggered, this, [this]() {
+        setWindowState(windowState() ^ Qt::WindowMaximized);
+    });
+    ui->menuBar->insertMenu(ui->menuHelp->menuAction(), macWindowMenu);
+    // Menus on macOS carry no icons (HIG); the toolbar uses SF Symbols instead.
+    for (QAction *action : findChildren<QAction *>())
+        action->setIconVisibleInMenu(false);
+#endif
+
+    actionControlCenter = new QAction(tr("Control center...", "cc.menu"), this);
+    actionControlCenter->setToolTip(tr("Control center", "cc.tooltip"));
+    actionControlCenter->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+D")));
+    actionControlCenter->setMenuRole(QAction::NoRole);
+    connect(actionControlCenter, &QAction::triggered, this, &MainWindow::openControlCenter);
+
+    actionHome = new QAction(tr("Home", "home.header.button"), this);
+    actionHome->setToolTip(tr("Open Home", "home.open.tip"));
+    actionHome->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+H")));
+    actionHome->setMenuRole(QAction::NoRole);
+    connect(actionHome, &QAction::triggered, this, [this]() { openHome(currentDeviceId); });
+
+    actionCheckTools = new QAction(tr("Check tools...", "tools.menu.check"), this);
+    actionCheckTools->setMenuRole(QAction::NoRole);
+    connect(actionCheckTools, &QAction::triggered, this, &MainWindow::openToolsCheck);
+    actionSetupPhone = new QAction(tr("Set up phone...", "tools.menu.setup_phone"), this);
+    actionSetupPhone->setMenuRole(QAction::NoRole);
+    connect(actionSetupPhone, &QAction::triggered, this, &MainWindow::openSetupPhone);
+
+    // Per-device settings belong to the control center; the global ones are in Settings.
+    connect(ui->actionDevice_settings, &QAction::triggered, this,
+            [this]() { openDeviceSettings(currentDeviceId); });
+    ui->actionDevice_settings->setToolTip(tr("Settings of this device", "act.device_settings.tip"));
+
+    // Menus
+    ui->menuDevice->addSeparator();
+    ui->menuDevice->addAction(actionHome);
+    actionHomeLauncher = new QAction(tr("Add Home launcher", "cc.act.add_home"), this);
+    actionHomeLauncher->setMenuRole(QAction::NoRole);
+    connect(actionHomeLauncher, &QAction::triggered, this,
+            [this]() { toggleHomeLauncher(boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId); });
+    ui->menuDevice->addAction(actionHomeLauncher);
+    // The state can change outside the app (the user deletes the launcher): read it on open.
+    connect(ui->menuDevice, &QMenu::aboutToShow, this, [this]() { refreshHomeLauncherUi(QString()); });
+    ui->menuDevice->addAction(actionControlCenter);
+    ui->menuDevice->addAction(ui->actionDevice_settings);
+    ui->menuHelp->insertAction(ui->actionAbout, actionCheckTools);
+    ui->menuHelp->insertAction(ui->actionAbout, actionSetupPhone);
+    ui->menuHelp->insertSeparator(ui->actionAbout);
+
+    // Global controls stay on the left; device-specific casting, audio, notification and
+    // settings actions are grouped on the right, matching the control-center header.
+    const QList<QAction *> oldToolbarActions = ui->toolBar->actions();
+    for (QAction *action : oldToolbarActions)
+        ui->toolBar->removeAction(action);
+
+    ui->toolBar->addAction(ui->actionReload_list);
+    ui->toolBar->addAction(ui->actionSettings);
+
+    auto *spacer = new QWidget(ui->toolBar);
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    spacer->setMinimumWidth(0);
+    ui->toolBar->addWidget(spacer);
+
+    ui->toolBar->addAction(ui->actionCast_main_screen);
+    ui->toolBar->addAction(ui->actionCast_virtual_desktop_size_screen);
+    ui->toolBar->addAction(ui->actionSound);
+    ui->toolBar->addAction(ui->actionNotifications);
+    ui->toolBar->addAction(actionHome);
+    ui->toolBar->addAction(ui->actionDevice_settings);
+    for (QAction *action : ui->toolBar->actions()) {
+        if (QWidget *button = ui->toolBar->widgetForAction(action))
+            button->setAccessibleName(action->toolTip().isEmpty() ? action->text() : action->toolTip());
+    }
+#ifdef Q_OS_MACOS
+    // macOS shows these actions in a native NSToolbar (setupMacChrome); the Qt bar goes away.
+    removeToolBar(ui->toolBar);
+#endif
+}
+
+void MainWindow::buildMainUi()
+{
+    QWidget *central = ui->centralwidget;
+
+    // Home tab header: battery + status strip. The old devices combo stays only as a hidden
+    // model of the current device (its signals drive device selection); it is not shown.
+    headerWidget = new QWidget(central);
+    auto *headerLayout = new QVBoxLayout(headerWidget);
+    headerLayout->setContentsMargins(0, 0, 0, 0);
+    headerLayout->setSpacing(8);
+    auto *row = new QHBoxLayout;
+    row->setSpacing(8);
+    headerLayout->addLayout(row);
+    ui->mainLayout->removeWidget(ui->devices);
+    ui->devices->hide();
+    batteryLabel = new QLabel(headerWidget);
+    batteryLabel->setTextFormat(Qt::PlainText);
+    batteryLabel->setVisible(false);
+    batteryLabel->setMinimumWidth(0);
+    row->addStretch(1);
+    row->addWidget(batteryLabel);
+    statusStrip = new DeviceStatusWidget(headerWidget);
+    statusStrip->setDevice(nullptr);
+    headerLayout->addWidget(statusStrip);
+    headerWidget->hide();
+
+    // Search
+    searchEdit = new QLineEdit(central);
+    searchEdit->setPlaceholderText(tr("Search apps", "main.search.placeholder"));
+    searchEdit->setAccessibleName(tr("Search apps", "main.search.placeholder"));
+    searchEdit->setClearButtonEnabled(true);
+    searchIconAction = searchEdit->addAction(QIcon(), QLineEdit::LeadingPosition);
+    searchEdit->installEventFilter(this);
+    // Qt creates the inner buttons in action order: the clear button first, then the lens.
+    const QList<QToolButton *> inner = searchEdit->findChildren<QToolButton *>();
+    if (inner.size() == 2) {
+        inner.at(0)->setAccessibleName(tr("Clear search", "main.search.clear"));
+        inner.at(1)->setAccessibleName(tr("Search apps", "main.search.placeholder"));
+    }
+    filterTimer.setSingleShot(true);
+    filterTimer.setInterval(kFilterDelayMs);
+    connect(&filterTimer, &QTimer::timeout, this, &MainWindow::applyFilter);
+    connect(searchEdit, &QLineEdit::textChanged, this, [this]() { filterTimer.start(); });
+    connect(searchEdit, &QLineEdit::returnPressed, this, [this]() {
+        applyFilter();
+        const QList<AppButton *> list = visibleAppButtons();
+        if (!list.isEmpty())
+            setCurrentAppButton(currentApp ? currentApp.data() : list.first(), true);
+    });
+
+    // Grid and empty state share one slot under the search field.
+    pages = new QStackedWidget(central);
+    ui->mainLayout->removeWidget(ui->scrollArea);
+    pages->addWidget(ui->scrollArea);
+    buildEmptyPage();
+    pages->addWidget(emptyRoot);
+
+    // Root of the control center: device list <-> device view (Home + settings tabs).
+    buildCenterPages(central);
+
+    // Footer
+    footerCount = new QLabel;
+    footerCount->setTextFormat(Qt::PlainText);
+    statusBar()->addPermanentWidget(footerCount);
+#ifdef Q_OS_MACOS
+    // The window is translucent (sidebar vibrancy): bars paint their own opaque fill.
+    statusBar()->setAutoFillBackground(true);
+    ui->toolBar->setAutoFillBackground(true);
+#endif
+#ifdef Q_OS_MAC
+    statusBar()->setSizeGripEnabled(false);
+#endif
+
+    // Keyboard (design 4.4). Esc and the arrows are handled in keyPressEvent / eventFilter.
+    new QShortcut(QKeySequence::Find, this, [this]() { focusSearch(); });
+#ifndef Q_OS_MACOS
+    // On macOS "Close Window" (Cmd+W) is a File menu action, see buildActions().
+    new QShortcut(QKeySequence::Close, this, [this]() { close(); });
+#endif
+    new QShortcut(QKeySequence(QStringLiteral("Ctrl+R")), this, [this]() { refreshAppList(); });
+
+    if (QPushButton *stripButton = statusStrip->findChild<QPushButton *>())
+        QWidget::setTabOrder(statusStrip, stripButton), QWidget::setTabOrder(stripButton, searchEdit);
+    else
+        QWidget::setTabOrder(statusStrip, searchEdit);
+}
+
+void MainWindow::buildCenterPages(QWidget *parent)
+{
+    // Two panes: device sidebar on the left, selected device on the right.
+    centerRoot = new QWidget(parent);
+    auto *rootLayout = new QHBoxLayout(centerRoot);
+    rootLayout->setContentsMargins(0, 0, 0, 0);
+    rootLayout->setSpacing(0);
+    ui->mainLayout->addWidget(centerRoot, 1);
+
+    // The sidebar and the detail pane are flush with the window edges.
+    ui->mainLayout->setContentsMargins(0, 0, 0, 0);
+    ui->mainLayout->setSpacing(0);
+
+    // ---------------------------------------------------------------- Device sidebar
+    auto *sidebar = new DeviceSurface(FupTheme::Token::SidebarFallback, centerRoot);
+    sidebar->setObjectName(QStringLiteral("deviceSidebar"));
+    sidebar->setFixedWidth(kSidebarWidth);
+    sidebar->setEdges(Qt::RightEdge);
+#ifdef Q_OS_MACOS
+    // Sidebar vibrancy. MacMaterial is a child of the sidebar and follows show/hide/resize,
+    // light/dark and "Reduce transparency"; while it is active the sidebar paints nothing, and
+    // when it cannot be created the solid FupTheme fallback stays.
+    auto *sidebarMaterial = new MacMaterial(sidebar, mac_effects::Material::Sidebar,
+                                            mac_effects::Blending::BehindWindow, 0, QMargins(0, 0, 1, 0));
+    connect(sidebarMaterial, &MacMaterial::activeChanged, sidebar,
+            [sidebar](bool active) { sidebar->setTransparent(active); });
+    sidebar->setTransparent(sidebarMaterial->isActive());
+#endif
+    auto *listLayout = new QVBoxLayout(sidebar);
+    sidebarLayout = listLayout;
+    listLayout->setContentsMargins(0, 14, 1, 8);
+    listLayout->setSpacing(6);
+
+    auto *listHeader = new QHBoxLayout;
+    listHeader->setContentsMargins(20, 0, 8, 0);
+    listHeader->setSpacing(0);
+    auto *titleColumn = new QVBoxLayout;
+    titleColumn->setSpacing(0);
+    auto *listTitle = new FupLabel(tr("Devices", "cc.list.name"), FupTheme::Role::LargeTitle, sidebar);
+    listTitle->setOnMaterial(true);
+    listTitle->setMaxLines(1);
+    listSummary = new FupLabel(QString(), FupTheme::Role::Caption, sidebar);
+    listSummary->setToken(FupTheme::Token::SecondaryLabel);
+    listSummary->setOnMaterial(true);
+    listSummary->setMaxLines(1);
+    titleColumn->addWidget(listTitle);
+    titleColumn->addWidget(listSummary);
+    listHeader->addLayout(titleColumn, 1);
+    auto *addButton = new FupButton(QString(), FupButton::Variant::Tertiary, sidebar);
+    addButton->setIconName(QStringLiteral("plus"));
+    addButton->setIconOnly(true);
+    addButton->setAccessibleLabel(tr("Add device", "cc.act.add_device"));
+    addButton->setToolTip(tr("Add device", "cc.act.add_device"));
+    connect(addButton, &FupButton::clicked, this, &MainWindow::openSetupPhone);
+    listHeader->addWidget(addButton, 0, Qt::AlignTop);
+    auto *settingsButton = new FupButton(QString(), FupButton::Variant::Tertiary, sidebar);
+    settingsButton->setIconName(QStringLiteral("gear"));
+    settingsButton->setIconOnly(true);
+    const QString settingsText = ui->actionSettings->text().remove(QLatin1Char('&')).remove(QStringLiteral("..."));
+    settingsButton->setAccessibleLabel(settingsText);
+    settingsButton->setToolTip(settingsText);
+    connect(settingsButton, &FupButton::clicked, this, [this]() { ui->actionSettings->trigger(); });
+    listHeader->addWidget(settingsButton, 0, Qt::AlignTop);
+    listLayout->addLayout(listHeader);
+
+    centerList = new QListWidget(sidebar);
+    centerList->setObjectName(QStringLiteral("deviceList"));
+    centerList->setAccessibleName(tr("Devices", "cc.list.name"));
+    centerList->setSelectionMode(QAbstractItemView::SingleSelection);
+    centerList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    centerList->setUniformItemSizes(true);
+    centerList->setAlternatingRowColors(false);
+    // The cards paint their own selection, hover and press; the list only hosts them.
+    DeviceCardWidget::installListStyle(centerList);
+    connect(centerList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+        if (item != nullptr)
+            enterDevice(item->data(Qt::UserRole).toString());
+    });
+    connect(centerList, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
+        if (item != nullptr)
+            enterDevice(item->data(Qt::UserRole).toString());
+    });
+    centerList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(centerList, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        QListWidgetItem *item = centerList->itemAt(pos);
+        if (item == nullptr || !nativeLaunchers || !nativeLaunchers->isSupported())
+            return;
+        const QString id = item->data(Qt::UserRole).toString();
+        QMenu menu(this);
+        menu.addAction(nativeLaunchers->hasHomeLauncher(id) ? tr("Remove Home launcher", "cc.act.remove_home")
+                                                            : tr("Add Home launcher", "cc.act.add_home"),
+                       this, [this, id]() { toggleHomeLauncher(id); });
+        menu.exec(centerList->viewport()->mapToGlobal(pos));
+    });
+    listLayout->addWidget(centerList, 1);
+
+    auto *emptyState = new DeviceEmptyState(QStringLiteral("phone"), tr("No devices yet", "cc.empty.title"),
+                                            tr("Connect a phone and it will appear here.", "cc.empty.body"),
+                                            tr("Configure phone...", "cc.empty.setup"), sidebar);
+    connect(emptyState, &DeviceEmptyState::actionRequested, this, &MainWindow::openSetupPhone);
+    centerEmpty = emptyState;
+    listLayout->addWidget(centerEmpty, 1);
+    rootLayout->addWidget(sidebar);
+
+    // ---------------------------------------------------------------- Device detail pane
+    auto *detailSurface = new DeviceSurface(FupTheme::Token::Background, centerRoot);
+    auto *detailLayout = new QVBoxLayout(detailSurface);
+    detailPaneLayout = detailLayout;
+    detailLayout->setContentsMargins(0, 0, 0, 0);
+    detailLayout->setSpacing(0);
+    viewHost = new QStackedWidget(detailSurface);
+    detailLayout->addWidget(viewHost);
+    rootLayout->addWidget(detailSurface, 1);
+
+    viewPlaceholder = new DeviceEmptyState(QStringLiteral("phone"), QString(),
+                                           tr("Connect a phone to see its apps and settings.", "cc.connect_device"),
+                                           QString(), viewHost);
+    viewHost->addWidget(viewPlaceholder);
+
+    devicePage = new QWidget(viewHost);
+    auto *deviceLayout = new QVBoxLayout(devicePage);
+    deviceLayout->setContentsMargins(20, 14, 20, 0);
+    deviceLayout->setSpacing(12);
+
+    // Header banner: icon 56, name, id, status badges and the main action.
+    viewHeader = new DeviceHeaderSurface(devicePage);
+    const int shadow = FupShadow::margin(FupTheme::Elevation::E1);
+    auto *viewHeaderLayout = new QHBoxLayout(viewHeader);
+    viewHeaderLayout->setContentsMargins(shadow + 16, shadow / 2 + 14, shadow + 12, shadow + 14);
+    viewHeaderLayout->setSpacing(14);
+    viewIcon = new QLabel(viewHeader);
+    viewIcon->setFixedSize(56, 56);
+    viewIcon->setAlignment(Qt::AlignCenter);
+    viewHeaderLayout->addWidget(viewIcon, 0, Qt::AlignVCenter);
+    auto *nameColumn = new QVBoxLayout;
+    nameColumn->setSpacing(2);
+    viewName = new FupLabel(QString(), FupTheme::Role::Title, viewHeader);
+    viewName->setMaxLines(1);
+    viewId = new FupLabel(QString(), FupTheme::Role::Callout, viewHeader);
+    viewId->setToken(FupTheme::Token::SecondaryLabel);
+    viewId->setMaxLines(1);
+    auto *badges = new QHBoxLayout;
+    badges->setContentsMargins(0, 4, 0, 0);
+    badges->setSpacing(6);
+    viewState = new FupBadge(QString(), FupBadge::Tone::Neutral, viewHeader);
+    viewTransport = new FupBadge(QString(), FupBadge::Tone::Neutral, viewHeader);
+    badges->addWidget(viewState);
+    badges->addWidget(viewTransport);
+    badges->addStretch(1);
+    nameColumn->addWidget(viewName);
+    nameColumn->addWidget(viewId);
+    nameColumn->addLayout(badges);
+    viewHeaderLayout->addLayout(nameColumn, 1);
+    viewReconnect = new FupButton(tr("Reconnect", "cc.act.reconnect"), FupButton::Variant::Secondary, viewHeader);
+    viewReconnect->setIconName(QStringLiteral("refresh"));
+    connect(viewReconnect, &FupButton::clicked, this, [this]() { reconnectDevice(boundDeviceId); });
+    viewPair = new FupButton(tr("Pair", "cc.act.pair"), FupButton::Variant::Secondary, viewHeader);
+    viewPair->setIconName(QStringLiteral("link"));
+    // Same action as the Pair / Unpair button of the General page.
+    connect(viewPair, &FupButton::clicked, this, [this]() {
+        if (devicePairButton != nullptr)
+            devicePairButton->click();
+    });
+    // Desktop launcher of this phone's Home; text, icon and visibility follow its state.
+    viewHomeLauncher = new FupButton(tr("Add launcher", "cc.act.add_launcher"), FupButton::Variant::Secondary, viewHeader);
+    viewHomeLauncher->setIconName(QStringLiteral("launcher-add"));
+    connect(viewHomeLauncher, &FupButton::clicked, this, [this]() { toggleHomeLauncher(boundDeviceId); });
+    viewHeaderLayout->addWidget(viewHomeLauncher, 0, Qt::AlignVCenter);
+    viewHeaderLayout->addWidget(viewReconnect, 0, Qt::AlignVCenter);
+    viewHeaderLayout->addWidget(viewPair, 0, Qt::AlignVCenter);
+    deviceLayout->addWidget(viewHeader);
+    deviceLayout->addWidget(searchEdit);
+    deviceLayout->addWidget(pages, 1);
+
+    // Device-specific tabs live in the settings dialog, not beside the Home content.
+    devicePanel = new DeviceSettingsPanel(&config, this);
+    devicePanel->hide();
+    connect(devicePanel, &DeviceSettingsPanel::configureHomeRequested, this, &MainWindow::configureHome);
+    connect(devicePanel, &DeviceSettingsPanel::reconnectRequested, this, &MainWindow::reconnectDevice);
+    connect(devicePanel, &DeviceSettingsPanel::forgetClicked, this, &MainWindow::confirmForgetDevice);
+
+    auto *deviceInfoPage = new QWidget;
+    auto *deviceInfoLayout = new QVBoxLayout(deviceInfoPage);
+    deviceInfoLayout->setContentsMargins(0, 0, 0, 0);
+    deviceInfoLayout->setSpacing(10);
+
+    auto *nameRow = new QHBoxLayout;
+    auto *nameCaption = new QLabel(tr("Name", "cc.name.label"), deviceInfoPage);
+    deviceNameEdit = new QLineEdit(deviceInfoPage);
+    deviceNameEdit->setMaxLength(DeviceProfiles::kMaxNameLength);
+    deviceNameEdit->setPlaceholderText(tr("Device name", "cc.name.placeholder"));
+    nameCaption->setBuddy(deviceNameEdit);
+    auto *resetNameButton = new QPushButton(tr("Reset name", "cc.name.reset"), deviceInfoPage);
+    connect(resetNameButton, &QPushButton::clicked, this, [this]() {
+        if (boundDeviceId.isEmpty() || profiles == nullptr)
+            return;
+        deviceNameEdit->setModified(false);
+        deviceNameEdit->clear();
+        profiles->setProfile(boundDeviceId, QString(), profiles->iconPath(boundDeviceId));
+    });
+    nameRow->addWidget(nameCaption);
+    nameRow->addWidget(deviceNameEdit, 1);
+    nameRow->addWidget(resetNameButton);
+    deviceInfoLayout->addLayout(nameRow);
+    connect(deviceNameEdit, &QLineEdit::editingFinished, this, &MainWindow::commitDeviceName);
+
+    auto *form = new QFormLayout;
+    form->setLabelAlignment(Qt::AlignLeft);
+    deviceConnValue = new QLabel(deviceInfoPage);
+    deviceConnValue->setTextFormat(Qt::PlainText);
+    deviceModelValue = new QLabel(deviceInfoPage);
+    deviceModelValue->setTextFormat(Qt::PlainText);
+    deviceIdValue = new QLabel(deviceInfoPage);
+    deviceIdValue->setTextFormat(Qt::PlainText);
+    deviceIdValue->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    form->addRow(tr("Connection", "cc.f.connection"), deviceConnValue);
+    form->addRow(tr("Model", "cc.f.model"), deviceModelValue);
+    form->addRow(tr("Identifier", "cc.f.id"), deviceIdValue);
+    deviceInfoLayout->addLayout(form);
+
+    auto *connRow = new QHBoxLayout;
+    // Reconnect lives once in the header and once under Advanced > Connection; not repeated here.
+    devicePairButton = new QPushButton(tr("Pair", "cc.act.pair"), deviceInfoPage);
+    connect(devicePairButton, &QPushButton::clicked, this, [this]() {
+        if (Device *dev = devicesManager != nullptr ? devicesManager->get(boundDeviceId) : nullptr) {
+            if (dev->pairingState() == Device::PairingState::Paired)
+                dev->unpair();
+            else
+                dev->sendPair(true);
+        }
+    });
+    connRow->addWidget(devicePairButton);
+    connRow->addStretch(1);
+    deviceInfoLayout->addLayout(connRow);
+    deviceInfoLayout->addStretch(1);
+    devicePanel->setGeneralPage(deviceInfoPage);
+
+    viewHost->addWidget(devicePage);
+    viewHost->setCurrentWidget(viewPlaceholder);
+
+    // A wider default so the sidebar and the five tabs fit comfortably.
+    resize(qMax(width(), 1080), qMax(height(), 700));
+}
+
+void MainWindow::updateCenterRow(QListWidgetItem *item)
+{
+    if (item == nullptr || centerList == nullptr || profiles == nullptr)
+        return;
+    updateCenterRow(item, deviceSnapshot(item->data(Qt::UserRole).toString()));
+}
+
+void MainWindow::updateCenterRow(QListWidgetItem *item, const DeviceInfoSnapshot &s)
+{
+    if (item == nullptr || centerList == nullptr || profiles == nullptr)
+        return;
+    const QString id = item->data(Qt::UserRole).toString();
+    auto *card = qobject_cast<DeviceCardWidget *>(centerList->itemWidget(item));
+    if (card == nullptr)
+        return;
+    const QString name = deviceDisplayName(id);
+    const QDateTime seen = s.lastSeen.isValid() ? s.lastSeen : profiles->lastSeen(id);
+    const qreal dpr = devicePixelRatioF();
+    const QPixmap icon = deviceIcon(id, DeviceCardWidget::kIconSize, dpr);
+    card->setContent(s, name, icon, seen);
+    requestBrand(id);
+    const brand_catalog::Brand brand = deviceBrand(id);
+    const QPixmap logo = brandLogos != nullptr && brand.isValid() ? brandLogos->pixmap(brand.id, 32, dpr) : QPixmap();
+    card->setBackdrop(wallpaperImage(id), DeviceCardWidget::brandColor(brand.id), logo,
+                      brand.isValid() ? brand.name : QString());
+    card->setSelected(id == boundDeviceId || (boundDeviceId.isEmpty() && id == currentDeviceId));
+    item->setData(Qt::AccessibleTextRole, DeviceCardWidget::accessibleSummary(s, name, seen));
+    item->setToolTip(name);
+}
+
+void MainWindow::rebuildDeviceList()
+{
+    rebuildDeviceList(allSnapshots());
+}
+
+void MainWindow::rebuildDeviceList(QList<DeviceInfoSnapshot> snaps)
+{
+    if (centerList == nullptr || profiles == nullptr)
+        return;
+    std::stable_sort(snaps.begin(), snaps.end(), [this](const DeviceInfoSnapshot &a, const DeviceInfoSnapshot &b) {
+        if (a.connected != b.connected)
+            return a.connected;
+        const QDateTime sa = a.lastSeen.isValid() ? a.lastSeen : profiles->lastSeen(a.id);
+        const QDateTime sb = b.lastSeen.isValid() ? b.lastSeen : profiles->lastSeen(b.id);
+        if (sa != sb)
+            return sa > sb;
+        return deviceDisplayName(a.id).localeAwareCompare(deviceDisplayName(b.id)) < 0;
+    });
+    centerList->clear();
+    for (const DeviceInfoSnapshot &s : snaps) {
+        auto *item = new QListWidgetItem(centerList);
+        item->setData(Qt::UserRole, s.id);
+        item->setSizeHint(QSize(0, DeviceCardWidget::kHeight));
+        auto *card = new DeviceCardWidget(centerList);
+        centerList->setItemWidget(item, card);
+        updateCenterRow(item, s);
+    }
+    const bool empty = snaps.isEmpty();
+    if (listSummary != nullptr) {
+        int live = 0;
+        for (const DeviceInfoSnapshot &snapshot : qAsConst(snaps))
+            live += snapshot.connected ? 1 : 0;
+        listSummary->setText(tr("%1 of %2 connected", "cc.list.summary").arg(live).arg(snaps.size()));
+        listSummary->setVisible(!empty);
+    }
+    centerList->setVisible(!empty);
+    if (centerEmpty != nullptr)
+        centerEmpty->setVisible(empty);
+    // The right pane invites to connect a phone while the list is empty, and to pick one otherwise.
+    if (auto *placeholder = qobject_cast<DeviceEmptyState *>(viewPlaceholder))
+        placeholder->setBody(empty ? tr("Connect a phone to see its apps and settings.", "cc.connect_device")
+                                   : tr("Select a device to see its apps and settings.", "cc.select_device"));
+    const QString selectedId = boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId;
+    for (int i = 0; i < centerList->count(); ++i) {
+        if (centerList->item(i)->data(Qt::UserRole).toString() == selectedId) {
+            const QSignalBlocker blocker(centerList);
+            centerList->setCurrentRow(i);
+            break;
+        }
+    }
+    // First device that appears (or cold start before adb answered): show it on the right.
+    if (viewHost != nullptr && viewHost->currentWidget() == viewPlaceholder && !snaps.isEmpty()) {
+        const QString id = !selectedId.isEmpty() ? selectedId : snaps.first().id;
+        if (boundDeviceId != id) {
+            QTimer::singleShot(0, this, [this, id]() {
+                if (boundDeviceId != id && profiles != nullptr && profiles->knownDeviceIds().contains(id))
+                    enterDevice(id);
+                else if (boundDeviceId == id && viewHost != nullptr && devicePage != nullptr)
+                    viewHost->setCurrentWidget(devicePage);
+            });
+        } else {
+            viewHost->setCurrentWidget(devicePage);
+        }
+    }
+}
+
+void MainWindow::refreshMainCenterCard(const QString &deviceId)
+{
+    if (centerList == nullptr || deviceId.isEmpty())
+        return;
+    for (int i = 0; i < centerList->count(); ++i) {
+        QListWidgetItem *item = centerList->item(i);
+        if (item->data(Qt::UserRole).toString() == deviceId) {
+            updateCenterRow(item);
+            return;
+        }
+    }
+    rebuildDeviceList();
+}
+
+void MainWindow::showListPage()
+{
+    commitDeviceName();
+    rebuildDeviceList();
+    if (viewHost == nullptr)
+        return;
+    QString id = boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId;
+    if (id.isEmpty() && profiles != nullptr) {
+        const QList<DeviceInfoSnapshot> snaps = allSnapshots();
+        if (!snaps.isEmpty())
+            id = snaps.first().id;
+    }
+    if (!id.isEmpty()) {
+        if (boundDeviceId != id) {
+            enterDevice(id);
+            return;
+        }
+        viewHost->setCurrentWidget(devicePage);
+    } else {
+        viewHost->setCurrentWidget(viewPlaceholder);
+    }
+}
+
+void MainWindow::refreshDeviceView()
+{
+    if (devicePage == nullptr || viewName == nullptr || profiles == nullptr)
+        return;
+    const QString id = boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId;
+    if (id.isEmpty()) {
+        if (viewHost != nullptr)
+            viewHost->setCurrentWidget(viewPlaceholder);
+        return;
+    }
+    refreshDeviceView(id, deviceSnapshot(id));
+}
+
+void MainWindow::refreshDeviceView(const QString &id, const DeviceInfoSnapshot &s)
+{
+    const QString name = deviceDisplayName(id);
+    viewName->setText(name);
+    viewName->setToolTip(name);
+    viewId->setText(id);
+    const qreal dpr = devicePixelRatioF();
+    viewIcon->setPixmap(deviceIcon(id, 56, dpr));
+    viewHeader->setWash(DeviceCardWidget::brandColor(deviceBrand(id).id));
+
+    // Status: glyph and text together (never color alone) plus how the phone is connected.
+    const DeviceCardWidget::StateStyle style = DeviceCardWidget::stateStyle(s);
+    viewState->setText(style.text);
+    viewState->setTone(style.tone);
+    viewState->setIconName(style.icon);
+    const QDateTime seen = s.lastSeen.isValid() ? s.lastSeen : profiles->lastSeen(id);
+    if (s.connected && s.transport != DeviceInfoSnapshot::Transport::None) {
+        viewTransport->setText(DeviceCardWidget::connectionText(s));
+        viewTransport->setIconName(s.transport == DeviceInfoSnapshot::Transport::Usb ? QStringLiteral("usb-cable")
+                                                                                       : QStringLiteral("wifi"));
+    } else {
+        viewTransport->setText(DeviceCardWidget::lastSeenText(s, seen));
+        viewTransport->setIconName(QString());
+    }
+    viewTransport->show();
+    viewReconnect->setVisible(!s.connected);
+    viewPair->setVisible(s.connected);
+    viewPair->setText(s.paired ? tr("Unpair", "cc.act.unpair") : tr("Pair", "cc.act.pair"));
+    viewPair->setIconName(s.paired ? QStringLiteral("x") : QStringLiteral("link"));
+    viewHomeLauncher->setVisible(s.launchersSupported);
+    viewHomeLauncher->setText(s.hasHomeLauncher ? tr("Remove launcher", "cc.act.remove_launcher")
+                                                : tr("Add launcher", "cc.act.add_launcher"));
+    viewHomeLauncher->setToolTip(s.hasHomeLauncher
+        ? tr("Remove the desktop launcher that opens the Home of this phone", "cc.tip.remove_launcher")
+        : tr("Create a desktop launcher that opens the Home of this phone", "cc.tip.add_launcher"));
+    viewHomeLauncher->setIconName(s.hasHomeLauncher ? QStringLiteral("minus") : QStringLiteral("launcher-add"));
+    if (deviceIdValue != nullptr)
+        deviceIdValue->setText(id);
+    if (deviceModelValue != nullptr) {
+        const QString model = !s.modelHint.isEmpty() ? s.modelHint : profiles->modelHint(id);
+        deviceModelValue->setText(model);
+    }
+    if (deviceConnValue != nullptr)
+        deviceConnValue->setText(DeviceCardWidget::connectionText(s));
+    if (deviceNameEdit != nullptr && boundDeviceId == id && !deviceNameEdit->isModified()) {
+        deviceNameEdit->setText(profiles->customName(id));
+        deviceNameEdit->setPlaceholderText(s.modelHint.isEmpty() ? tr("Device name", "cc.name.placeholder")
+                                                                 : s.modelHint);
+    }
+    if (devicePairButton != nullptr) {
+        devicePairButton->setText(s.paired ? tr("Unpair", "cc.act.unpair") : tr("Pair", "cc.act.pair"));
+        devicePairButton->setEnabled(s.connected);
+    }
+    if (devicePanel != nullptr)
+        devicePanel->setDevice(id, s.connected);
+}
+
+void MainWindow::commitDeviceName()
+{
+    if (profiles == nullptr || boundDeviceId.isEmpty() || deviceNameEdit == nullptr || !deviceNameEdit->isModified())
+        return;
+    const QString typed = DeviceProfiles::sanitizeName(deviceNameEdit->text());
+    deviceNameEdit->setModified(false);
+    if (typed == profiles->customName(boundDeviceId))
+        return;
+    profiles->setProfile(boundDeviceId, typed, profiles->iconPath(boundDeviceId));
+}
+
+void MainWindow::confirmForgetDevice(const QString &deviceId)
+{
+    const QString id = deviceId.isEmpty() ? boundDeviceId : deviceId;
+    if (id.isEmpty() || profiles == nullptr)
+        return;
+    const QString name = deviceDisplayName(id);
+    QMessageBox box(QMessageBox::Warning, tr("Forget %1?", "cc.forget.title").arg(name),
+                    tr("FUP will remove this device from the list and delete its name, icon, pairing, icon cache and "
+                       "launchers. The app on the phone is not uninstalled. If it is still connected by USB it will "
+                       "reappear as a new device and you will have to pair it again.",
+                       "cc.forget.body"),
+                    QMessageBox::NoButton, this);
+    box.setTextFormat(Qt::PlainText);
+    QPushButton *forget = box.addButton(tr("Forget", "cc.forget.ok"), QMessageBox::DestructiveRole);
+    QPushButton *cancel = box.addButton(tr("Cancel", "cc.forget.cancel"), QMessageBox::RejectRole);
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
+    box.exec();
+    if (box.clickedButton() != forget)
+        return;
+    deviceNameEdit->setModified(false);
+    boundDeviceId.clear();
+    forgetDevice(id);
+    showListPage();
+}
+
+void MainWindow::enterDevice(const QString &deviceId)
+{
+    if (deviceId.isEmpty())
+        return;
+    if (!boundDeviceId.isEmpty() && boundDeviceId != deviceId)
+        commitDeviceName();
+    int index = -1;
+    for (int i = 0; i < ui->devices->count(); ++i) {
+        if (ui->devices->itemData(i).toString() == deviceId) {
+            index = i;
+            break;
+        }
+    }
+    if (index >= 0) {
+        if (ui->devices->currentIndex() == index)
+            on_devices_currentIndexChanged(index);
+        else
+            ui->devices->setCurrentIndex(index);  // triggers on_devices_currentIndexChanged
+    } else {
+        // Known device that is not connected right now.
+        currentDeviceId = deviceId;
+        launchersClearredSlot(deviceId);
+        refreshStatusStrip();
+        scheduleStateRefresh();
+    }
+    boundDeviceId = deviceId;
+    if (centerList != nullptr) {
+        const QSignalBlocker blocker(centerList);
+        for (int i = 0; i < centerList->count(); ++i) {
+            QListWidgetItem *item = centerList->item(i);
+            auto *card = qobject_cast<DeviceCardWidget *>(centerList->itemWidget(item));
+            const bool selected = item->data(Qt::UserRole).toString() == deviceId;
+            if (card != nullptr)
+                card->setSelected(selected);
+            if (selected)
+                centerList->setCurrentRow(i);
+        }
+    }
+    if (viewHost != nullptr && devicePage != nullptr)
+        viewHost->setCurrentWidget(devicePage);
+    refreshDeviceView();
+}
+
+void MainWindow::buildEmptyPage()
+{
+    emptyRoot = new QWidget;
+    emptyRoot->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(emptyRoot, &QWidget::customContextMenuRequested, this, [this](const QPoint &p) {
+        if (lastState == MainState::NoResults || lastState == MainState::NoApps)
+            showGridMenuAt(emptyRoot->mapToGlobal(p));
+    });
+    auto *layout = new QVBoxLayout(emptyRoot);
+    layout->setSpacing(8);
+    layout->addStretch(2);
+    emptyGlyph = new QLabel(emptyRoot);
+    emptyGlyph->setAlignment(Qt::AlignCenter);
+    emptyTitle = new QLabel(emptyRoot);
+    emptyTitle->setTextFormat(Qt::PlainText);
+    emptyTitle->setAlignment(Qt::AlignCenter);
+    emptyTitle->setWordWrap(true);
+    emptyTitle->setFixedWidth(360);
+    QFont titleFont = emptyTitle->font();
+    titleFont.setBold(true);
+    emptyTitle->setFont(titleFont);
+    emptyBody = new QLabel(emptyRoot);
+    emptyBody->setTextFormat(Qt::PlainText);
+    emptyBody->setAlignment(Qt::AlignCenter);
+    emptyBody->setWordWrap(true);
+    // A wrapped label needs a definite width or the layout gives it a single line.
+    emptyBody->setFixedWidth(360);
+    emptyBusy = new QProgressBar(emptyRoot);
+    emptyBusy->setRange(0, 0);  // indeterminate
+    emptyBusy->setTextVisible(false);
+    emptyBusy->setMaximumWidth(240);
+    emptyBusy->setAccessibleName(tr("Loading apps...", "empty.loading.title"));
+    emptyPrimary = new FupButton(QString(), FupButton::Variant::Primary, emptyRoot);
+    emptySecondary = new FupButton(QString(), FupButton::Variant::Secondary, emptyRoot);
+    auto *buttons = new QHBoxLayout;
+    buttons->setSpacing(8);
+    buttons->addStretch(1);
+    buttons->addWidget(emptyPrimary);
+    buttons->addWidget(emptySecondary);
+    buttons->addStretch(1);
+    layout->addWidget(emptyGlyph);
+    layout->addWidget(emptyTitle, 0, Qt::AlignHCenter);
+    layout->addWidget(emptyBody, 0, Qt::AlignHCenter);
+    layout->addWidget(emptyBusy, 0, Qt::AlignHCenter);
+    layout->addLayout(buttons);
+    layout->addStretch(3);
+
+    connect(emptyPrimary, &FupButton::clicked, this, [this]() {
+        switch (lastState) {
+        case MainState::Tools:
+        case MainState::ToolsFix: openToolsCheck(); break;
+        case MainState::NoDevice: openSetupPhone(); break;
+        case MainState::Unauthorized: loadDevices(); break;
+        case MainState::NoApps: refreshAppList(); break;
+        case MainState::NoResults: searchEdit->clear(); applyFilter(); searchEdit->setFocus(); break;
+        default: break;
+        }
+    });
+    connect(emptySecondary, &FupButton::clicked, this, [this]() {
+        if (lastState == MainState::NoDevice)
+            loadDevices();
+        else if (lastState == MainState::NoApps)
+            openSetupPhone();
+    });
+}
+
+void MainWindow::updateWindowTitle()
+{
+    // The selected device's name, or the product name when no device is open.
+    const QString name = boundDeviceId.isEmpty() ? QString() : deviceDisplayName(boundDeviceId).trimmed();
+    const QString title = name.isEmpty() ? QStringLiteral("FUP") : name;
+    if (windowTitle() != title)
+        setWindowTitle(title);
+}
+
+void MainWindow::applyMacInset()
+{
+#ifdef Q_OS_MACOS
+    if (!macChromeReady || sidebarLayout == nullptr || detailPaneLayout == nullptr)
+        return;
+    // Height of title bar + toolbar over the full-size content view; 52 pt is the unified
+    // toolbar of macOS 11 and later when the system cannot say yet.
+    int inset = mac_effects::titleBarInset(this);
+    if (inset <= 0)
+        inset = 52;
+    if (inset == macTitleInset)
+        return;
+    macTitleInset = inset;
+    sidebarLayout->setContentsMargins(0, 14 + inset, 1, 8);
+    detailPaneLayout->setContentsMargins(0, inset, 0, 0);
+#endif
+}
+
+void MainWindow::registerMacMenus()
+{
+#ifdef Q_OS_MACOS
+    if (macWindowMenu == nullptr)
+        return;
+    QString windowTitleText = macWindowMenu->title();
+    QString helpTitleText = ui->menuHelp->title();
+    mac_effects::registerSystemMenus(windowTitleText.remove(QLatin1Char('&')),
+                                     helpTitleText.remove(QLatin1Char('&')));
+#endif
+}
+
+QList<mac_effects::ToolbarItem> MainWindow::macToolbarItems() const
+{
+    QList<mac_effects::ToolbarItem> items;
+#ifdef Q_OS_MACOS
+    // Global actions on the left, the actions of the selected device grouped on the right.
+    // Symbols are SF Symbols (template images); fallback images cover macOS before 11.
+    const auto button = [&items](const QString &id, QAction *action, const QString &symbol,
+                                       const QString &checkedSymbol) {
+        mac_effects::ToolbarItem item;
+        item.id = id;
+        item.label = QString(action->text()).remove(QLatin1Char('&')).remove(QStringLiteral("..."));
+        item.toolTip = action->toolTip().isEmpty() ? item.label : action->toolTip();
+        item.symbol = symbol;
+        item.checkedSymbol = checkedSymbol;
+        item.checkable = action->isCheckable();
+        item.checked = action->isChecked();
+        item.enabled = action->isEnabled();
+        QImage image = action->icon().pixmap(QSize(36, 36)).toImage();
+        image.setDevicePixelRatio(image.width() >= 36 ? 2.0 : 1.0);  // 18 pt at 2x
+        item.fallback = image;
+        items.append(item);
+    };
+    const auto space = [&items](mac_effects::ToolbarItem::Kind kind) {
+        mac_effects::ToolbarItem item;
+        item.kind = kind;
+        items.append(item);
+    };
+    using Kind = mac_effects::ToolbarItem::Kind;
+    button(QStringLiteral("reload"), ui->actionReload_list, QStringLiteral("arrow.clockwise"), QString());
+    space(Kind::FlexibleSpace);
+    button(QStringLiteral("cast_main"), ui->actionCast_main_screen, QStringLiteral("iphone"), QString());
+    button(QStringLiteral("cast_virtual"), ui->actionCast_virtual_desktop_size_screen,
+           QStringLiteral("display"), QString());
+    button(QStringLiteral("sound"), ui->actionSound, QStringLiteral("speaker.slash"),
+           QStringLiteral("speaker.wave.2"));
+    // Notifications: warning symbol while the phone has not granted notification access.
+    Device *dev = const_cast<MainWindow *>(this)->currentDevice();
+    if (dev != nullptr && !dev->allowedAccessNotif()) {
+        button(QStringLiteral("notifications"), ui->actionNotifications,
+               QStringLiteral("exclamationmark.triangle"), QStringLiteral("exclamationmark.triangle"));
+    } else {
+        button(QStringLiteral("notifications"), ui->actionNotifications, QStringLiteral("bell.slash"),
+               QStringLiteral("bell"));
+    }
+    space(Kind::Space);
+    button(QStringLiteral("home"), actionHome, QStringLiteral("square.grid.2x2"), QString());
+    button(QStringLiteral("device_settings"), ui->actionDevice_settings,
+           QStringLiteral("slider.horizontal.3"), QString());
+#endif
+    return items;
+}
+
+void MainWindow::setupMacChrome()
+{
+#ifdef Q_OS_MACOS
+    // Why an own NSToolbar and not QMacToolBar (QtMacExtras): QMacToolBarItem has no tooltip,
+    // no checked / enabled state, no accessibility text and no template (SF Symbol) images, and
+    // QtMacExtras is gone in Qt 6. NSToolbar through mac_effects keeps all of that native.
+    winId();  // create the native window now so the chrome is set before the first show
+    mac_effects::useUnifiedTitleBar(this, true);
+
+    macToolbarActions.insert(QStringLiteral("reload"), ui->actionReload_list);
+    macToolbarActions.insert(QStringLiteral("cast_main"), ui->actionCast_main_screen);
+    macToolbarActions.insert(QStringLiteral("cast_virtual"), ui->actionCast_virtual_desktop_size_screen);
+    macToolbarActions.insert(QStringLiteral("sound"), ui->actionSound);
+    macToolbarActions.insert(QStringLiteral("notifications"), ui->actionNotifications);
+    macToolbarActions.insert(QStringLiteral("home"), actionHome);
+    macToolbarActions.insert(QStringLiteral("device_settings"), ui->actionDevice_settings);
+
+    const bool installed = mac_effects::installToolbar(this, macToolbarItems(), [this](const QString &id) {
+        QAction *action = macToolbarActions.value(id);
+        if (action == nullptr)
+            return;
+        action->trigger();
+        syncMacToolbarItem(action);  // re-assert the real state after the click
+    });
+    if (!installed)
+        return;
+    // Any change of an action (checked, enabled, icon, text) refreshes its toolbar button.
+    for (QAction *action : qAsConst(macToolbarActions))
+        connect(action, &QAction::changed, this, [this, action]() { syncMacToolbarItem(action); });
+    macChromeReady = true;
+    applyMacInset();
+#endif
+}
+
+void MainWindow::syncMacToolbarItem(QAction *action)
+{
+#ifdef Q_OS_MACOS
+    if (!macChromeReady || action == nullptr)
+        return;
+    const QString id = macToolbarActions.key(action);
+    if (id.isEmpty())
+        return;
+    const QList<mac_effects::ToolbarItem> items = macToolbarItems();
+    for (const mac_effects::ToolbarItem &item : items) {
+        if (item.kind == mac_effects::ToolbarItem::Kind::Button && item.id == id) {
+            mac_effects::updateToolbarItem(this, item);
+            return;
+        }
+    }
+#else
+    Q_UNUSED(action);
+#endif
+}
+
+void MainWindow::refreshThemedIcons()
+{
+    const QColor fg = palette().color(QPalette::WindowText);
+    actionHome->setIcon(iconFromGlyph(gridGlyph, fg));
+    actionControlCenter->setIcon(iconFromGlyph(phoneGlyph, fg));
+    searchIconAction->setIcon(iconFromGlyph(searchGlyph, popup_style::secondaryText(palette())));
+    QPalette secondary = batteryLabel->palette();
+    secondary.setColor(QPalette::WindowText, popup_style::secondaryText(palette()));
+    batteryLabel->setPalette(secondary);
+    const bool dark = isDarkTheme();
+    ui->actionReload_list->setIcon(QIcon(dark ? ":/refresh-light" : ":/refresh"));
+    ui->actionSound->setIcon(QIcon(dark ? ":/imgs/audio-on-light" : ":/imgs/audio-on.svg"));
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (quitting) {
+        QMainWindow::closeEvent(event);
+        return;
+    }
+    // Closing the control center returns FUP to the notification area to keep syncing. The Dock
+    // icon belongs to the visible control center; minimizing keeps it.
+    event->ignore();
+    hide();
+    mac_effects::setDockVisible(false);
+}
+
+void MainWindow::showEvent(QShowEvent *event)
+{
+    if (!firstShowHandled) {
+        firstShowHandled = true;
+        if (width() < 1080 || height() < 700)
+            resize(qMax(width(), 1080), qMax(height(), 700));
+    }
+    QMainWindow::showEvent(event);
+    mac_effects::setDockVisible(true);
+    applyMacInset();
+    // The native menu bar is built lazily; register the Window / Help menus once it exists.
+    QTimer::singleShot(0, this, &MainWindow::registerMacMenus);
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange || event->type() == QEvent::ActivationChange) {
+        applyMacInset();
+        if (isActiveWindow())
+            registerMacMenus();
+    }
+    if (event->type() == QEvent::PaletteChange && actionHome != nullptr) {
+        refreshThemedIcons();
+        lastStateKey = -1;
+        scheduleStateRefresh();
+    }
+}
+
+void MainWindow::setBatteryLevel(int percent, bool charging)
+{
+    if (percent < 0 || percent > 100) {
+        batteryLabel->clear();
+        batteryLabel->setVisible(false);
+        return;
+    }
+    QString text;
+    if (charging)
+        text = tr("Battery %1% (charging)", "main.battery.charging").arg(percent);
+    else if (percent < 20)
+        text = tr("Battery %1% (low)", "main.battery.low").arg(percent);
+    else
+        text = tr("Battery %1%", "main.battery").arg(percent);
+    batteryLabel->setText(text);
+    batteryLabel->setAccessibleName(text);
+    batteryLabel->setVisible(true);
+}
+
+void MainWindow::setUnauthorizedDevices(int count)
+{
+    unauthorizedDevices = qMax(0, count);
+    scheduleStateRefresh();
+}
+
+void MainWindow::refreshToolsState()
+{
+    ToolsManager &tools = ToolsManager::instance();
+    const bool ready = tools.requiredToolsReady();
+    toolsMismatch = !ready && (tools.status(ToolsManager::Scrcpy).versionMismatch
+                               || tools.status(ToolsManager::ScrcpyServer).versionMismatch);
+    toolsReady = ready;
+    scheduleStateRefresh();
+}
+
+void MainWindow::restartAppsWait()
+{
+    appsWait.restart();
+    appsWaitTimer.start(kLoadingGraceMs + 200);
+}
+
+void MainWindow::refreshAppList()
+{
+    if (currentDevice() == nullptr)
+        return;
+    loadedLaunchersDeviceId.clear();
+    pendingLaunchersDeviceId = currentDevice()->id();
+    restartAppsWait();
+    appListRefreshPending = true;
+    showTrayInfo(tr("Refreshing app list...", "msg.apps.refreshing"));
+    requestAction(Defs::KEY_GET_LAUNCHERS);
+    scheduleStateRefresh();
+}
+
+void MainWindow::scheduleStateRefresh()
+{
+    if (stateRefreshQueued)
+        return;
+    stateRefreshQueued = true;
+    QTimer::singleShot(0, this, &MainWindow::updateMainState);
+}
+
+void MainWindow::applyFilter()
+{
+    const QString query = searchEdit->text().trimmed();
+    for (int i = 0; i < appsLayout->count(); ++i) {
+        AppButton *button = appAt(appsLayout, i);
+        if (button == nullptr)
+            continue;
+        const bool match = query.isEmpty() || button->labelText().contains(query, Qt::CaseInsensitive);
+        if (match != button->filterMatch) {
+            button->filterMatch = match;
+            button->setVisible(match);
+        }
+    }
+    scheduleStateRefresh();
+}
+
+QList<AppButton *> MainWindow::visibleAppButtons() const
+{
+    QList<AppButton *> list;
+    for (int i = 0; i < appsLayout->count(); ++i) {
+        AppButton *button = appAt(appsLayout, i);
+        if (button != nullptr && button->filterMatch)
+            list.append(button);
+    }
+    return list;
+}
+
+void MainWindow::updateMainState()
+{
+    stateRefreshQueued = false;
+    updateWindowTitle();
+    Device *dev = currentDevice();
+    const QString query = searchEdit->text().trimmed();
+    const int total = appsLayout->count();
+    const QList<AppButton *> visible = visibleAppButtons();
+    const int shown = visible.size();
+
+    MainState state;
+    if (!toolsReady)
+        state = toolsMismatch ? MainState::ToolsFix : MainState::Tools;
+    else if (dev == nullptr)
+        state = unauthorizedDevices > 0 ? MainState::Unauthorized : MainState::NoDevice;
+    else if (dev->status() == QLatin1String("offline"))
+        state = MainState::Offline;
+    else if (total == 0)
+        state = (loadedLaunchersDeviceId == dev->id()) ? MainState::NoApps
+                                                       : MainState::Loading;
+    else if (!query.isEmpty() && shown == 0)
+        state = MainState::NoResults;
+    else
+        state = MainState::Grid;
+
+    // The status strip lives hidden: the device header carries the connection state now.
+    searchEdit->setVisible(state == MainState::Grid || state == MainState::NoResults);
+    actionHome->setEnabled(dev != nullptr);
+    // Everything that talks to a phone is disabled, with the reason as tooltip, while none is selected.
+    const QString offlineTip = tr("Connect the device to use this", "cc.tip.offline");
+    struct DeviceAction { QAction *action; QString tip; };
+    const DeviceAction deviceActions[] = {
+        {actionHome, tr("Open Home", "home.open.tip")},
+        {ui->actionDevice_settings, tr("Settings of this device", "act.device_settings.tip")},
+        {ui->actionCast_main_screen, tr("Cast device main screen", "act.cast_main.tip")},
+        {ui->actionCast_virtual_desktop_size_screen, tr("Cast virtual screen desktop size", "act.cast_virtual.tip")},
+        {ui->actionSound, ui->actionSound->isChecked() ? tr("Stop casting audio", "act.sound.stop.tip")
+                                                       : tr("Cast audio", "act.sound.tip")},
+        {ui->actionNotifications, dev != nullptr && !dev->allowedAccessNotif()
+                                      ? tr("Notifications (the phone has not granted access)", "act.notifications.warn.tip")
+                                      : tr("Notifications", "act.notifications")},
+        {ui->actionClear_cache, tr("Clear cache", "act.clear_cache")},
+    };
+    for (const DeviceAction &entry : deviceActions) {
+        entry.action->setEnabled(dev != nullptr);
+        // Toolbar buttons are icon-only: show the shortcut in the tooltip when the action has one.
+        QString tip = entry.tip;
+        if (!entry.action->shortcut().isEmpty())
+            tip += QStringLiteral(" (%1)").arg(entry.action->shortcut().toString(QKeySequence::NativeText));
+        entry.action->setToolTip(dev != nullptr ? tip : tip + QStringLiteral(" - ") + offlineTip);
+    }
+
+    if (total > 0)
+        footerCount->setText(query.isEmpty() ? tr("%n app(s)", "main.status.apps", total)
+                                             : tr("%1 of %2 apps", "main.status.filtered").arg(shown).arg(total));
+    else
+        footerCount->clear();
+
+    if (!currentApp || !currentApp->filterMatch)
+        setCurrentAppButton(visible.isEmpty() ? nullptr : visible.first(), false);
+
+    lastState = state;
+    if (state == MainState::Grid) {
+        pages->setCurrentIndex(0);
+    } else {
+        applyEmptyState(state, query);
+        pages->setCurrentIndex(1);
+    }
+    lastStateKey = static_cast<int>(state);
+}
+
+void MainWindow::applyEmptyState(MainState state, const QString &query)
+{
+    QString title;
+    QString body;
+    QString primary;
+    QString secondary;
+    int glyph = 0;  // 0 alert, 1 phone, 2 search, -1 none
+    bool busy = false;
+    switch (state) {
+    case MainState::Tools:
+        title = tr("Tools are missing", "empty.tools.title");
+        body = tr("FUP needs adb and scrcpy to talk to the phone and open its apps.", "empty.tools.body");
+        primary = tr("Install tools...", "empty.tools.btn");
+        break;
+    case MainState::ToolsFix:
+        title = tr("The tools need an update", "empty.tools.fix.title");
+        body = tr("One of the tools is not compatible with the others. Update it to open apps again.",
+                  "empty.tools.fix.body");
+        primary = tr("Install tools...", "empty.tools.btn");
+        break;
+    case MainState::NoDevice:
+        glyph = 1;
+        title = tr("Connect your phone", "empty.nodevice.title");
+        body = tr("Connect it with a USB cable, unlock the screen and accept USB debugging. If this is your first time, the guide explains it step by step.",
+                  "empty.nodevice.body");
+        primary = tr("Set up phone...", "empty.btn.setup_phone");
+        secondary = tr("Check again", "empty.btn.rescan");
+        break;
+    case MainState::Unauthorized:
+        title = tr("Allow this computer on the phone", "empty.unauth.title");
+        body = tr("Look at the phone screen and accept \u00abAllow USB debugging?\u00bb.", "empty.unauth.body");
+        primary = tr("Check again", "empty.btn.rescan");
+        break;
+    case MainState::Offline:
+        title = tr("Phone offline", "empty.offline.title");
+        body = tr("Reconnect the cable or unlock the phone.", "empty.offline.body");
+        break;
+    case MainState::Loading:
+        glyph = -1;
+        busy = true;
+        title = tr("Loading apps...", "empty.loading.title");
+        body = tr("One moment, the phone is sending its list.", "empty.loading.body");
+        break;
+    case MainState::NoApps:
+        title = tr("No apps yet", "empty.noapps.title");
+        body = tr("The phone has not sent its list. Check that the FUP app is installed and paired.",
+                  "empty.noapps.body");
+        primary = tr("Refresh list", "empty.btn.refresh");
+        secondary = tr("Set up phone...", "empty.btn.setup_phone");
+        break;
+    case MainState::NoResults: {
+        glyph = 2;
+        const QString shown = query.size() > 40 ? query.left(39) + QChar(0x2026) : query;
+        title = tr("No results for \u00ab%1\u00bb", "empty.search.title").arg(shown);
+        body = tr("Try another name.", "empty.search.body");
+        primary = tr("Clear search", "empty.search.btn");
+        break;
+    }
+    case MainState::Grid:
+        return;
+    }
+
+    const qreal dpr = devicePixelRatioF();
+    const QColor muted = popup_style::secondaryText(palette());
+    emptyGlyph->setVisible(glyph >= 0);
+    if (glyph == 2)
+        emptyGlyph->setPixmap(searchGlyph(muted, 32, dpr));
+    else if (glyph >= 0)
+        emptyGlyph->setPixmap(popup_style::glyph(glyph == 1 ? popup_style::Glyph::Phone : popup_style::Glyph::Alert,
+                                                 muted, 32, dpr));
+    emptyTitle->setText(title);
+    emptyBody->setText(body);
+    // Fixed-width wrapped labels need their height set by hand.
+    emptyTitle->setMinimumHeight(emptyTitle->heightForWidth(emptyTitle->width()));
+    emptyBody->setMinimumHeight(emptyBody->heightForWidth(emptyBody->width()));
+    QPalette bodyPalette = emptyBody->palette();
+    bodyPalette.setColor(QPalette::WindowText, muted);
+    emptyBody->setPalette(bodyPalette);
+    emptyBusy->setVisible(busy);
+    emptyPrimary->setVisible(!primary.isEmpty());
+    emptyPrimary->setText(primary);
+    emptySecondary->setVisible(!secondary.isEmpty());
+    emptySecondary->setText(secondary);
+
+    if (emptyRoot->accessibleName() != title) {
+        emptyRoot->setAccessibleName(title);
+        // Announce the new state to screen readers.
+        QAccessibleEvent announce(emptyRoot, QAccessible::NameChanged);
+        QAccessible::updateAccessibility(&announce);
+    }
+}
+
+void MainWindow::focusSearch()
+{
+    if (!searchEdit->isVisible())
+        return;
+    searchEdit->setFocus(Qt::ShortcutFocusReason);
+    searchEdit->selectAll();
+}
+
+// Roving focus: only the current button of the grid is a tab stop.
+void MainWindow::setCurrentAppButton(AppButton *button, bool takeFocus)
+{
+    if (currentApp && currentApp != button)
+        currentApp->setFocusPolicy(Qt::NoFocus);
+    currentApp = button;
+    if (button == nullptr)
+        return;
+    button->setFocusPolicy(Qt::StrongFocus);
+    QWidget::setTabOrder(searchEdit, button);
+    if (takeFocus) {
+        button->setFocus(Qt::OtherFocusReason);
+        ui->scrollArea->ensureWidgetVisible(button, 0, kCellGap);
+    }
+}
+
+void MainWindow::moveAppFocus(AppButton *from, int key)
+{
+    const QList<AppButton *> list = visibleAppButtons();
+    if (list.isEmpty())
+        return;
+    const int index = list.indexOf(from);
+    AppButton *target = nullptr;
+    switch (key) {
+    case Qt::Key_Home: target = list.first(); break;
+    case Qt::Key_End: target = list.last(); break;
+    case Qt::Key_Left: target = index > 0 ? list.at(index - 1) : nullptr; break;
+    case Qt::Key_Right: target = (index >= 0 && index + 1 < list.size()) ? list.at(index + 1) : nullptr; break;
+    case Qt::Key_Up:
+    case Qt::Key_Down: {
+        if (index < 0)
+            break;
+        // Rows are the distinct y values; pick the closest center in the neighbouring row.
+        QList<int> rows;
+        for (AppButton *b : list)
+            if (!rows.contains(b->y()))
+                rows.append(b->y());
+        std::sort(rows.begin(), rows.end());
+        const int rowIndex = rows.indexOf(from->y()) + (key == Qt::Key_Down ? 1 : -1);
+        if (rowIndex < 0 || rowIndex >= rows.size())
+            break;
+        const int centerX = from->geometry().center().x();
+        int best = INT_MAX;
+        for (AppButton *b : list) {
+            if (b->y() != rows.at(rowIndex))
+                continue;
+            const int distance = qAbs(b->geometry().center().x() - centerX);
+            if (distance < best) {
+                best = distance;
+                target = b;
+            }
+        }
+        break;
+    }
+    default: break;
+    }
+    if (target != nullptr)
+        setCurrentAppButton(target, true);
+}
+
+bool MainWindow::handleAppKey(AppButton *button, QKeyEvent *event)
+{
+    const QString pkgId = button->property(Defs::KEY_GET_PACKAGES.toUtf8()).toString();
+    const QString label = button->property(Defs::KEY_GET_LABEL.toUtf8()).toString();
+    const QString deviceId = button->property("deviceId").toString();
+    const Qt::KeyboardModifiers mods = event->modifiers() & ~Qt::KeypadModifier;
+    switch (event->key()) {
+    case Qt::Key_Left: case Qt::Key_Right: case Qt::Key_Up: case Qt::Key_Down:
+    case Qt::Key_Home: case Qt::Key_End:
+        if (mods != Qt::NoModifier)
+            return false;
+        moveAppFocus(button, event->key());
+        return true;
+    case Qt::Key_Return: case Qt::Key_Enter:
+        launchApp(deviceId, pkgId, label, mods == Qt::ShiftModifier);
+        return true;
+    case Qt::Key_Menu:
+        showAppContextMenu(button, button->mapToGlobal(button->rect().center()));
+        return true;
+    case Qt::Key_F10:
+        if (mods == Qt::ShiftModifier) {
+            showAppContextMenu(button, button->mapToGlobal(button->rect().center()));
+            return true;
+        }
+        return false;
+    default:
+        break;
+    }
+    if (event->matches(QKeySequence::Copy)) {
+        copyAppLink(deviceId, pkgId);
+        return true;
+    }
+    // Typing a letter jumps to the search field and starts the search.
+    if ((mods == Qt::NoModifier || mods == Qt::ShiftModifier) && !event->text().isEmpty()
+        && event->text().at(0).isPrint() && !event->text().at(0).isSpace() && searchEdit->isVisible()) {
+        searchEdit->setFocus(Qt::OtherFocusReason);
+        searchEdit->insert(event->text());
+        return true;
+    }
+    return false;
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::KeyPress) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (watched == searchEdit) {
+            if (key->key() == Qt::Key_Down && key->modifiers() == Qt::NoModifier) {
+                const QList<AppButton *> list = visibleAppButtons();
+                if (!list.isEmpty()) {
+                    setCurrentAppButton(currentApp ? currentApp.data() : list.first(), true);
+                    return true;
+                }
+            }
+        } else if (AppButton *button = dynamic_cast<AppButton *>(watched)) {
+            if (handleAppKey(button, key))
+                return true;
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::keyPressEvent(QKeyEvent *event)
+{
+    if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier) {
+        if (!searchEdit->text().isEmpty()) {
+            searchEdit->clear();
+            applyFilter();
+            searchEdit->setFocus();
+        } else if (dynamic_cast<AppButton *>(focusWidget()) != nullptr && searchEdit->isVisible()) {
+            searchEdit->setFocus();
+        } else {
+            close();  // to the tray; the app keeps running
+        }
+        event->accept();
+        return;
+    }
+    QMainWindow::keyPressEvent(event);
+}

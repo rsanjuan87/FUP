@@ -2,7 +2,8 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
-    <color name="primary">#FFAC63</color>
-    <color name="secondary">#FFD969</color>
-    <color name="tertiary">#FF7E55</color>
+    <color name="primary">#1A7F48</color>
+    <color name="secondary">#4C6358</color>
+    <color name="tertiary">#2FD27F</color>
+    <color name="fup_window_background">#F6F6F8</color>
 </resources>
