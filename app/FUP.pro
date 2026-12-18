@@ -63,6 +63,8 @@ SOURCES += \
     native_launcher_format.cpp \
     native_launcher_writer.cpp \
     notification_skin.cpp \
+    apk_installer.cpp \
+    device_picker.cpp \
     notificationhelper.cpp \
     otp_detector.cpp \
     otp_rules_updater.cpp \
@@ -112,6 +114,8 @@ HEADERS += \
     brand_logos.h \
     mac_notifications.h \
     notification_skin.h \
+    apk_installer.h \
+    device_picker.h \
     mac_notifier_apps.h \
     mac_icns.h \
     call_permission_dialog.h \

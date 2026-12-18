@@ -34,6 +34,10 @@ public:
     static bool isNotifyUrl(const QUrl &url);
     // Message a second launch sends to the running instance: "show the main window".
     static QByteArray showMessage() { return QByteArrayLiteral("show"); }
+    // Message that asks the running instance to install files: "install\n<path>\n<path>...".
+    static QByteArray installMessage(const QStringList &paths);
+    // Existing .apk / .aab paths among command line arguments (relative ones are made absolute).
+    static QStringList installPaths(const QStringList &arguments);
 
     /// Asked before FUP quits through the OS (Cmd+Q, Dock); return false to cancel the quit.
     std::function<bool()> quitGuard;
@@ -49,6 +53,8 @@ signals:
     void homeRequested(QString deviceId);
     // A second launch asked the running instance to show its main window.
     void showRequested();
+    // Files to install on a phone (right-click menu of the file manager, "Open with", command line).
+    void installRequested(QStringList paths);
     // fup://notify arrived: read the responses of the notifier apps.
     void notifierResponses();
 

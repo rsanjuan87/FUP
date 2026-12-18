@@ -119,6 +119,22 @@ QWidget *ConfigDialog::buildGeneralPage(){
         page->addWidget(startup);
     }
 
+    // Install .apk / .aab files from the file manager (right-click) or the command line.
+    auto *install = new QGroupBox(tr("Install apps (.apk and .aab)", "settings.group.install"), widget);
+    auto *installForm = new QFormLayout(install);
+    pickerModeCombo = new QComboBox(install);
+    pickerModeCombo->addItem(tr("List", "settings.install.mode.list"), "list");
+    pickerModeCombo->addItem(tr("Icons", "settings.install.mode.icons"), "icons");
+    selectData(pickerModeCombo, config->uiSetting("install/pickerMode", "list").toString());
+    installForm->addRow(tr("Phone menu", "settings.install.mode"), pickerModeCombo);
+    singleDeviceCombo = new QComboBox(install);
+    singleDeviceCombo->addItem(tr("Install right away", "settings.install.single.install"), "install");
+    singleDeviceCombo->addItem(tr("Ask first", "settings.install.single.ask"), "ask");
+    selectData(singleDeviceCombo, config->uiSetting("install/singleDevice", "install").toString());
+    installForm->addRow(tr("With one phone connected", "settings.install.single"), singleDeviceCombo);
+    installForm->addRow(hint(tr("With several phones, a menu asks which one to install on.", "settings.install.hint"), install));
+    page->addWidget(install);
+
     auto *phones = new QGroupBox(tr("Phones", "settings.group.phones"), widget);
     auto *phonesLayout = new QVBoxLayout(phones);
     wifiLinkCheck = new QCheckBox(tr("Keep phones connected over Wi-Fi after USB or adb disconnects", "wifi.autolink"), phones);
@@ -488,6 +504,8 @@ void ConfigDialog::accept(){
             }
         }
     }
+    config->setUiSetting("install/pickerMode", pickerModeCombo->currentData().toString());
+    config->setUiSetting("install/singleDevice", singleDeviceCombo->currentData().toString());
     config->setUiSetting("wifi/autoLink", wifiLinkCheck->isChecked());
     config->setCheckUpdates(updatesCheck->isChecked());
     // Notifications
