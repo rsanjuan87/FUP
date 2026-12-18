@@ -64,6 +64,7 @@ SOURCES += \
     native_launcher_writer.cpp \
     notification_skin.cpp \
     apk_installer.cpp \
+    file_integration.cpp \
     device_picker.cpp \
     notificationhelper.cpp \
     otp_detector.cpp \
@@ -115,6 +116,7 @@ HEADERS += \
     mac_notifications.h \
     notification_skin.h \
     apk_installer.h \
+    file_integration.h \
     device_picker.h \
     mac_notifier_apps.h \
     mac_icns.h \
@@ -176,7 +178,7 @@ macx {
     # qmake builds the bundle id as prefix + target: org.santech.FUP
     QMAKE_TARGET_BUNDLE_PREFIX = org.santech
     OBJECTIVE_SOURCES += mac_effects.mm mac_notifications.mm
-    LIBS += -framework AppKit -framework UserNotifications
+    LIBS += -framework AppKit -framework UserNotifications -framework CoreServices
 
     # Notifier helper (mac_notifier/fup_notifier.m): a tiny separate executable (no Qt) that FUP
     # copies into one bundle per phone app, so each banner wears that app's icon. It ships in

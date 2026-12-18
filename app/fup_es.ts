@@ -798,6 +798,21 @@ Use it only if you need a sharper picture in big windows.</source>
         <comment>settings.install.hint</comment>
         <translation>Con varios teléfonos, un menú pregunta en cuál instalar.</translation>
     </message>
+    <message>
+        <source>Add "Install on Android with FUP" to the right-click menu of .apk and .aab files</source>
+        <comment>settings.install.file_menu</comment>
+        <translation>Añadir «Install on Android with FUP» al menú de clic derecho de los archivos .apk y .aab</translation>
+    </message>
+    <message>
+        <source>Adds an entry to the file manager's own menu (Finder, Explorer, GNOME Files, Dolphin, Nemo). Nothing needs administrator rights.</source>
+        <comment>settings.install.file_menu.tip</comment>
+        <translation>Añade una entrada al menú propio del explorador de archivos (Finder, Explorador, Archivos de GNOME, Dolphin, Nemo). Nada requiere permisos de administrador.</translation>
+    </message>
+    <message>
+        <source>Could not change the right-click menu entries of your file manager.</source>
+        <comment>settings.install.file_menu.failed</comment>
+        <translation>No se pudieron cambiar las entradas del menú de clic derecho de tu explorador de archivos.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>

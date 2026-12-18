@@ -1,5 +1,6 @@
 #include "configdialog.h"
 #include "qautostart.h"
+#include "file_integration.h"
 #include "onboarding_dialog.h"
 #include "tools_manager.h"
 #include "mac_effects.h"
@@ -132,6 +133,15 @@ QWidget *ConfigDialog::buildGeneralPage(){
     singleDeviceCombo->addItem(tr("Ask first", "settings.install.single.ask"), "ask");
     selectData(singleDeviceCombo, config->uiSetting("install/singleDevice", "install").toString());
     installForm->addRow(tr("With one phone connected", "settings.install.single"), singleDeviceCombo);
+    if (FileIntegration::isSupported()) {
+        fileMenuCheck = new QCheckBox(tr("Add \"Install on Android with FUP\" to the right-click menu of .apk and .aab files",
+                                         "settings.install.file_menu"), install);
+        fileMenuCheck->setToolTip(tr("Adds an entry to the file manager's own menu (Finder, Explorer, GNOME Files, Dolphin, Nemo). Nothing needs administrator rights.",
+                                     "settings.install.file_menu.tip"));
+        fileMenuWas = FileIntegration().isInstalled();
+        fileMenuCheck->setChecked(fileMenuWas);
+        installForm->addRow(QString(), fileMenuCheck);
+    }
     installForm->addRow(hint(tr("With several phones, a menu asks which one to install on.", "settings.install.hint"), install));
     page->addWidget(install);
 
@@ -501,6 +511,17 @@ void ConfigDialog::accept(){
                 QMessageBox::warning(this, tr("Settings", "settings.title"),
                                      tr("Could not change the start-up entry of FUP. Check that you can write to your login items.",
                                         "settings.autostart.failed"));
+            }
+        }
+    }
+    if (fileMenuCheck != nullptr) {
+        const bool enable = fileMenuCheck->isChecked();
+        // Written again while it is on, so the entries follow the app if it was moved.
+        if (enable || fileMenuWas) {
+            if (!FileIntegration().setInstalled(enable)) {
+                QMessageBox::warning(this, tr("Settings", "settings.title"),
+                                     tr("Could not change the right-click menu entries of your file manager.",
+                                        "settings.install.file_menu.failed"));
             }
         }
     }
