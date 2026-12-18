@@ -47,7 +47,17 @@ object DebugTools {
             .setContentText("Debug notification with actions #$id")
             .setSmallIcon(R.drawable.ic_stat_fup)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(false)
+            .setAutoCancel(true)
+            // The tap action (QA of notification_open): opens the app with a marker extra.
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    appContext, id,
+                    Intent(appContext, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra("fup_test_deeplink", id),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
             .addAction(markReadAction(appContext, id))
             .addAction(replyAction(appContext, id))
             .build()

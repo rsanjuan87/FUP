@@ -56,6 +56,8 @@ public:
 signals:
     void actionRequested(const QString &identity, int index, const QString &reply);
     void dismissRequested(const QString &identity);
+    /// The card itself (not one of its buttons) was clicked: open the phone app of the notification.
+    void openRequested(const QString &identity);
     void closed(const QString &identity);
     void sizeChanged();
 
@@ -64,6 +66,8 @@ protected:
     void enterEvent(QEvent *event) override;
     void leaveEvent(QEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
     void changeEvent(QEvent *event) override;
     void focusInEvent(QFocusEvent *event) override;
 
@@ -71,6 +75,7 @@ private slots:
     void tick();
 
 private:
+    bool pressedOnCard = false;
     void rebuildActions();
     void applyEntry(const NotificationHelper::Entry &entry, const QPixmap &icon);
     void openReply(int actionIndex);
@@ -170,8 +175,13 @@ public:
     int visibleCount() const { return cards.size(); }
     int queuedCount() const { return queue.size(); }
 
+signals:
+    /// A card was clicked: open that phone app (and what the notification opens).
+    void openRequested(QString deviceId, QString pkgId, QString key);
+
 private slots:
     void onCardClosed(const QString &identity);
+    void sendOpen(const QString &identity);
 
 private:
     struct Queued {

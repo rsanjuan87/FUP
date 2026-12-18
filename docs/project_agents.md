@@ -232,7 +232,7 @@ You are a communication protocol specialist for the FUP project. You own the con
 #### v2 summary
 - Pairing: per-device 256-bit token (`X-FUP-Token`), delivered by the `pair` broadcast on every device connect (`--es action pair --es token <t> --ei contract 2`). `authMode` defaults to `warn` (key `pairing/authMode`, no UI); the sticky flag `pairing/<serial>/v2` closes the legacy window for a device after its first authenticated request.
 - WebSocket `ws://127.0.0.1:44334/v2/ws`: first message `hello` with the token within 5 s; `hello_ack` has `ok:true` only (failures are close codes 4400 bad request or timeout, 4401 unauthorized, 4404 unknown device, 4409 replaced, 4413 too big); no legacy window; one live socket per device.
-- Commands: `notification_action`, `dismiss`, `call_answer`, `call_reject`, `call_hangup`, answered by `result` (errors: `bad_request`, `not_found`, `stale`, `no_action`, `no_reply_input`, `not_dismissable`, `send_failed`, `permission_denied`, `unsupported`; desktop-side `not_connected`, `timeout`, `closed`). Events: `call_state`.
+- Commands: `notification_action`, `notification_open`, `dismiss`, `call_answer`, `call_reject`, `call_hangup`, answered by `result` (errors: `bad_request`, `not_found`, `stale`, `no_action`, `no_content_intent`, `no_reply_input`, `not_dismissable`, `send_failed`, `permission_denied`, `unsupported`; desktop-side `not_connected`, `timeout`, `closed`). Events: `call_state`.
 - After `pm grant` of the call permissions the phone needs a `connect` broadcast to register its call monitor.
 - Receivers ignore unknown fields, actions and message types.
 

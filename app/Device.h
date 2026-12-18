@@ -185,6 +185,12 @@ public:
     QString notificationAction(const QString &key, int index, const QString &reply = QString(),
                                qint64 postTime = 0, CommandCallback callback = nullptr);
     QString dismissNotification(const QString &key, CommandCallback callback = nullptr);
+    /// Fires what a tap on the notification opens on the phone (its content intent) on `displayId`
+    /// (0 = the main display). Used so the app opens on its scrcpy virtual display.
+    QString openNotification(const QString &key, int displayId, CommandCallback callback = nullptr);
+    /// Id of the virtual display of the running scrcpy window of `pkgId`; 0 when there is none
+    /// (or it is not known yet, see virtualDisplayReady).
+    int virtualDisplayId(const QString &pkgId) const;
     QString answerCall(const QString &callId, CommandCallback callback = nullptr);
     QString rejectCall(const QString &callId, CommandCallback callback = nullptr);
     QString hangupCall(const QString &callId, CommandCallback callback = nullptr);
@@ -317,6 +323,8 @@ signals:
     /// Forwarded from the notification parser (contract v1 and v2 payloads).
     void notificationPosted(const NotificationHelper::Entry &entry, bool isUpdate);
     void notificationRemoved(const QString &identity);
+    /// The scrcpy window of `pkgId` reported the id of its virtual display.
+    void virtualDisplayReady(QString pkgId, int displayId);
     /// The phone reported its capabilities (POST /hello).
     void helloReceived(int contract, QJsonObject capabilities);
     /// The WebSocket command channel opened or closed.

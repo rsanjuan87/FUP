@@ -82,7 +82,10 @@ public slots:
     void handleLaunchRequest(QString deviceId, QString pkgId);
     /// A notification was clicked: opens the phone app that raised it (its window on the desktop);
     /// when that app has no launcher, the device in the control center.
-    void openAppFromNotification(const QString &deviceId, const QString &pkgId);
+    /// `key` (raw phone key of the notification) also fires what a tap on it opens on the phone,
+    /// on the virtual display of that app.
+    void openAppFromNotification(const QString &deviceId, const QString &pkgId,
+                                 const QString &key = QString());
     /// fup://notify: reads what the notifier apps reported (macOS).
     void drainNotifierInbox();
     /// Before quitting: asks what to do with the scrcpy windows still open. False cancels the quit.
@@ -256,6 +259,11 @@ private:
     };
     QHash<QString, NativeEntry> nativeEntries;
     QString notificationAppLabel(Device *device, const QString &pkgId) const;
+    // Last notification shown as a tray message: QSystemTrayIcon::messageClicked does not say which.
+    QString lastTrayDevice, lastTrayPkg, lastTrayKey;
+    QElapsedTimer lastTrayAge;
+    static QString notificationKeyFrom(const QString &deviceId, const QString &identity);
+    void openNotificationContent(Device *device, const QString &pkgId, const QString &key);
     void deliverNative(Device *device, const NotificationHelper::Entry &entry);
     /// Copies a fresh, unambiguous OTP code when the effective setting allows it.
     void autoCopyOtp(Device *dev, const NotificationHelper::Entry &entry, bool isUpdate);

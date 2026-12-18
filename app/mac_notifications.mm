@@ -324,7 +324,7 @@ void MacNotifications::drainNotifierInbox()
     const QList<MacNotifierApps::Response> responses = d->apps->takeResponses();
     for (const MacNotifierApps::Response &r : responses) {
         if (r.kind == QLatin1String("tap"))
-            emit appActivated(r.deviceId, r.pkgId);
+            emit appActivated(r.deviceId, r.pkgId, r.identity);
         else if (r.kind == QLatin1String("dismiss"))
             emit dismissed(r.identity);
         else if (r.kind == QLatin1String("act"))

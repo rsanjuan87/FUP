@@ -819,6 +819,7 @@ void Device::startExitWatcher(QProcess *scrcpy, const QString &pkgId, const QStr
         return;
     scrcpy->setProperty("vdWatcherStarted", true);
     scrcpy->setProperty("vdDisplayId", displayId);
+    emit virtualDisplayReady(pkgId, displayId);
     VirtualDisplayWatcher *watcher =
         new VirtualDisplayWatcher(config->adbPath(), adbSerial(), pkgId, displayId, scrcpy);
     QPointer<QProcess> guard = scrcpy;
@@ -1734,6 +1735,28 @@ QString Device::notificationAction(const QString &key, int index, const QString 
     if (postTime > 0)
         fields.insert("postTime", static_cast<double>(postTime));
     return sendCommand("notification_action", fields, callback);
+}
+
+QString Device::openNotification(const QString &key, int displayId, CommandCallback callback)
+{
+    if (key.isEmpty() || key.size() > 1024 || displayId < 0 || displayId > 100000) {
+        CommandResult failure;
+        failure.error = QStringLiteral("bad_request");
+        deliverCommandFailure(failure, callback);
+        return QString();
+    }
+    QJsonObject fields;
+    fields.insert("key", key);
+    fields.insert("displayId", displayId);
+    return sendCommand("notification_open", fields, callback);
+}
+
+int Device::virtualDisplayId(const QString &pkgId) const
+{
+    const QProcess *p = scrcpyProcess.value(pkgId, nullptr);
+    if (p == nullptr || p->state() != QProcess::Running)
+        return 0;
+    return p->property("vdDisplayId").toInt();
 }
 
 QString Device::dismissNotification(const QString &key, CommandCallback callback)

@@ -54,7 +54,7 @@ signals:
     void dismissed(const QString &identity);
     void activated(const QString &identity);
     /// A notification of a notifier app was clicked: open that app of that phone.
-    void appActivated(const QString &deviceId, const QString &pkgId);
+    void appActivated(const QString &deviceId, const QString &pkgId, const QString &identity);
     /// The user denied permission (or it is unavailable): the caller should fall back.
     void deliveryFailed(const QString &identity);
     void permissionChanged(bool allowed);

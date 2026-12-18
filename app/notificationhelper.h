@@ -49,6 +49,7 @@ public:
         bool silent = false;
         bool popup = false; ///< Routed to the popup card (the tray message was not shown).
         bool native = false; ///< Routed to the macOS Notification Center (new or changed text).
+        bool tray = false;   ///< Shown as a tray message (a click on it cannot tell which one it was).
         QList<Action> actions;
         qint64 seq = 0;     ///< Insertion order, used to bound the memory.
     };

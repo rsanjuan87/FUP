@@ -766,6 +766,27 @@ void NotificationCard::moveTo(const QPoint &target)
     animation->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
+void NotificationCard::mousePressEvent(QMouseEvent *event)
+{
+    pressedOnCard = event->button() == Qt::LeftButton;
+    QWidget::mousePressEvent(event);
+}
+
+void NotificationCard::mouseReleaseEvent(QMouseEvent *event)
+{
+    // Buttons, the reply field and the close button take their own clicks; only a click on the
+    // card body gets here.
+    if (pressedOnCard && event->button() == Qt::LeftButton && rect().contains(event->pos()) && !closing) {
+        pressedOnCard = false;
+        emit openRequested(currentIdentity);
+        dismissAnimated();
+        event->accept();
+        return;
+    }
+    pressedOnCard = false;
+    QWidget::mouseReleaseEvent(event);
+}
+
 void NotificationCard::dismissAnimated()
 {
     if (closing)
@@ -926,6 +947,7 @@ void NotificationStack::createCard(Device *device, const NotificationHelper::Ent
     card->setOnline(device->commandChannelUp());
     connect(card, &NotificationCard::actionRequested, this, &NotificationStack::sendAction);
     connect(card, &NotificationCard::dismissRequested, this, &NotificationStack::sendDismiss);
+    connect(card, &NotificationCard::openRequested, this, &NotificationStack::sendOpen);
     connect(card, &NotificationCard::closed, this, &NotificationStack::onCardClosed);
     connect(card, &NotificationCard::sizeChanged, this, [this]() { relayout(); });
     cards.append({QPointer<Device>(device), card, entry});
@@ -1023,6 +1045,17 @@ void NotificationStack::sendAction(const QString &identity, int index, const QSt
                                          if (!card.isNull())
                                              card->showActionResult(result.ok, result.error);
                                      });
+        return;
+    }
+}
+
+void NotificationStack::sendOpen(const QString &identity)
+{
+    for (Visible &v : cards) {
+        if (v.entry.identity != identity)
+            continue;
+        if (!v.device.isNull())
+            emit openRequested(v.device->id(), v.entry.pkgId, v.entry.key);
         return;
     }
 }

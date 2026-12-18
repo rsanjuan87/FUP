@@ -552,6 +552,7 @@ Reply from the desktop on success:
 | `type` | Fields | Behavior |
 |--------|--------|----------|
 | `notification_action` | `key`, `index`, optional `reply`, optional `postTime` | Fire the `PendingIntent` of `Notification.actions[index]`. With `reply`, put the text into the first free-form `RemoteInput` of that action via `RemoteInput.addResultsToIntent` first. If `postTime` is present and differs from the active notification's, answer `stale`. |
+| `notification_open` | `key`, optional `displayId` (integer, default 0) | Fire `Notification.contentIntent` (what a tap on the notification opens: the chat, the order, the link). With `displayId` > 0 the intent is launched on that display (`ActivityOptions.setLaunchDisplayId`, Android 8+) so it opens inside the scrcpy window of that app; since Android 14 the background start is allowed explicitly. A notification that cancels itself when tapped (`FLAG_AUTO_CANCEL`, not ongoing) is cancelled after a successful send. Errors: `not_found`, `no_content_intent`, `unsupported`, `send_failed`. |
 | `dismiss` | `key` | `NotificationListenerService.cancelNotification(key)`. `not_dismissable` for ongoing or non-clearable notifications. |
 | `call_answer` | `callId` | `TelecomManager.acceptRingingCall()`, only while the call is `ringing` (Android 8+). |
 | `call_reject` | `callId` | `TelecomManager.endCall()` while `ringing` (Android 9+). |
