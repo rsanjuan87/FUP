@@ -568,6 +568,196 @@ Use it only if you need a sharper picture in big windows.</translation>
         <comment>ui.notifications.no_sound</comment>
         <translation>Allowed, sound is off in macOS settings.</translation>
     </message>
+    <message>
+        <source>Settings</source>
+        <comment>settings.title</comment>
+        <translation>Settings</translation>
+    </message>
+    <message>
+        <source>General</source>
+        <comment>settings.tab.general</comment>
+        <translation>General</translation>
+    </message>
+    <message>
+        <source>Notifications</source>
+        <comment>settings.tab.notifications</comment>
+        <translation>Notifications</translation>
+    </message>
+    <message>
+        <source>Windows</source>
+        <comment>settings.tab.windows</comment>
+        <translation>Windows</translation>
+    </message>
+    <message>
+        <source>Advanced</source>
+        <comment>settings.tab.advanced</comment>
+        <translation>Advanced</translation>
+    </message>
+    <message>
+        <source>Startup</source>
+        <comment>settings.group.startup</comment>
+        <translation>Startup</translation>
+    </message>
+    <message>
+        <source>Start FUP when I sign in to the computer</source>
+        <comment>settings.autostart</comment>
+        <translation>Start FUP when I sign in to the computer</translation>
+    </message>
+    <message>
+        <source>Start hidden in the system tray</source>
+        <comment>settings.autostart.hidden</comment>
+        <translation>Start hidden in the system tray</translation>
+    </message>
+    <message>
+        <source>FUP starts without opening its window. Open it from the tray icon (the menu bar on macOS). Needs a system tray.</source>
+        <comment>settings.autostart.hidden.tip</comment>
+        <translation>FUP starts without opening its window. Open it from the tray icon (the menu bar on macOS). Needs a system tray.</translation>
+    </message>
+    <message>
+        <source>Phones</source>
+        <comment>settings.group.phones</comment>
+        <translation>Phones</translation>
+    </message>
+    <message>
+        <source>Keep phones connected over Wi-Fi after USB or adb disconnects</source>
+        <comment>wifi.autolink</comment>
+        <translation>Keep phones connected over Wi-Fi after USB or adb disconnects</translation>
+    </message>
+    <message>
+        <source>When a phone connects over adb, FUP turns on the Wi-Fi link (this computer must be on the same network) and reconnects over Wi-Fi when adb is gone.</source>
+        <comment>wifi.autolink.tip</comment>
+        <translation>When a phone connects over adb, FUP turns on the Wi-Fi link (this computer must be on the same network) and reconnects over Wi-Fi when adb is gone.</translation>
+    </message>
+    <message>
+        <source>Tools</source>
+        <comment>settings.group.tools</comment>
+        <translation>Tools</translation>
+    </message>
+    <message>
+        <source>adb and scrcpy are downloaded and updated by FUP.</source>
+        <comment>settings.tools.hint</comment>
+        <translation>adb and scrcpy are downloaded and updated by FUP.</translation>
+    </message>
+    <message>
+        <source>Each phone can override most of these settings in the control center.</source>
+        <comment>settings.hint.per_device</comment>
+        <translation>Each phone can override most of these settings in the control center.</translation>
+    </message>
+    <message>
+        <source>Notifications</source>
+        <comment>settings.group.notifications</comment>
+        <translation>Notifications</translation>
+    </message>
+    <message>
+        <source>Popup cards</source>
+        <comment>settings.group.popups</comment>
+        <translation>Popup cards</translation>
+    </message>
+    <message>
+        <source>Appearance, position and motion apply to the popup style.</source>
+        <comment>settings.popups.hint</comment>
+        <translation>Appearance, position and motion apply to the popup style.</translation>
+    </message>
+    <message>
+        <source>One-time codes</source>
+        <comment>settings.group.codes</comment>
+        <translation>One-time codes</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <comment>settings.group.calls</comment>
+        <translation>Calls</translation>
+    </message>
+    <message>
+        <source>Phone apps</source>
+        <comment>settings.group.windows</comment>
+        <translation>Phone apps</translation>
+    </message>
+    <message>
+        <source>Coherence mode</source>
+        <comment>settings.coherence</comment>
+        <translation>Coherence mode</translation>
+    </message>
+    <message>
+        <source>Each phone app opens in its own window, on its own virtual display, instead of on the mirrored phone screen.</source>
+        <comment>settings.coherence.tip</comment>
+        <translation>Each phone app opens in its own window, on its own virtual display, instead of on the mirrored phone screen.</translation>
+    </message>
+    <message>
+        <source>Custom default window size</source>
+        <comment>settings.size</comment>
+        <translation>Custom default window size</translation>
+    </message>
+    <message>
+        <source> px</source>
+        <comment>settings.size.px</comment>
+        <translation> px</translation>
+    </message>
+    <message>
+        <source>Width</source>
+        <comment>settings.size.width</comment>
+        <translation>Width</translation>
+    </message>
+    <message>
+        <source>Height</source>
+        <comment>settings.size.height</comment>
+        <translation>Height</translation>
+    </message>
+    <message>
+        <source>Each phone can override these in the control center.</source>
+        <comment>settings.hint.per_device_short</comment>
+        <translation>Each phone can override these in the control center.</translation>
+    </message>
+    <message>
+        <source>...</source>
+        <comment>settings.browse</comment>
+        <translation>...</translation>
+    </message>
+    <message>
+        <source>Choose a file</source>
+        <comment>settings.browse.tip</comment>
+        <translation>Choose a file</translation>
+    </message>
+    <message>
+        <source>FUP manages adb and scrcpy by itself. Turn a path on only to use your own copy.</source>
+        <comment>settings.advanced.hint</comment>
+        <translation>FUP manages adb and scrcpy by itself. Turn a path on only to use your own copy.</translation>
+    </message>
+    <message>
+        <source>Custom adb path</source>
+        <comment>settings.path.adb</comment>
+        <translation>Custom adb path</translation>
+    </message>
+    <message>
+        <source>Select adb executable</source>
+        <comment>settings.path.adb.pick</comment>
+        <translation>Select adb executable</translation>
+    </message>
+    <message>
+        <source>Custom scrcpy path</source>
+        <comment>settings.path.scrcpy</comment>
+        <translation>Custom scrcpy path</translation>
+    </message>
+    <message>
+        <source>Select scrcpy executable</source>
+        <comment>settings.path.scrcpy.pick</comment>
+        <translation>Select scrcpy executable</translation>
+    </message>
+    <message>
+        <source>Custom scrcpy-server path</source>
+        <comment>settings.path.server</comment>
+        <translation>Custom scrcpy-server path</translation>
+    </message>
+    <message>
+        <source>Select scrcpy-server executable</source>
+        <comment>settings.path.server.pick</comment>
+        <translation>Select scrcpy-server executable</translation>
+    </message>
+    <message>
+        <source>Could not change the start-up entry of FUP. Check that you can write to your login items.</source>
+        <comment>settings.autostart.failed</comment>
+        <translation>Could not change the start-up entry of FUP. Check that you can write to your login items.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>

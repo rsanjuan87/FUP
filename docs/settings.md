@@ -1,0 +1,49 @@
+# Global settings
+
+`Settings...` (`ConfigDialog`, `app/configdialog.{h,cpp}`) holds what applies to every phone. A phone can
+override most of the window, video, notification and connection options in the control center, where each
+override list starts with "Same as global settings" (`docs/design_control_center.md`).
+
+The dialog is built in code (no `.ui` file), in four pages that go from what everybody touches to what almost
+nobody does. Nothing is stored until OK: the dialog edits its own copy of `Config` and Cancel drops it.
+
+| Page | Group | Setting | Key |
+| --- | --- | --- | --- |
+| General | Startup | Start FUP when I sign in to the computer | OS entry (see below) |
+| | | Start hidden in the system tray | `--background` in that entry |
+| | Phones | Keep phones connected over Wi-Fi after USB or adb disconnects | `wifi/autoLink` |
+| | Tools | Check tools... (opens the setup wizard), check for tool updates automatically | `checkUpdates` |
+| Notifications | Notifications | Notification style (popup or system), sound, macOS permission | `ui/notificationStyle`, `ui/notificationSound` |
+| | Popup cards | Appearance (skin), position, reduce motion | `ui/notificationSkin`, `ui/popupCorner`, `ui/reducedMotion` |
+| | One-time codes | Copy codes automatically, update detection rules online | `ui/otpAutoCopy`, `otp/remoteRules` |
+| | Calls | Listen (experimental) | `calls/listenExperimental` |
+| Windows | Phone apps | Coherence mode, video in windows | `coherenceMode`, `renderMode` |
+| | Default window size | Custom width x height (stored with a leading `!` while off) | `customScreenSize` |
+| Advanced | Tool paths | Custom adb, scrcpy and scrcpy-server (leading `!` = off) | `adbPath`, `scrcpyPath`, `scrcpyServerPath` |
+
+Rules the page follows:
+
+- Group boxes have a title, controls use sentence case, and every option that has a per-phone override says so
+  in a line at the bottom of its page.
+- A tool path is only written when it changed, so an untouched value keeps exactly what was stored.
+- Every text goes through `tr()` with an id, in `fup_en_US.ts` and `fup_es.ts`.
+
+## Start with the system
+
+`QAutostart` (`app/QAutostart`) writes the entry only on OK, and the entry is the source of truth (the checkboxes
+read it when the dialog opens). It runs the current executable and, when "hidden" is on, adds `--background`,
+which makes FUP start without opening the control center (`main.cpp`).
+
+| System | Entry |
+| --- | --- |
+| Windows | value `FUP` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, the path quoted |
+| macOS | LaunchAgent `~/Library/LaunchAgents/org.santech.fup.autostart.plist` (`RunAtLoad`, session type Aqua) |
+| Linux | XDG autostart `~/.config/autostart/org.santech.FUP.desktop` (GNOME, KDE, Xfce...); inside an AppImage the `APPIMAGE` path is used, because the mount changes on every run |
+
+The entry is rewritten on every OK while the option is on, so it follows the app when it moves. Hidden start
+needs a system tray (some GNOME setups have none; the window can still be opened by starting FUP again).
+
+## Checking the pages
+
+`FUP_SKIN_SNAPSHOT_DIR=<absolute dir> FUP.app/Contents/MacOS/FUP` also writes `settings_1.png` to
+`settings_4.png`, one per page (see `docs/notification_skins.md`).

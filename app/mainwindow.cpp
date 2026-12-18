@@ -1622,6 +1622,7 @@ void MainWindow::setupPopupUi()
     if (!snapshotDir.isEmpty() && QDir::isAbsolutePath(snapshotDir)) {
         QTimer::singleShot(1500, this, [snapshotDir]() {
             NotificationStack::snapshotSkins(snapshotDir);
+            ConfigDialog::snapshotPages(snapshotDir);
             qApp->quit();
         });
     }
