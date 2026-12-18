@@ -49,3 +49,26 @@ option is on, so they follow the app when it moves.
 macOS: the Quick Action files are valid property lists and the system lists the service; the install path was run
 end to end through a second launch. Windows and Linux entries are written by code that was not run on those
 systems.
+
+# Manage an app on the phone
+
+The context menu of an app icon (right-click in the control center grid and in the Home window) has four more
+entries, after "Copy fup:// link": **Force stop**, **Clear cache**, **Clear data...** and **Uninstall...**
+(`MainWindow::phoneAppAction`, `app/phone_app_actions.{h,cpp}`). They need a phone connected with adb; for a phone
+reached only over Wi-Fi they are off with a tooltip.
+
+| Entry | Command | Asks first |
+| --- | --- | --- |
+| Force stop | `adb shell am force-stop <package>` | no |
+| Clear cache | `adb shell pm clear --cache-only <package>` | no |
+| Clear data | `adb shell pm clear <package>` | yes (cannot be undone) |
+| Uninstall | `adb shell pm uninstall <package>` | yes |
+
+- The package id is validated (`PhoneAppActions::isValidPackage`) and passed as an argument, never built into a shell string.
+- The open window of the app (if any) is closed first, except for "Clear cache".
+- "Clear cache" needs Android 10 or newer, and some phones accept the command and never answer: after 20 seconds
+  the action stops and says the phone cannot clear the cache of a single app, pointing to "Clear data" or the
+  phone's own app settings. The other actions have a 60 second limit.
+- After an uninstall the app list is refreshed. Errors show in plain words (protected or system app, restricted
+  phone) with the raw `DELETE_FAILED_*` code kept in the log line `phone app action finished`.
+- `FUP_PHONE_ACTION="<device id>:<package>:<action>"` runs an action 25 seconds after start (development aid).

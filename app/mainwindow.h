@@ -23,6 +23,7 @@
 #include "mac_notifications.h"
 #include "WrapLayout.h"
 #include "apk_installer.h"
+#include "phone_app_actions.h"
 #include "config.h"
 #include "devicesmanager.h"
 #include "server.h"
@@ -85,6 +86,9 @@ public slots:
     /// (menu or icons, see Settings > General), or installs / asks at once when there is only one.
     /// Called from the right-click menu entries of the file manager and from the command line.
     void installFiles(const QStringList &paths);
+    /// Force stop, clear cache, clear data or uninstall an app of a connected phone ("force_stop",
+    /// "clear_cache", "clear_data", "uninstall"). The destructive ones ask first.
+    void phoneAppAction(const QString &deviceId, const QString &pkgId, const QString &action);
     /// A notification was clicked: opens the phone app that raised it (its window on the desktop);
     /// when that app has no launcher, the device in the control center.
     /// `key` (raw phone key of the notification) also fires what a tap on it opens on the phone,
@@ -412,6 +416,8 @@ private:
     // Install queue: one file at a time, so the phone's package installer is never flooded.
     struct InstallJob { QPointer<Device> device; QString file; };
     ApkInstaller *apkInstaller = nullptr;
+    PhoneAppActions *phoneActions = nullptr;
+    void runPhoneAppAction(Device *device, const QString &pkgId, const QString &label, PhoneAppActions::Action action);
     QList<InstallJob> installQueue;
     bool installRunning = false;
     QList<Device *> installTargets() const;

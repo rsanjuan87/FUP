@@ -1219,6 +1219,14 @@ void LaunchpadView::showContextMenu(LaunchpadAppView *view, const QPoint &pos)
         addLauncher = menu.addAction(tr("Add launcher", "launchpad.menu.add_launcher"));
     }
     QAction *copy = menu.addAction(tr("Copy link", "launchpad.menu.copy_link"));
+    // The app on the phone itself; the host checks that adb is there and asks before the destructive ones.
+    menu.addSeparator();
+    QAction *forceStop = menu.addAction(tr("Force stop", "launchpad.menu.force_stop"));
+    QAction *clearCache = menu.addAction(tr("Clear cache", "launchpad.menu.clear_cache"));
+    QAction *clearData = menu.addAction(tr("Clear data...", "launchpad.menu.clear_data"));
+    QAction *uninstall = menu.addAction(tr("Uninstall...", "launchpad.menu.uninstall"));
+    for (QAction *a : {forceStop, clearCache, clearData, uninstall})
+        a->setEnabled(m_online);
 
     m_menuOpen = true;
     QAction *chosen = menu.exec(view->viewport()->mapToGlobal(pos));
@@ -1239,6 +1247,14 @@ void LaunchpadView::showContextMenu(LaunchpadAppView *view, const QPoint &pos)
     } else if (chosen == copy) {
         QGuiApplication::clipboard()->setText(linkFor(m_deviceId, pkg));
         emit appContextAction(m_deviceId, pkg, QStringLiteral("copy_link"));
+    } else if (chosen == forceStop) {
+        emit appContextAction(m_deviceId, pkg, QStringLiteral("force_stop"));
+    } else if (chosen == clearCache) {
+        emit appContextAction(m_deviceId, pkg, QStringLiteral("clear_cache"));
+    } else if (chosen == clearData) {
+        emit appContextAction(m_deviceId, pkg, QStringLiteral("clear_data"));
+    } else if (chosen == uninstall) {
+        emit appContextAction(m_deviceId, pkg, QStringLiteral("uninstall"));
     }
 }
 

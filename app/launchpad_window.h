@@ -171,7 +171,8 @@ public slots:
 signals:
     /// An app was chosen (click, Enter, "Open"). The integration launches it.
     void appActivated(const QString &deviceId, const QString &pkgId, const QString &activity);
-    /// "add_launcher" or "copy_link" from the context menu. Pin/unpin is handled here.
+    /// "add_launcher", "copy_link", "force_stop", "clear_cache", "clear_data" or "uninstall" from the
+    /// context menu. Pin/unpin is handled here; the host does the rest.
     void appContextAction(const QString &deviceId, const QString &pkgId, const QString &action);
     void settingsRequested(const QString &deviceId);
     /// The user chose "Add/Remove desktop launcher"; the host adds or removes it.
