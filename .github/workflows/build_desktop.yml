@@ -5,8 +5,9 @@ name: Build desktop
 #
 #   macos-arm64    FUP-macos-arm64.zip / .dmg      (Developer ID signed when the secrets exist)
 #   macos-x64      FUP-macos-x64.zip / .dmg
-#   linux-x86_64   FUP-linux-x86_64.AppImage
-#   linux-aarch64  FUP-linux-aarch64.AppImage
+#   linux-x86_64   FUP-linux-x86_64.AppImage (Qt bundled), fup_<ver>_amd64.deb, fup-<ver>-1.x86_64.rpm
+#   linux-aarch64  FUP-linux-aarch64.AppImage, fup_<ver>_arm64.deb, fup-<ver>-1.aarch64.rpm
+#                  (deb and rpm list the system's Qt packages as dependencies instead of bundling Qt)
 #   windows-x64    FUP-windows-x64.zip
 #
 # Not built: Windows arm64 (Qt 5.15 has no Windows arm64 build; needs the Qt 6 port, see
@@ -117,7 +118,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qtbase5-dev qt5-qmake libqt5svg5-dev libqt5websockets5-dev \
-            qttools5-dev-tools qtbase5-private-dev libgl1-mesa-dev libxkbcommon-dev imagemagick curl file
+            qttools5-dev-tools qtbase5-private-dev libgl1-mesa-dev libxkbcommon-dev imagemagick curl file \
+            dpkg-dev rpm
 
       - name: Download the companion APK
         uses: actions/download-artifact@v8
@@ -125,13 +127,18 @@ jobs:
           name: ${{ inputs.apk-artifact }}
           path: apk
 
-      - name: Build the AppImage
+      - name: Build the AppImage, deb and rpm
         env:
           FUP_APK: ${{ github.workspace }}/apk/fup.apk
         run: tools/package_linux.sh "$RUNNER_TEMP/out"
 
+      # Runs each package on a clean system: the AppImage as is, the deb installed with apt (so only
+      # what it declares as dependencies is there) and the rpm installed in a Fedora container.
+      - name: Run the packages
+        run: tools/smoke_linux.sh "$RUNNER_TEMP/out"
+
       - name: Package
-        run: mkdir -p assets && cp "$RUNNER_TEMP"/out/FUP-*.AppImage assets/
+        run: mkdir -p assets && cp "$RUNNER_TEMP"/out/FUP-*.AppImage "$RUNNER_TEMP"/out/*.deb "$RUNNER_TEMP"/out/*.rpm assets/
 
       - uses: actions/upload-artifact@v7
         with:
@@ -171,6 +178,25 @@ jobs:
         env:
           FUP_APK: ${{ github.workspace }}/apk/fup.apk
         run: tools/package_windows.sh "$RUNNER_TEMP/out"
+
+      # The zip must hold everything to run on a clean Windows: Qt DLLs and plugins, the MSVC
+      # runtime, the APK. It is unpacked somewhere new and started (a missing DLL ends the process at once).
+      - name: Check and run the bundle
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'unzipped'
+          Expand-Archive -Path (Join-Path $env:RUNNER_TEMP 'out/FUP-windows-x64.zip') -DestinationPath $dest
+          $root = Join-Path $dest 'FUP'
+          $need = 'FUP.exe','Qt5Core.dll','Qt5Gui.dll','Qt5Widgets.dll','Qt5Svg.dll','Qt5Network.dll','Qt5WebSockets.dll',
+                  'platforms/qwindows.dll','imageformats/qsvg.dll','iconengines/qsvgicon.dll','fup.apk','fup.apk.json'
+          $missing = $need | Where-Object { -not (Test-Path (Join-Path $root $_)) }
+          if ($missing) { Write-Error "The bundle lacks: $($missing -join ', ')"; exit 1 }
+          Get-ChildItem $root -Filter 'vc*.dll' -Recurse | Select-Object -First 3 | ForEach-Object { Write-Host "runtime: $($_.Name)" }
+          $p = Start-Process -FilePath (Join-Path $root 'FUP.exe') -PassThru
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { Write-Error "FUP.exe exited with code $($p.ExitCode) after starting"; exit 1 }
+          Write-Host 'FUP.exe is running'
+          Stop-Process -Id $p.Id -Force
 
       - name: Package
         run: mkdir -p assets && cp "$RUNNER_TEMP"/out/FUP-windows-x64.zip assets/
