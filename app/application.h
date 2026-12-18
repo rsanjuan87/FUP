@@ -29,6 +29,9 @@ public:
     // Command-line / single-instance message path (Linux and Windows deliver the URL as an
     // argument). Anything that is not a valid fup://launch URL is ignored.
     bool handleLaunchMessage(const QByteArray &message);
+    // True for fup://notify (no parameters): the notifier apps use it to tell the running FUP
+    // that responses are waiting in the inbox folder. Nothing in the URL is trusted or read.
+    static bool isNotifyUrl(const QUrl &url);
     // Message a second launch sends to the running instance: "show the main window".
     static QByteArray showMessage() { return QByteArrayLiteral("show"); }
 
@@ -46,6 +49,8 @@ signals:
     void homeRequested(QString deviceId);
     // A second launch asked the running instance to show its main window.
     void showRequested();
+    // fup://notify arrived: read the responses of the notifier apps.
+    void notifierResponses();
 
 #ifdef Q_OS_MACOS
 public:

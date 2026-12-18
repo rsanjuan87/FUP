@@ -1,4 +1,5 @@
 #include "mac_notifications.h"
+#include "mac_notifier_apps.h"
 
 #ifdef Q_OS_MAC
 
@@ -73,6 +74,7 @@ struct MacNotifications::Private {
     std::vector<PendingPost> pending;
     std::vector<std::function<void(bool)>> authorizationCallbacks;
     bool requesting = false;
+    MacNotifierApps *apps = nullptr;
 };
 
 @class FupNotificationDelegate;
@@ -141,6 +143,13 @@ MacNotifications::MacNotifications(QObject *parent) : QObject(parent), d(new Pri
     delegate.owner = this;
     d->delegate = delegate;
     [UNUserNotificationCenter currentNotificationCenter].delegate = delegate;
+
+    d->apps = new MacNotifierApps(this);
+    d->apps->setFupBundleId(fromNSString([[NSBundle mainBundle] bundleIdentifier]));
+    connect(d->apps, &MacNotifierApps::fallback, this,
+            [this](const MacNotifierApps::Origin &origin, const MacNotifierApps::Message &m) {
+        postDirect(m.identity, m.title, m.subtitle, m.body, m.threadId, 0, origin.iconFile, m.actions, m.silent);
+    });
 
     // Read the OS state immediately. This distinguishes NotDetermined (prompt is allowed)
     // from Authorized and Denied (do not prompt again).
@@ -278,11 +287,57 @@ void MacNotifications::requestAuthorization(std::function<void(bool)> callback)
 void MacNotifications::post(const QString &identity, const QString &title, const QString &subtitle,
                             const QString &body, const QString &threadId, qint64 postTimeMs,
                             const QString &iconPath, const QList<MacNotifications::Action> &actions,
-                            bool silent)
+                            bool silent, const Origin &origin)
 {
-    Q_UNUSED(postTimeMs)
     if (!isSupported())
         return;
+    if (origin.isValid() && d->apps != nullptr) {
+        MacNotifierApps::Message message;
+        message.identity = identity;
+        message.title = cleanText(title, 120);
+        message.subtitle = cleanText(subtitle, 120);
+        message.body = cleanText(body, 500);
+        message.threadId = threadId;
+        message.silent = silent;
+        for (const Action &a : actions) {
+            if (message.actions.size() >= kMaxActions)
+                break;
+            Action copy = a;
+            copy.title = cleanText(a.title.isEmpty() ? QStringLiteral("OK") : a.title, 24);
+            message.actions.append(copy);
+        }
+        MacNotifierApps::Origin from;
+        from.deviceId = origin.deviceId;
+        from.pkgId = origin.pkgId;
+        from.label = origin.label;
+        from.iconFile = origin.iconFile;
+        if (d->apps->post(from, message))
+            return;
+    }
+    postDirect(identity, title, subtitle, body, threadId, postTimeMs, iconPath, actions, silent);
+}
+
+void MacNotifications::drainNotifierInbox()
+{
+    if (d == nullptr || d->apps == nullptr)
+        return;
+    const QList<MacNotifierApps::Response> responses = d->apps->takeResponses();
+    for (const MacNotifierApps::Response &r : responses) {
+        if (r.kind == QLatin1String("tap"))
+            emit appActivated(r.deviceId, r.pkgId);
+        else if (r.kind == QLatin1String("dismiss"))
+            emit dismissed(r.identity);
+        else if (r.kind == QLatin1String("act"))
+            emit actionReceived(r.identity, r.index, r.reply);
+    }
+}
+
+void MacNotifications::postDirect(const QString &identity, const QString &title, const QString &subtitle,
+                                  const QString &body, const QString &threadId, qint64 postTimeMs,
+                                  const QString &iconPath, const QList<MacNotifications::Action> &actions,
+                                  bool silent)
+{
+    Q_UNUSED(postTimeMs)
     if (d->permission == Permission::Allowed) {
         postImpl(identity, title, subtitle, body, threadId, iconPath, actions, silent);
         return;
@@ -466,6 +521,10 @@ void MacNotifications::remove(const QString &identity)
 {
     if (!isSupported())
         return;
+    if (d->apps != nullptr && d->apps->owns(identity)) {
+        d->apps->remove(identity);
+        return;
+    }
     NSString *nsIdentity = toNSString(identity);
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
     [center removeDeliveredNotificationsWithIdentifiers:@[nsIdentity]];
@@ -486,9 +545,11 @@ void MacNotifications::requestAuthorization(std::function<void(bool)> callback)
         callback(false);
 }
 void MacNotifications::post(const QString &, const QString &, const QString &, const QString &,
-                            const QString &, qint64, const QString &, const QList<MacNotifications::Action> &, bool)
+                            const QString &, qint64, const QString &, const QList<MacNotifications::Action> &, bool,
+                            const Origin &)
 {
 }
 void MacNotifications::remove(const QString &) {}
+void MacNotifications::drainNotifierInbox() {}
 
 #endif

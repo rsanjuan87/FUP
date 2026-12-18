@@ -110,6 +110,8 @@ HEADERS += \
     brand_catalog.h \
     brand_logos.h \
     mac_notifications.h \
+    mac_notifier_apps.h \
+    mac_icns.h \
     call_permission_dialog.h \
     call_popup.h \
     device_status_widget.h \
@@ -151,7 +153,7 @@ TRANSLATIONS += \
 CONFIG += lrelease
 CONFIG += embed_translations
 
-macx: SOURCES += native_launcher_writer_mac.cpp
+macx: SOURCES += native_launcher_writer_mac.cpp mac_icns.cpp mac_notifier_apps.cpp
 linux:!android: SOURCES += native_launcher_writer_linux.cpp
 win32 {
     RC_ICONS = imgs/icon.ico
@@ -170,6 +172,19 @@ macx {
     QMAKE_TARGET_BUNDLE_PREFIX = org.santech
     OBJECTIVE_SOURCES += mac_effects.mm mac_notifications.mm
     LIBS += -framework AppKit -framework UserNotifications
+
+    # Notifier helper (mac_notifier/fup_notifier.m): a tiny separate executable (no Qt) that FUP
+    # copies into one bundle per phone app, so each banner wears that app's icon. It ships in
+    # Contents/Resources/fup_notifier.
+    notifier.target = fup_notifier
+    notifier.depends = $$PWD/mac_notifier/fup_notifier.m
+    notifier.commands = clang -fobjc-arc -mmacosx-version-min=11.0 -O2 $$PWD/mac_notifier/fup_notifier.m \
+        -framework Cocoa -framework UserNotifications -o $$OUT_PWD/fup_notifier
+    QMAKE_EXTRA_TARGETS += notifier
+    PRE_TARGETDEPS += fup_notifier
+    notifier_bundle.files = fup_notifier
+    notifier_bundle.path = Contents/Resources
+    QMAKE_BUNDLE_DATA += notifier_bundle
 }
 
 # Default rules for deployment.

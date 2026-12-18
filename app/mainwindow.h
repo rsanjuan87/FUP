@@ -80,6 +80,11 @@ public slots:
     // fup://launch request from a native launcher: selects the device, looks the app up
     // in its launcher list and starts it. Unknown device or package is ignored (qWarning).
     void handleLaunchRequest(QString deviceId, QString pkgId);
+    /// A notification was clicked: opens the phone app that raised it (its window on the desktop);
+    /// when that app has no launcher, the device in the control center.
+    void openAppFromNotification(const QString &deviceId, const QString &pkgId);
+    /// fup://notify: reads what the notifier apps reported (macOS).
+    void drainNotifierInbox();
     /// Before quitting: asks what to do with the scrcpy windows still open. False cancels the quit.
     bool confirmQuit();
     /// Launchers of every app of the current device (tray, grid menu).
