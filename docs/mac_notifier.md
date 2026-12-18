@@ -42,6 +42,19 @@ Each notifier app is a separate app for macOS: the first notification of every p
 Notifications, where each phone app appears by name and icon. If the user denies one, that app's notifications
 are dropped (FUP does not override the choice).
 
+## Recovering a lost permission
+
+macOS asks only once per app and never again after a refusal, so there are two ways back (Settings >
+Devices > notifications, macOS only):
+
+- FUP itself: the section shows the state (allowed, not asked yet, turned off). "Ask for permission" shows the
+  macOS prompt while it was not asked yet; once refused, "Open macOS Notification Settings..." is the only way,
+  and the state refreshes when the dialog is activated again.
+- Phone apps: the helper reports a refusal (`{"kind":"denied"}` in the inbox, once per app and run) and FUP shows a
+  tray message that opens that app's entry in System Settings (macOS 13+). "Reset phone app permissions..." deletes
+  every notifier app and raises the generation saved in `notifier/generation`; the generation is part of the bundle id
+  (`...<package>.g<N>`), so macOS sees new apps and asks again at the next notification of each phone app.
+
 ## Limits
 
 - Notifications of a package with no cached icon (for example `com.android.shell`) keep the FUP icon.

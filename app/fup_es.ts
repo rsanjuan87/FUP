@@ -483,6 +483,56 @@ Use it only if you need a sharper picture in big windows.</source>
         <comment>otp.auto_copy.tip</comment>
         <translation>Cuando una notificación contenga un código de un solo uso, copia solo el código al portapapeles.</translation>
     </message>
+    <message>
+        <source>Ask for permission</source>
+        <comment>ui.notifications.ask</comment>
+        <translation>Solicitar permiso</translation>
+    </message>
+    <message>
+        <source>Reset phone app permissions...</source>
+        <comment>ui.notifications.reset</comment>
+        <translation>Restablecer los permisos de las apps del teléfono...</translation>
+    </message>
+    <message>
+        <source>Each phone app notifies through its own small app and macOS keeps the permission of each one. This removes them, so macOS asks again at the next notification of each phone app.</source>
+        <comment>ui.notifications.reset.tip</comment>
+        <translation>Cada app del teléfono notifica a través de una pequeña app propia y macOS guarda el permiso de cada una. Esto las elimina, así que macOS vuelve a preguntar en la próxima notificación de cada app del teléfono.</translation>
+    </message>
+    <message>
+        <source>Permission</source>
+        <comment>ui.notifications.status</comment>
+        <translation>Permiso</translation>
+    </message>
+    <message>
+        <source>Notifications are allowed.</source>
+        <comment>ui.notifications.allowed</comment>
+        <translation>Las notificaciones están permitidas.</translation>
+    </message>
+    <message>
+        <source>Not asked yet.</source>
+        <comment>ui.notifications.not_asked</comment>
+        <translation>Aún no solicitado.</translation>
+    </message>
+    <message>
+        <source>Turned off. Turn them on in macOS settings.</source>
+        <comment>ui.notifications.denied</comment>
+        <translation>Desactivadas. Actívalas en los ajustes de macOS.</translation>
+    </message>
+    <message>
+        <source>Reset phone app permissions</source>
+        <comment>ui.notifications.reset.title</comment>
+        <translation>Restablecer permisos de las apps del teléfono</translation>
+    </message>
+    <message>
+        <source>Reset the notification permissions of the phone apps?</source>
+        <comment>ui.notifications.reset.text</comment>
+        <translation>¿Restablecer los permisos de notificación de las apps del teléfono?</translation>
+    </message>
+    <message>
+        <source>macOS will ask again, once per app, the next time that phone app notifies.</source>
+        <comment>ui.notifications.reset.info</comment>
+        <translation>macOS volverá a preguntar, una vez por app, la próxima vez que esa app del teléfono notifique.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>
@@ -2694,6 +2744,16 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <source>Copy</source>
         <comment>otp.copy</comment>
         <translation>Copiar</translation>
+    </message>
+    <message>
+        <source>Notifications of %1 are turned off in macOS. Click here to turn them on.</source>
+        <comment>notif.app.denied</comment>
+        <translation>Las notificaciones de %1 están desactivadas en macOS. Haz clic aquí para activarlas.</translation>
+    </message>
+    <message>
+        <source>a phone app</source>
+        <comment>notif.app.unknown</comment>
+        <translation>una app del teléfono</translation>
     </message>
 </context>
 <context>

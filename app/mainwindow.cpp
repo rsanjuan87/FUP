@@ -346,6 +346,47 @@ void MainWindow::init(){
 #ifdef Q_OS_MACOS
     if (MacNotifications::isSupported()) {
         macNotifications = new MacNotifications(this);
+        macNotifications->setNotifierGeneration(config.uiSetting(QStringLiteral("notifier/generation"), 0).toInt());
+        ConfigDialog::NotificationHooks hooks;
+        hooks.status = [this](std::function<void(int)> done) {
+            if (macNotifications == nullptr) {
+                done(2);
+                return;
+            }
+            macNotifications->refreshPermission([done](MacNotifications::Permission p) {
+                done(p == MacNotifications::Permission::Allowed ? 1
+                     : p == MacNotifications::Permission::NotDetermined ? 0 : 2);
+            });
+        };
+        hooks.request = [this](std::function<void(bool)> done) {
+            if (macNotifications == nullptr) {
+                done(false);
+                return;
+            }
+            macNotifications->requestAuthorization(done);
+        };
+        hooks.resetApps = [this]() {
+            const int next = config.uiSetting(QStringLiteral("notifier/generation"), 0).toInt() + 1;
+            config.setUiSetting(QStringLiteral("notifier/generation"), next);
+            if (macNotifications != nullptr)
+                macNotifications->resetNotifierApps(next);
+            deniedNotifierApps.clear();
+        };
+        ConfigDialog::setNotificationHooks(hooks);
+        connect(macNotifications, &MacNotifications::notifierDenied, this,
+                [this](const QString &label, const QString &bundleId) {
+            // Once per app and run: the notifications of that phone app are being dropped.
+            if (deniedNotifierApps.contains(bundleId))
+                return;
+            deniedNotifierApps.insert(bundleId);
+            lastDeniedBundle = bundleId;
+            lastDeniedAge.start();
+            if (tray != nullptr)
+                tray->showMessage(QStringLiteral("FUP"),
+                                  tr("Notifications of %1 are turned off in macOS. Click here to turn them on.",
+                                     "notif.app.denied").arg(label.isEmpty() ? tr("a phone app", "notif.app.unknown") : label),
+                                  QSystemTrayIcon::Warning, 10000);
+        });
         OnboardingDialog::setNotificationRequester([this](std::function<void(bool)> done) {
             if (macNotifications == nullptr) {
                 done(false);
@@ -479,6 +520,12 @@ void MainWindow::init(){
     trayShowAction->setVisible(false);
     connect(tray, &QSystemTrayIcon::messageClicked, this, [this]() {
         if (appUpdateReleaseUrl.isEmpty()) {
+            if (lastDeniedAge.isValid() && lastDeniedAge.elapsed() < 30000 && !lastDeniedBundle.isEmpty()) {
+                // "Notifications of <app> are turned off": show that app in System Settings.
+                mac_effects::openNotificationSettings(lastDeniedBundle);
+                lastDeniedBundle.clear();
+                return;
+            }
             // A phone notification shown as a tray message: open its app (only a recent one).
             if (lastTrayAge.isValid() && lastTrayAge.elapsed() < 60000 && !lastTrayPkg.isEmpty())
                 openAppFromNotification(lastTrayDevice, lastTrayPkg, lastTrayKey);

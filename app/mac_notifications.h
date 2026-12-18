@@ -45,6 +45,12 @@ public:
               const QString &iconPath, const QList<Action> &actions, bool silent = false,
               const Origin &origin = Origin());
     void remove(const QString &identity);
+    /// Notification permission is kept by macOS per app, and every phone app has its own notifier
+    /// app. A new generation (kept by the caller) makes macOS ask about all of them again.
+    void setNotifierGeneration(int generation);
+    /// Deletes the notifier apps and starts the next generation: the next notification of each
+    /// phone app asks for permission again.
+    void resetNotifierApps(int newGeneration);
     /// Reads what the notifier apps reported (clicks, actions, dismissals) and emits the signals.
     /// Called when fup://notify arrives and once at startup.
     void drainNotifierInbox();
@@ -53,6 +59,9 @@ signals:
     void actionReceived(const QString &identity, int actionIndex, const QString &reply);
     void dismissed(const QString &identity);
     void activated(const QString &identity);
+    /// macOS does not let the notifier app of a phone app post (the user turned it off). `bundleId`
+    /// names it in System Settings > Notifications.
+    void notifierDenied(const QString &label, const QString &bundleId);
     /// A notification of a notifier app was clicked: open that app of that phone.
     void appActivated(const QString &deviceId, const QString &pkgId, const QString &identity);
     /// The user denied permission (or it is unavailable): the caller should fall back.
