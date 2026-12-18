@@ -15,4 +15,13 @@ bool popupStyleMacReducedMotion()
     return valid && value;
 }
 
+// The user's alert sound (System Settings > Sound), at the alert volume. NSBeep is a plain C
+// function of AppKit, so this file stays free of Objective-C.
+extern "C" void NSBeep(void);
+
+void popupStyleMacPlaySound()
+{
+    NSBeep();
+}
+
 #endif

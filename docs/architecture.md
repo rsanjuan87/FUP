@@ -55,6 +55,7 @@ The screen itself is not part of either channel: scrcpy talks to the phone throu
 | PairingAuth | `app/pairing_auth.{h,cpp}` | Token generation (256 bits, base64url), constant-time compare, sliding-window failure limiter (10 failures per 60 s) |
 | NotificationHelper | `app/notificationhelper.{h,cpp}` | Parses notification payloads (identity by `key`, updates, summaries, ongoing) and routes each one: popup, tray message or silent |
 | NotificationStack, NotificationCard | `app/notification_popup.{h,cpp}` | The popup cards: placement in a corner, queue, inline actions and reply, auto-hide, dismiss |
+| notification_skin | `app/notification_skin.{h,cpp}` | Looks of the popup card (macOS, Windows, GNOME, KDE, Android, FUP) as data; see [notification_skins.md](notification_skins.md) |
 | CallPopup | `app/call_popup.{h,cpp}` | Pinned panel for ringing, in-call, ended and missed calls; answer, reject, hang up, listen toggle |
 | CallPermissionDialog | `app/call_permission_dialog.{h,cpp}` | One-time prompt and tray entry to grant the four call permissions with `pm grant` |
 | DeviceStatusWidget | `app/device_status_widget.{h,cpp}` | Pairing/connection strip under the device combo and the text of the tray status row |

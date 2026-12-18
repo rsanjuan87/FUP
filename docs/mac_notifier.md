@@ -55,6 +55,13 @@ Devices > notifications, macOS only):
   every notifier app and raises the generation saved in `notifier/generation`; the generation is part of the bundle id
   (`...<package>.g<N>`), so macOS sees new apps and asks again at the next notification of each phone app.
 
+## Sound
+
+Notifier apps and FUP request the Alert and Sound permissions and set the default notification sound on every
+non-silent notification (the `sound` field of a `post` request). Apps authorized before the sound existed only had
+Alert, and macOS asks again only for a new app, so the first start of this version raises the notifier generation
+once (`notifier/soundAuth`), which recreates every notifier app under a new id.
+
 ## Limits
 
 - Notifications of a package with no cached icon (for example `com.android.shell`) keep the FUP icon.

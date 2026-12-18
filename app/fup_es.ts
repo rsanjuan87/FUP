@@ -533,6 +533,41 @@ Use it only if you need a sharper picture in big windows.</source>
         <comment>ui.notifications.reset.info</comment>
         <translation>macOS volverá a preguntar, una vez por app, la próxima vez que esa app del teléfono notifique.</translation>
     </message>
+    <message>
+        <source>Automatic (this system)</source>
+        <comment>ui.skin.auto</comment>
+        <translation>Automático (este sistema)</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <comment>ui.skin.preview</comment>
+        <translation>Vista previa</translation>
+    </message>
+    <message>
+        <source>Popup appearance</source>
+        <comment>ui.skin.label</comment>
+        <translation>Aspecto de los avisos</translation>
+    </message>
+    <message>
+        <source>Top center</source>
+        <comment>ui.corner.top_center</comment>
+        <translation>Arriba al centro</translation>
+    </message>
+    <message>
+        <source>Play a sound with notifications</source>
+        <comment>ui.sound</comment>
+        <translation>Reproducir un sonido con las notificaciones</translation>
+    </message>
+    <message>
+        <source>Applies to the popup cards and to system notifications. Silent notifications never play it.</source>
+        <comment>ui.sound.tip</comment>
+        <translation>Vale para las tarjetas emergentes y para las notificaciones del sistema. Las silenciosas nunca lo reproducen.</translation>
+    </message>
+    <message>
+        <source>Allowed, sound is off in macOS settings.</source>
+        <comment>ui.notifications.no_sound</comment>
+        <translation>Permitidas, el sonido está desactivado en los ajustes de macOS.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>
@@ -2904,6 +2939,16 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <comment>otp.copy_failed</comment>
         <translation>No se pudo copiar</translation>
     </message>
+    <message>
+        <source>now</source>
+        <comment>notif.time.now</comment>
+        <translation>ahora</translation>
+    </message>
+    <message>
+        <source>%1 min</source>
+        <comment>notif.time.minutes</comment>
+        <translation>%1 min</translation>
+    </message>
 </context>
 <context>
     <name>OnboardingDialog</name>
@@ -3564,6 +3609,39 @@ Solo toma un minuto.</translation>
         <source>Pairing failed. Check the address and code shown on the phone.</source>
         <comment>adbwifi.pair.failed</comment>
         <translation>No se pudo vincular. Revisa la dirección y el código que muestra el teléfono.</translation>
+    </message>
+</context>
+<context>
+    <name>NotificationStack</name>
+    <message>
+        <source>Reynaldo San Juan</source>
+        <comment>notif.preview.sender</comment>
+        <translation>Reynaldo San Juan</translation>
+    </message>
+    <message>
+        <source>Are you coming? I am already at the door.</source>
+        <comment>notif.preview.message</comment>
+        <translation>¿Vienes? Ya estoy en la puerta.</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <comment>notif.preview.reply</comment>
+        <translation>Responder</translation>
+    </message>
+    <message>
+        <source>Mark as read</source>
+        <comment>notif.preview.mark_read</comment>
+        <translation>Marcar como leído</translation>
+    </message>
+    <message>
+        <source>Messages</source>
+        <comment>notif.preview.app</comment>
+        <translation>Mensajes</translation>
+    </message>
+    <message>
+        <source>My phone</source>
+        <comment>notif.preview.device</comment>
+        <translation>Mi teléfono</translation>
     </message>
 </context>
 </TS>

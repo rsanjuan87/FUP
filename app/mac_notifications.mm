@@ -71,6 +71,8 @@ struct MacNotifications::Private {
     NSMutableDictionary *categories = nil; // categoryId -> UNNotificationCategory
     NSMutableArray *categoryOrder = nil;   // categoryId strings, oldest first
     Permission permission = Permission::NotDetermined;
+    bool soundAllowed = false;
+    bool soundEnabled = true;
     std::vector<PendingPost> pending;
     std::vector<std::function<void(bool)>> authorizationCallbacks;
     bool requesting = false;
@@ -183,6 +185,17 @@ MacNotifications::Permission MacNotifications::permission() const
     return d != nullptr ? d->permission : Permission::Denied;
 }
 
+bool MacNotifications::soundAllowed() const
+{
+    return d != nullptr && d->soundAllowed;
+}
+
+void MacNotifications::setSoundEnabled(bool enabled)
+{
+    if (d != nullptr)
+        d->soundEnabled = enabled;
+}
+
 void MacNotifications::refreshPermission(std::function<void(Permission)> callback)
 {
     if (!isSupported()) {
@@ -202,6 +215,7 @@ void MacNotifications::refreshPermission(std::function<void(Permission)> callbac
         else if (status == UNAuthorizationStatusNotDetermined)
             value = Permission::NotDetermined;
         d->permission = value;
+        d->soundAllowed = settings.soundSetting == UNNotificationSettingEnabled;
 
         QPointer<MacNotifications> owner(d->q);
         QMetaObject::invokeMethod(d->q, [owner, value, callback]() {
@@ -245,7 +259,7 @@ void MacNotifications::requestAuthorization(std::function<void(bool)> callback)
 
     d->requesting = true;
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert
+    [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
                           completionHandler:^(BOOL granted, NSError *error) {
         const bool ok = granted == YES;
         d->permission = ok ? Permission::Allowed : Permission::Denied;
@@ -299,6 +313,7 @@ void MacNotifications::post(const QString &identity, const QString &title, const
         message.body = cleanText(body, 500);
         message.threadId = threadId;
         message.silent = silent;
+        message.sound = d->soundEnabled;
         for (const Action &a : actions) {
             if (message.actions.size() >= kMaxActions)
                 break;
@@ -398,6 +413,9 @@ void MacNotifications::postImpl(const QString &identity, const QString &title,
         content.body = toNSString(cleanText(body, 500));
         content.threadIdentifier = toNSString(threadId);
         content.userInfo = @{ @"fupSilent": @(silent) };
+        // The user's default notification sound. Silent Android notifications never make one.
+        if (!silent && d->soundEnabled)
+            content.sound = [UNNotificationSound defaultSound];
         if (@available(macOS 12.0, *))
             content.interruptionLevel = silent ? UNNotificationInterruptionLevelPassive
                                                : UNNotificationInterruptionLevelActive;
@@ -568,6 +586,8 @@ void MacNotifications::post(const QString &, const QString &, const QString &, c
 void MacNotifications::remove(const QString &) {}
 void MacNotifications::drainNotifierInbox() {}
 void MacNotifications::setNotifierGeneration(int) {}
+bool MacNotifications::soundAllowed() const { return false; }
+void MacNotifications::setSoundEnabled(bool) {}
 void MacNotifications::resetNotifierApps(int) {}
 
 #endif

@@ -24,14 +24,17 @@ public:
     /// macOS notification permission, provided by the main window (the dialog does not own the
     /// notification center). Empty functions hide the section.
     struct NotificationHooks {
-        /// Calls back with 0 = not asked yet, 1 = allowed, 2 = turned off.
-        std::function<void(std::function<void(int)>)> status;
+        /// Calls back with 0 = not asked yet, 1 = allowed, 2 = turned off, and whether macOS lets
+        /// FUP play the notification sound.
+        std::function<void(std::function<void(int, bool)>)> status;
         /// Shows the macOS permission prompt (only possible while it was not asked yet).
         std::function<void(std::function<void(bool)>)> request;
         /// Forgets the permission of every phone app: macOS asks again at their next notification.
         std::function<void()> resetApps;
     };
     static void setNotificationHooks(NotificationHooks hooks);
+    /// Shows a sample popup with the skin of a settings value; provided by the main window.
+    static void setPreviewHook(std::function<void(const QString &)> hook);
 
 public slots:
     void accept();
@@ -62,6 +65,8 @@ private:
     Config* config;
     QComboBox *styleCombo = nullptr;
     QComboBox *cornerCombo = nullptr;
+    QComboBox *skinCombo = nullptr;
+    QCheckBox *soundCheck = nullptr;
     QComboBox *motionCombo = nullptr;
     QCheckBox *listenCheck = nullptr;
     QCheckBox *otpCheck = nullptr;

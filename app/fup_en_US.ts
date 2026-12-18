@@ -533,6 +533,41 @@ Use it only if you need a sharper picture in big windows.</translation>
         <comment>ui.notifications.reset.info</comment>
         <translation>macOS will ask again, once per app, the next time that phone app notifies.</translation>
     </message>
+    <message>
+        <source>Automatic (this system)</source>
+        <comment>ui.skin.auto</comment>
+        <translation>Automatic (this system)</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <comment>ui.skin.preview</comment>
+        <translation>Preview</translation>
+    </message>
+    <message>
+        <source>Popup appearance</source>
+        <comment>ui.skin.label</comment>
+        <translation>Popup appearance</translation>
+    </message>
+    <message>
+        <source>Top center</source>
+        <comment>ui.corner.top_center</comment>
+        <translation>Top center</translation>
+    </message>
+    <message>
+        <source>Play a sound with notifications</source>
+        <comment>ui.sound</comment>
+        <translation>Play a sound with notifications</translation>
+    </message>
+    <message>
+        <source>Applies to the popup cards and to system notifications. Silent notifications never play it.</source>
+        <comment>ui.sound.tip</comment>
+        <translation>Applies to the popup cards and to system notifications. Silent notifications never play it.</translation>
+    </message>
+    <message>
+        <source>Allowed, sound is off in macOS settings.</source>
+        <comment>ui.notifications.no_sound</comment>
+        <translation>Allowed, sound is off in macOS settings.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>
@@ -2904,6 +2939,16 @@ You can check the tools again any time from Settings or the tray menu.</translat
         <comment>otp.copy_failed</comment>
         <translation>Could not copy</translation>
     </message>
+    <message>
+        <source>now</source>
+        <comment>notif.time.now</comment>
+        <translation>now</translation>
+    </message>
+    <message>
+        <source>%1 min</source>
+        <comment>notif.time.minutes</comment>
+        <translation>%1 min</translation>
+    </message>
 </context>
 <context>
     <name>OnboardingDialog</name>
@@ -3564,6 +3609,39 @@ This takes about a minute.</translation>
         <source>Pairing failed. Check the address and code shown on the phone.</source>
         <comment>adbwifi.pair.failed</comment>
         <translation>Pairing failed. Check the address and code shown on the phone.</translation>
+    </message>
+</context>
+<context>
+    <name>NotificationStack</name>
+    <message>
+        <source>Reynaldo San Juan</source>
+        <comment>notif.preview.sender</comment>
+        <translation>Reynaldo San Juan</translation>
+    </message>
+    <message>
+        <source>Are you coming? I am already at the door.</source>
+        <comment>notif.preview.message</comment>
+        <translation>Are you coming? I am already at the door.</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <comment>notif.preview.reply</comment>
+        <translation>Reply</translation>
+    </message>
+    <message>
+        <source>Mark as read</source>
+        <comment>notif.preview.mark_read</comment>
+        <translation>Mark as read</translation>
+    </message>
+    <message>
+        <source>Messages</source>
+        <comment>notif.preview.app</comment>
+        <translation>Messages</translation>
+    </message>
+    <message>
+        <source>My phone</source>
+        <comment>notif.preview.device</comment>
+        <translation>My phone</translation>
     </message>
 </context>
 </TS>

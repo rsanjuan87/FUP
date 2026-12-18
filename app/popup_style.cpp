@@ -1,6 +1,11 @@
 #include "popup_style.h"
 
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QPainter>
 #include <QPainterPath>
 #include <QTextBoundaryFinder>
@@ -204,8 +209,10 @@ bool reducedMotion(const QString &setting)
 #endif
 }
 
-Corner corner(const QString &setting)
+Corner corner(const QString &setting, Corner automatic)
 {
+    if (setting == QLatin1String("topCenter"))
+        return Corner::TopCenter;
     if (setting == QLatin1String("topRight"))
         return Corner::TopRight;
     if (setting == QLatin1String("bottomRight"))
@@ -214,10 +221,32 @@ Corner corner(const QString &setting)
         return Corner::TopLeft;
     if (setting == QLatin1String("bottomLeft"))
         return Corner::BottomLeft;
-#ifdef Q_OS_WIN
-    return Corner::BottomRight;
+    return automatic;
+}
+
+void playNotificationSound()
+{
+    static QElapsedTimer last;
+    if (last.isValid() && last.elapsed() < 700)
+        return;
+    last.start();
+#if defined(Q_OS_MAC)
+    popupStyleMacPlaySound();
+#elif defined(Q_OS_WIN)
+    // The "Default Beep" sound of the user's sound scheme.
+    MessageBeep(MB_ICONASTERISK);
 #else
-    return Corner::TopRight;
+    static const QString canberra = QStandardPaths::findExecutable(QStringLiteral("canberra-gtk-play"));
+    static const QString paplay = QStandardPaths::findExecutable(QStringLiteral("paplay"));
+    if (!canberra.isEmpty()) {
+        QProcess::startDetached(canberra, {QStringLiteral("-i"), QStringLiteral("message-new-instant"),
+                                           QStringLiteral("-d"), QStringLiteral("FUP")});
+    } else if (!paplay.isEmpty()
+               && QFileInfo::exists(QStringLiteral("/usr/share/sounds/freedesktop/stereo/message.oga"))) {
+        QProcess::startDetached(paplay, {QStringLiteral("/usr/share/sounds/freedesktop/stereo/message.oga")});
+    } else {
+        QApplication::beep();
+    }
 #endif
 }
 

@@ -36,6 +36,11 @@ public:
 
     enum class Permission { NotDetermined, Allowed, Denied };
     Permission permission() const;
+    /// Whether macOS lets FUP play the notification sound (System Settings > Notifications). Only
+    /// known after refreshPermission().
+    bool soundAllowed() const;
+    /// FUP's own setting: notifications ask macOS to play the default sound (silent ones never do).
+    void setSoundEnabled(bool enabled);
     void refreshPermission(std::function<void(Permission)> callback = {});
     void requestAuthorization(std::function<void(bool)> callback = {});
 

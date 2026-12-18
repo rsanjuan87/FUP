@@ -3,8 +3,10 @@
 #include "onboarding_dialog.h"
 #include "tools_manager.h"
 #include "mac_effects.h"
+#include "notification_skin.h"
 
 #include <QCheckBox>
+#include <QCoreApplication>
 #include <QPointer>
 #include <QPushButton>
 #include <QMessageBox>
@@ -96,6 +98,14 @@ void ConfigDialog::setNotificationHooks(NotificationHooks hooks){
     g_notificationHooks = std::move(hooks);
 }
 
+namespace {
+std::function<void(const QString &)> g_previewHook;
+}
+
+void ConfigDialog::setPreviewHook(std::function<void(const QString &)> hook){
+    g_previewHook = std::move(hook);
+}
+
 void ConfigDialog::changeEvent(QEvent *event){
     QDialog::changeEvent(event);
     // Back from System Settings: the permission may have changed there.
@@ -111,8 +121,20 @@ void ConfigDialog::buildPopupSettings(){
     styleCombo = new QComboBox(form);
     styleCombo->addItem(tr("Popup with buttons", "ui.style.popup"), "popup");
     styleCombo->addItem(tr("System notification", "ui.style.system"), "system");
+    // The look of the popup card: "Automatic" follows this system; the rest imitate each system's
+    // own notification. The list comes from notification_skin.cpp, so a new skin shows up here.
+    skinCombo = new QComboBox(form);
+    skinCombo->addItem(tr("Automatic (this system)", "ui.skin.auto"), "auto");
+    for (const notification_skin::Skin &skin : notification_skin::all())
+        skinCombo->addItem(QCoreApplication::translate("NotificationSkin", skin.name), skin.id);
+    auto *previewButton = new QPushButton(tr("Preview", "ui.skin.preview"), form);
+    connect(previewButton, &QPushButton::clicked, this, [this]() {
+        if (g_previewHook)
+            g_previewHook(skinCombo->currentData().toString());
+    });
     cornerCombo = new QComboBox(form);
     cornerCombo->addItem(tr("Automatic", "ui.corner.auto"), "auto");
+    cornerCombo->addItem(tr("Top center", "ui.corner.top_center"), "topCenter");
     cornerCombo->addItem(tr("Top right", "ui.corner.top_right"), "topRight");
     cornerCombo->addItem(tr("Bottom right", "ui.corner.bottom_right"), "bottomRight");
     cornerCombo->addItem(tr("Top left", "ui.corner.top_left"), "topLeft");
@@ -147,10 +169,12 @@ void ConfigDialog::buildPopupSettings(){
         QPointer<QLabel> label(statusLabel);
         QPointer<QPushButton> ask(askButton);
         refreshNotificationStatus = [label, ask]() {
-            g_notificationHooks.status([label, ask](int state) {
+            g_notificationHooks.status([label, ask](int state, bool sound) {
                 if (label.isNull() || ask.isNull())
                     return;
-                if (state == 1)
+                if (state == 1 && !sound)
+                    label->setText(tr("Allowed, sound is off in macOS settings.", "ui.notifications.no_sound"));
+                else if (state == 1)
                     label->setText(tr("Notifications are allowed.", "ui.notifications.allowed"));
                 else if (state == 0)
                     label->setText(tr("Not asked yet.", "ui.notifications.not_asked"));
@@ -183,11 +207,21 @@ void ConfigDialog::buildPopupSettings(){
         refreshNotificationStatus();
     }
 #endif
+    auto *skinRow = new QWidget(form);
+    auto *skinLayout = new QHBoxLayout(skinRow);
+    skinLayout->setContentsMargins(0, 0, 0, 0);
+    skinLayout->addWidget(skinCombo, 1);
+    skinLayout->addWidget(previewButton);
+    layout->addRow(tr("Popup appearance", "ui.skin.label"), skinRow);
     layout->addRow(tr("Popup position", "ui.corner.label"), cornerCombo);
     layout->addRow(tr("Reduce motion", "ui.reduced_motion"), motionCombo);
     otpCheck = new QCheckBox(tr("Automatically copy OTP codes", "otp.auto_copy"), form);
     otpCheck->setToolTip(tr("When a notification contains a one-time code, copy only the code to the clipboard.",
                             "otp.auto_copy.tip"));
+    soundCheck = new QCheckBox(tr("Play a sound with notifications", "ui.sound"), form);
+    soundCheck->setToolTip(tr("Applies to the popup cards and to system notifications. Silent notifications never play it.",
+                              "ui.sound.tip"));
+    layout->addRow(QString(), soundCheck);
     layout->addRow(QString(), listenCheck);
     layout->addRow(QString(), otpCheck);
     otpRulesCheck = new QCheckBox(tr("Update OTP detection rules online", "otp.rules_online"), form);
@@ -204,7 +238,9 @@ void ConfigDialog::buildPopupSettings(){
         combo->setCurrentIndex(index >= 0 ? index : 0);
     };
     select(styleCombo, config->notificationStyle());
+    select(skinCombo, config->uiSetting("ui/notificationSkin", "auto").toString());
     select(cornerCombo, config->uiSetting("ui/popupCorner", "auto").toString());
+    soundCheck->setChecked(config->uiSetting("ui/notificationSound", true).toBool());
     select(motionCombo, config->uiSetting("ui/reducedMotion", "auto").toString());
     listenCheck->setChecked(config->uiSetting("calls/listenExperimental", true).toBool());
     otpCheck->setChecked(config->otpAutoCopy());
@@ -237,7 +273,9 @@ void ConfigDialog::buildToolsSettings(){
 void ConfigDialog::accept(){
     config->setCheckUpdates(updatesCheck->isChecked());
     config->setUiSetting("ui/notificationStyle", styleCombo->currentData().toString());
+    config->setUiSetting("ui/notificationSkin", skinCombo->currentData().toString());
     config->setUiSetting("ui/popupCorner", cornerCombo->currentData().toString());
+    config->setUiSetting("ui/notificationSound", soundCheck->isChecked());
     config->setUiSetting("ui/reducedMotion", motionCombo->currentData().toString());
     config->setUiSetting("calls/listenExperimental", listenCheck->isChecked());
     config->setOtpAutoCopy(otpCheck->isChecked());
