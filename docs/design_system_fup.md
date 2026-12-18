@@ -1884,7 +1884,10 @@ Regla del icono de la carpeta (macOS, `mac_effects::setFolderIcon(path, QImage)`
    la pestaña), sin sombra. Para el preajuste, glifo en `label` sobre cuadrado redondeado `fill` al 14 %.
 3. Carpeta superior «Apps de FUP»: mismo método con el glifo propio de la carpeta (`app/imgs/folder_glyph.png`,
    recurso `:/folder_glyph`, portátil + móvil + Android recortado a cuadrado) a un 62 % del ancho, centrado en
-   horizontal y al 42 % del alto desde abajo. Se aplica si la carpeta aún no tiene icono propio (`Icon\r`).
+   horizontal y al 42 % del alto desde abajo. Va grabado (`engraved`), como las carpetas de Chrome y Parallels:
+   la silueta es una cavidad en la cara de la carpeta, con borde de luz blanco (90 %) en el borde inferior, cuerpo
+   azul oscuro (50 %), detalle original al 25 % y sombra interior en el borde superior (la luz viene de arriba).
+   Se escribe una vez por ejecución de la app.
 4. Se actualiza al cambiar el icono o el nombre del dispositivo y se quita (`setIcon:nil`) al borrar la carpeta
    vacía.
 5. Consejo en la interfaz (una vez, tras crear el primer lanzador): se puede arrastrar la carpeta del

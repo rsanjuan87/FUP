@@ -650,7 +650,8 @@ void observeAccessibility(std::function<void()> changed)
                 }];
 }
 
-bool setFolderIcon(const QString &path, const QImage &badge, qreal sideFraction, qreal centerY)
+bool setFolderIcon(const QString &path, const QImage &badge, qreal sideFraction, qreal centerY,
+                   bool engraved)
 {
     NSString *nsPath = path.toNSString();
     NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
@@ -672,10 +673,48 @@ bool setFolderIcon(const QString &path, const QImage &badge, qreal sideFraction,
               fraction:1.0];
     // Centered on the folder body: the label area sits in the lower-middle of the folder.
     const CGFloat side = size.width * sideFraction;
-    [badgeImage drawInRect:NSMakeRect((size.width - side) / 2, size.height * centerY - side / 2, side, side)
-                  fromRect:NSZeroRect
-                 operation:NSCompositingOperationSourceOver
-                  fraction:1.0];
+    const NSRect rect = NSMakeRect((size.width - side) / 2, size.height * centerY - side / 2, side, side);
+    if (!engraved) {
+        [badgeImage drawInRect:rect
+                      fromRect:NSZeroRect
+                     operation:NSCompositingOperationSourceOver
+                      fraction:1.0];
+    } else {
+        // Recessed look (Chrome/Parallels style): the badge silhouette is a dent in the folder
+        // face. Light edge on the lower rim, darker body, faint original detail, and an inner
+        // shadow along the upper edge (light comes from above).
+        const NSSize gs = NSMakeSize(side, side);
+        const NSRect full = NSMakeRect(0, 0, side, side);
+        const CGFloat dy = side / 160.0;
+        auto tinted = ^NSImage *(NSColor *color) {
+            return [NSImage imageWithSize:gs flipped:NO drawingHandler:^BOOL(NSRect) {
+                [badgeImage drawInRect:full fromRect:NSZeroRect
+                             operation:NSCompositingOperationSourceOver fraction:1.0];
+                [color set];
+                NSRectFillUsingOperation(full, NSCompositingOperationSourceIn);
+                return YES;
+            }];
+        };
+        NSImage *highlight = tinted([NSColor colorWithWhite:1.0 alpha:0.9]);
+        NSImage *body = tinted([NSColor colorWithRed:0.10 green:0.30 blue:0.50 alpha:0.50]);
+        NSImage *inner = [NSImage imageWithSize:gs flipped:NO drawingHandler:^BOOL(NSRect) {
+            [[NSColor colorWithRed:0.04 green:0.18 blue:0.34 alpha:0.75] set];
+            NSRectFill(NSInsetRect(full, 3, 3));
+            [badgeImage drawInRect:NSOffsetRect(full, 0, -dy) fromRect:NSZeroRect
+                         operation:NSCompositingOperationDestinationOut fraction:1.0];
+            [badgeImage drawInRect:full fromRect:NSZeroRect
+                         operation:NSCompositingOperationDestinationIn fraction:1.0];
+            return YES;
+        }];
+        [highlight drawInRect:NSOffsetRect(rect, 0, -dy * 0.8) fromRect:NSZeroRect
+                    operation:NSCompositingOperationSourceOver fraction:1.0];
+        [body drawInRect:rect fromRect:NSZeroRect
+               operation:NSCompositingOperationSourceOver fraction:1.0];
+        [badgeImage drawInRect:rect fromRect:NSZeroRect
+                     operation:NSCompositingOperationSourceOver fraction:0.25];
+        [inner drawInRect:rect fromRect:NSZeroRect
+                operation:NSCompositingOperationSourceOver fraction:1.0];
+    }
     [out unlockFocus];
     const bool ok = [workspace setIcon:out forFile:nsPath options:0];
 #if !__has_feature(objc_arc)

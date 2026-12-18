@@ -637,12 +637,14 @@ public:
 
     void updateFolderIcons(const QString &deviceId, const QImage &deviceIcon) override
     {
-        // Root: the FUP glyph. Skipped while the folder already carries a custom icon.
+        // Root: the FUP glyph, engraved. Written once per run (it also replaces older icons).
         const QString root = launchersRoot();
-        if (QFileInfo(root).isDir() && !QFileInfo(root).isSymLink()
-            && !QFileInfo::exists(root + QLatin1Char('/') + QLatin1String(kFolderIconFile))) {
+        static bool rootDone = false;
+        if (!rootDone && QFileInfo(root).isDir() && !QFileInfo(root).isSymLink()) {
             const QImage glyph(QStringLiteral(":/folder_glyph"));
-            if (!glyph.isNull() && !mac_effects::setFolderIcon(root, glyph, 0.62, 0.42))
+            if (!glyph.isNull() && mac_effects::setFolderIcon(root, glyph, 0.62, 0.42, true))
+                rootDone = true;
+            else
                 qWarning() << "could not set the icon of" << root;
         }
         // Device folder: the device icon, rewritten only when the image changed.
