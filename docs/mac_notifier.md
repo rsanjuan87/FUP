@@ -1,0 +1,47 @@
+# Notifier apps (macOS): the icon of the phone app on each banner
+
+macOS always draws the icon of the process that posts a notification. FUP posts everything itself, so
+every banner carried the FUP icon. To show the icon (and name) of the Android app that raised the
+notification, FUP posts it through a tiny helper that lives in a bundle wearing that app's icon.
+
+## Pieces
+
+| Piece | File | Job |
+| --- | --- | --- |
+| Helper | `app/mac_notifier/fup_notifier.m` | Objective-C executable, no Qt, no ports. Posts, removes and reports clicks. Built by `FUP.pro` into `FUP.app/Contents/Resources/fup_notifier`. |
+| Bundle manager | `app/mac_notifier_apps.{h,cpp}` | Creates one `.app` per (phone, phone app) on first use, off the UI thread, and talks to it through files. |
+| Router | `app/mac_notifications.{h,mm}` | `post(..., origin)` goes through a notifier app when there is an icon; otherwise (or if the bundle cannot be built) FUP posts it itself, as before. |
+| Icon | `app/mac_icns.{h,cpp}` | PNG to icns (shared with the launcher writer). |
+
+## Flow
+
+1. `MainWindow::deliverNative` passes the origin (device, package, label, icon file of the phone app).
+2. First time for that app: the bundle is created in `<cache>/org.santech.fup/notifier/apps/<hash of device>/<package>.app`
+   (the icon as `icon.icns`, the helper as `Contents/MacOS/notifier`, ad hoc signature, bundle id
+   `org.santech.fup.notifier.<hash>.<package>`). It is rebuilt when the icon, the name, the helper or the FUP
+   path change (`fup_notifier.stamp`). While it is being built the notification waits in a queue.
+3. FUP writes `{"op":"post"|"remove", ...}` into `notifier/spool/<bundle id>/` and runs `open -g -a <bundle>`.
+   The helper rescans the spool while it runs and exits about 1.5 s after the last request.
+4. Click, button, reply or dismissal: macOS starts the helper again, which writes `{"kind":"tap"|"act"|"dismiss",...}`
+   into `notifier/inbox/` and runs the FUP executable with `fup://notify`.
+5. FUP (`Application::notifierResponses` -> `MainWindow::drainNotifierInbox`) reads the inbox. A `tap` opens the
+   phone app that raised the notification (`openAppFromNotification`).
+
+## Single instance
+
+The helper is not FUP and opens no port. The only thing it starts is the FUP executable with
+`fup://notify`: that is a second launch for `QSingleApp`, which forwards the message to the running FUP and exits
+before binding anything. A dismissal never starts FUP; it is only reported to a FUP that is already running.
+
+## Permissions
+
+Each notifier app is a separate app for macOS: the first notification of every phone app asks once
+("Notifications of Waze..."). The answer is kept per app and can be changed in System Settings >
+Notifications, where each phone app appears by name and icon. If the user denies one, that app's notifications
+are dropped (FUP does not override the choice).
+
+## Limits
+
+- Notifications of a package with no cached icon (for example `com.android.shell`) keep the FUP icon.
+- Responses older than 10 minutes are ignored, so an old click never opens an app later.
+- Stale notifier apps are not removed automatically yet.

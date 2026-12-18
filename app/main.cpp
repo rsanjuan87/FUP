@@ -262,6 +262,7 @@ int main(int argc, char *argv[]) {
     QObject::connect(&app, SIGNAL(instanceStarted()), w, SLOT(showControlCenter()));
     QObject::connect(&app, &Application::launchRequested, w, &MainWindow::handleLaunchRequest);
     QObject::connect(&app, &Application::homeRequested, w, &MainWindow::openHome);
+    QObject::connect(&app, &Application::notifierResponses, w, &MainWindow::drainNotifierInbox);
     QObject::connect(&app, &Application::showRequested, w, []() {
         if (w != nullptr)
             w->showControlCenter();

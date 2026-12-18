@@ -42,6 +42,7 @@ int Defs::wsPort = 44334;
 QString Defs::UrlScheme = "fup";
 QString Defs::UrlHostLaunch = "launch";
 QString Defs::UrlHostHome = "home";
+QString Defs::UrlHostNotify = "notify";
 
 QString Defs::getPackagesKey(){return Defs::actionHeader(Defs::KEY_GET_PACKAGES);};
 
@@ -72,7 +73,7 @@ QString Defs::sanitizeDeviceId(const QString &id){
     return out;
 }
 
-QString Defs::localPath(const QString id){
+QString Defs::cacheRoot(){
     // Per-user cache folder (never the shared temp folder, where another local user could
     // pre-create or read it).
     // Optional override FUP_CACHE_DIR (QA isolation: CacheLocation ignores $HOME on macOS).
@@ -87,7 +88,11 @@ QString Defs::localPath(const QString id){
         base = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     if (base.isEmpty())
         base = QDir::homePath() + "/.cache/FUP";
-    return base+"/"+Defs::KEY_PACKAGE_ID+"/"+sanitizeDeviceId(id)+"/";
+    return base;
+}
+
+QString Defs::localPath(const QString id){
+    return cacheRoot()+"/"+Defs::KEY_PACKAGE_ID+"/"+sanitizeDeviceId(id)+"/";
 }
 
 bool Defs::ensurePrivateDir(const QString &path){

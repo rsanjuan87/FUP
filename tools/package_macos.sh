@@ -290,6 +290,10 @@ fi
 echo "ok: none"
 
 SIGN_IDENTITY="${FUP_SIGN_IDENTITY:--}"
+# Helper copied into one notifier app per phone app (banner icon); built by FUP.pro.
+[ -x "$APP/Contents/Resources/fup_notifier" ] \
+  || { echo "fup_notifier helper missing from the bundle (see app/mac_notifier/fup_notifier.m)" >&2; exit 1; }
+
 echo "== codesign (${SIGN_IDENTITY})"
 codesign --force --deep --sign "$SIGN_IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"

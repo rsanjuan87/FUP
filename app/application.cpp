@@ -51,9 +51,20 @@ bool Application::parseHomeUrl(const QUrl &url, QString *deviceId)
     return true;
 }
 
+bool Application::isNotifyUrl(const QUrl &url)
+{
+    return url.isValid() && url.scheme().compare(Defs::UrlScheme, Qt::CaseInsensitive) == 0
+           && url.host().compare(Defs::UrlHostNotify, Qt::CaseInsensitive) == 0
+           && !url.hasQuery();
+}
+
 bool Application::handleLaunchUrl(const QUrl &url)
 {
     QString deviceId, pkgId;
+    if (isNotifyUrl(url)) {
+        emit notifierResponses();
+        return true;
+    }
     if (parseHomeUrl(url, &deviceId)) {
         if (lastHomeRequest.isValid() && lastHomeRequest.elapsed() < 1000) {
             qWarning() << "fup:// home ignored: too many requests";

@@ -48,6 +48,8 @@ public:
     static QString localIconsPath(const QString id);
     static QString localWallpaperPath(const QString id);
     static QString localPath(const QString id);
+    /// Per-user cache root (FUP_CACHE_DIR override honoured), without the package folder.
+    static QString cacheRoot();
 
     /// Turns a device id (an adb serial, which comes from outside) into one safe path component.
     /// Separators, ':' and control characters become '_' and ".." never survives. The mapping
@@ -77,6 +79,8 @@ public:
     static QString UrlHostLaunch;
     /// fup://home?device=<id> opens the Home (launchpad) of a device.
     static QString UrlHostHome;
+    // fup://notify: a notifier app left responses (click, action, dismissal) in the inbox folder.
+    static QString UrlHostNotify;
 };
 
 #endif // DEFS_H

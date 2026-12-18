@@ -415,10 +415,12 @@ void MainWindow::init(){
             if (it == nativeEntries.constEnd())
                 return;
             const QPointer<Device> dev = it->device;
-            showControlCenter();
-            if (!dev.isNull())
-                enterDevice(dev->id());
+            openAppFromNotification(dev.isNull() ? QString() : dev->id(), it->entry.pkgId);
         });
+        connect(macNotifications, &MacNotifications::appActivated, this,
+                &MainWindow::openAppFromNotification);
+        // Responses left by the notifier apps while FUP was not running.
+        QTimer::singleShot(2000, this, &MainWindow::drainNotifierInbox);
         connect(macNotifications, &MacNotifications::deliveryFailed, this,
                 [this](const QString &identity) {
             const auto it = nativeEntries.constFind(identity);
@@ -1177,6 +1179,34 @@ void MainWindow::handleLaunchRequest(QString deviceId, QString pkgId){
     pendingLaunch.age.start();
 }
 
+void MainWindow::openAppFromNotification(const QString &deviceId, const QString &pkgId){
+    Device *device = deviceId.isEmpty() ? nullptr : devicesManager->get(deviceId);
+    if (device == nullptr) {
+        showControlCenter();
+        return;
+    }
+    bool launchable = false;
+    if (Device::isValidPackageId(pkgId)) {
+        foreach (LauncherInfo *info, device->launchers()) {
+            if (info->pkgId == pkgId) {
+                launchable = true;
+                break;
+            }
+        }
+    }
+    if (launchable) {
+        handleLaunchRequest(deviceId, pkgId);
+        return;
+    }
+    showControlCenter();
+    enterDevice(deviceId);
+}
+
+void MainWindow::drainNotifierInbox(){
+    if (macNotifications != nullptr)
+        macNotifications->drainNotifierInbox();
+}
+
 void MainWindow::parceReceivedMessage(quint32 instanceId, QByteArray message){
     Q_UNUSED(instanceId)
     Application *application = qobject_cast<Application *>(QCoreApplication::instance());
@@ -1671,6 +1701,14 @@ void MainWindow::deliverNative(Device *device, const NotificationHelper::Entry &
         iconPath = Defs::safeIconFile(device->id(), entry.pkgId);
     if (iconPath.isEmpty())
         iconPath = QStringLiteral(":/imgs/tray/tray_dark");
+    // The banner is posted by a notifier app wearing the icon and name of the phone app.
+    MacNotifications::Origin origin;
+    origin.deviceId = device->id();
+    origin.pkgId = entry.pkgId;
+    origin.label = appLabel.isEmpty() ? title : appLabel;
+    origin.iconFile = Defs::safeIconFile(device->id(), entry.pkgId);
+    if (origin.iconFile.isEmpty())
+        origin.iconFile = Defs::safeIconFile(device->id(), entry.icon);
     QList<MacNotifications::Action> actions;
     if (entry.otp.confidence != OtpConfidence::Low && !entry.otp.code.isEmpty())
         actions.append({NotificationHelper::kOtpCopyActionIndex, tr("Copy", "otp.copy"), false});
@@ -1678,7 +1716,7 @@ void MainWindow::deliverNative(Device *device, const NotificationHelper::Entry &
         actions.append({a.index, a.title, a.hasReply});
     macNotifications->post(entry.identity, title, subtitle, entry.msg,
                            device->id() + QLatin1Char('/') + entry.pkgId,
-                           entry.postTime, iconPath, actions, entry.silent);
+                           entry.postTime, iconPath, actions, entry.silent, origin);
 }
 
 QString MainWindow::deviceDisplayName(const QString &deviceId) const

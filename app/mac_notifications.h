@@ -18,6 +18,17 @@ public:
         bool hasReply = false;
     };
 
+    /// Where a notification came from. With an icon file the banner is posted by a small notifier
+    /// app named and iconified like the phone app (see MacNotifierApps), so macOS shows that
+    /// app's icon; without one FUP posts it itself.
+    struct Origin {
+        QString deviceId;
+        QString pkgId;
+        QString label;
+        QString iconFile;
+        bool isValid() const { return !deviceId.isEmpty() && !pkgId.isEmpty() && !iconFile.isEmpty(); }
+    };
+
     explicit MacNotifications(QObject *parent = nullptr);
     ~MacNotifications() override;
 
@@ -31,18 +42,27 @@ public:
     /// Delivers (or replaces) a notification. `identity` is the desktop notification identity.
     void post(const QString &identity, const QString &title, const QString &subtitle,
               const QString &body, const QString &threadId, qint64 postTimeMs,
-              const QString &iconPath, const QList<Action> &actions, bool silent = false);
+              const QString &iconPath, const QList<Action> &actions, bool silent = false,
+              const Origin &origin = Origin());
     void remove(const QString &identity);
+    /// Reads what the notifier apps reported (clicks, actions, dismissals) and emits the signals.
+    /// Called when fup://notify arrives and once at startup.
+    void drainNotifierInbox();
 
 signals:
     void actionReceived(const QString &identity, int actionIndex, const QString &reply);
     void dismissed(const QString &identity);
     void activated(const QString &identity);
+    /// A notification of a notifier app was clicked: open that app of that phone.
+    void appActivated(const QString &deviceId, const QString &pkgId);
     /// The user denied permission (or it is unavailable): the caller should fall back.
     void deliveryFailed(const QString &identity);
     void permissionChanged(bool allowed);
 
 private:
+    void postDirect(const QString &identity, const QString &title, const QString &subtitle,
+                    const QString &body, const QString &threadId, qint64 postTimeMs,
+                    const QString &iconPath, const QList<Action> &actions, bool silent);
     void postImpl(const QString &identity, const QString &title, const QString &subtitle,
                   const QString &body, const QString &threadId, const QString &iconPath,
                   const QList<Action> &actions, bool silent) const;
