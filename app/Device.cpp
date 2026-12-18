@@ -1280,6 +1280,32 @@ bool Device::nulled(){
     return config == nullptr;
 }
 
+namespace { constexpr qint64 kContactWindowMs = 3 * 60 * 1000; }
+
+bool Device::online()
+{
+    if (nulled() || status() == QLatin1String("offline"))
+        return false;
+    if (_adbPresent)
+        return true;
+    return _commandChannelUp || (_contact.isValid() && _contact.elapsed() < kContactWindowMs);
+}
+
+void Device::touchContact()
+{
+    _contact.start();
+    refreshOnline();
+}
+
+void Device::refreshOnline()
+{
+    const bool now = online();
+    if (now == _lastOnline)
+        return;
+    _lastOnline = now;
+    emit deviceUpdated(id());
+}
+
 bool Device::isValidActivityName(const QString &name)
 {
     static const QRegularExpression pattern(QRegularExpression::anchoredPattern(
@@ -1827,6 +1853,9 @@ void Device::setCommandChannelUp(bool up)
     if (_commandChannelUp == up)
         return;
     _commandChannelUp = up;
+    if (up)
+        _contact.start();
+    refreshOnline();
     refreshPairing();
     if (!up && callActive) {
         // After a reconnect the phone sends a snapshot when a call is still active.
