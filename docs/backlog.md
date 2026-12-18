@@ -16,6 +16,7 @@ Summary
 | B10 | More languages through Qt `.ts` | P2 |
 | B11 | Continuous integration | P1 |
 | B12 | Wireless adb pairing (BLE / Wi-Fi) | P2 |
+| B13 | Free window dragging in FUP Desktop (workaround) | P2 |
 
 ## B1. Real-phone test pass (P0)
 
@@ -148,6 +149,21 @@ Acceptance criteria:
 - Security review by `sara` before release.
 
 Owner: `valeria`, `sara`.
+
+## B13. Free window dragging in FUP Desktop (workaround) (P2)
+
+Context: phones without a desktop mode of their own (Redmi, MIUI / Android 13) run FUP's shell on the virtual display. Apps open as freeform tasks, but the system draws no title bar or resize handles there, so the user cannot drag a window. Today the shell offers buttons only (long press on a taskbar icon: snap left/right, maximize, center, move in steps, close), implemented with `am task resize` through the `window_action` command. Checked on a Redmi Note 11 Pro (MIUI, Android 13): `am task resize <taskId> l t r b` moves and resizes freeform tasks on the virtual display.
+
+Acceptance criteria:
+- A window can be moved by dragging a title bar and resized by dragging its edges and corners, with the pointer in the scrcpy window.
+- Design note first, comparing: (a) overlay title bars drawn by the shell (`TYPE_APPLICATION_OVERLAY` on the display; needs the overlay permission and the task bounds), (b) bars drawn by the desktop app over the scrcpy video and turned into `am task resize` calls (no phone-side permission, but latency and bounds polling), (c) keeping the button controls only. The note picks one and states the cost.
+- Window bounds are kept inside the free area between the status bar and the taskbar.
+- Dragging does not flood adb: updates are throttled and the last position is always applied.
+- Only the display owned by this device's FUP Desktop is controlled; the existing validation of package, action and display id stays.
+- Works only when the FUP shell is in use (automatic mode on a phone without its own desktop, or the "FUP desktop (workaround)" setting). With the phone's own desktop nothing here is active.
+- Tested on the MIUI phone and the emulator, with results in the QA report.
+
+Owner: `valeria` (shell and desktop), `tomas` (interaction design).
 
 ## Open decisions for the owner
 

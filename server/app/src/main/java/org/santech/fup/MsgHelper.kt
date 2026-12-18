@@ -139,6 +139,11 @@ class MsgHelper {
             } else {
                 ""
             }
+            // The input-method "keyboard layout changed" status is noise on the computer; other
+            // notifications without Android sound (including FUP's debug test) still need mirroring.
+            val searchableText = "$title $text"
+            val silentStatus = searchableText.contains("keyboard layout", ignoreCase = true)
+                || searchableText.contains("keyboard layout set", ignoreCase = true)
             // v1 fields first (a v1 desktop reads only those), then the v2 additions.
             val body = JSONObject()
                 .put("status", status)
@@ -159,13 +164,7 @@ class MsgHelper {
                 .put("ongoing", notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
                 .put("persistent", notification.flags and Notification.FLAG_NO_CLEAR != 0
                     || notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
-                .put("silent", (notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
-                    || ((notification.defaults and Notification.DEFAULT_SOUND) == 0
-                        && (notification.defaults and Notification.DEFAULT_VIBRATE) == 0
-                        && notification.sound == null)
-                    || pkg == "com.android.inputmethod.latin"
-                    || pkg.contains("keyboard")
-                    || pkg.contains("ime"))
+                .put("silent", silentStatus)
                 .put("actions", actions)
                 .put("otpContext", otpContext)
                 .toString()

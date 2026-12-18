@@ -10,6 +10,9 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QImage>
+#include <QPoint>
+#include <QVector>
 #include <QSvgRenderer>
 #include <QPainter>
 #include <QTimer>
@@ -86,16 +89,121 @@ QPixmap BrandLogos::pixmap(const QString &brandId, int size, qreal devicePixelRa
 {
     if (size <= 0 || !hasLogo(brandId))
         return QPixmap();
+    // Some logos are an SVG wrapper around an embedded PNG (<image href="data:image/png;base64,...">),
+    // which Qt's SVG renderer leaves blank: draw the embedded bitmap directly.
+    QImage embedded;
+    {
+        QFile f(cachePath(brandId));
+        if (f.open(QIODevice::ReadOnly)) {
+            const QByteArray svg = f.read(kMaxLogoBytes + 1);
+            const int at = svg.indexOf("data:image/");
+            if (at >= 0) {
+                const int comma = svg.indexOf("base64,", at);
+                const int end = comma < 0 ? -1 : svg.indexOf('"', comma);
+                if (comma >= 0 && end > comma)
+                    embedded.loadFromData(QByteArray::fromBase64(svg.mid(comma + 7, end - comma - 7)));
+            }
+        }
+    }
+    if (!embedded.isNull()) {
+        // Remove a white (or near white) backdrop connected to the border, so the logo sits
+        // on any card colour. Flood fill from the edges; white inside the logo stays.
+        embedded = embedded.convertToFormat(QImage::Format_ARGB32);
+        const int w = embedded.width(), h = embedded.height();
+        // Pixels reachable from the border that are mostly white: the backdrop and the anti-aliased
+        // halo of the logo edge. Each gets an alpha from its distance to white, with the colour
+        // un-blended from white, so the edge stays clean on any card colour.
+        auto minChannel = [&](int x, int y) {
+            const QRgb p = embedded.pixel(x, y);
+            if (qAlpha(p) < 20)
+                return 255;
+            return qMin(qRed(p), qMin(qGreen(p), qBlue(p)));
+        };
+        QVector<char> seen(w * h, 0);
+        QVector<QPoint> stack;
+        auto push = [&](int x, int y) {
+            if (x < 0 || y < 0 || x >= w || y >= h || seen[y * w + x] || minChannel(x, y) < 150)
+                return;
+            seen[y * w + x] = 1;
+            stack.append(QPoint(x, y));
+        };
+        for (int x = 0; x < w; ++x) { push(x, 0); push(x, h - 1); }
+        for (int y = 0; y < h; ++y) { push(0, y); push(w - 1, y); }
+        while (!stack.isEmpty()) {
+            const QPoint pt = stack.takeLast();
+            const QRgb p = embedded.pixel(pt);
+            const int m = minChannel(pt.x(), pt.y());
+            if (m >= 250 || qAlpha(p) < 20) {
+                embedded.setPixel(pt, qRgba(0, 0, 0, 0));
+            } else {
+                const qreal a = (255.0 - m) / 255.0;
+                auto unblend = [a](int c) { return qBound(0, qRound((c - 255.0 * (1.0 - a)) / a), 255); };
+                embedded.setPixel(pt, qRgba(unblend(qRed(p)), unblend(qGreen(p)), unblend(qBlue(p)),
+                                            qRound(a * 255)));
+            }
+            push(pt.x() + 1, pt.y()); push(pt.x() - 1, pt.y());
+            push(pt.x(), pt.y() + 1); push(pt.x(), pt.y() - 1);
+        }
+
+        // The Xiaomi asset is a white mark on an opaque orange tile. The white border pass above
+        // removes the outer matte; now strip the dominant orange tile and retain the white mark.
+        if (brandId == QLatin1String("xiaomi")) {
+            QHash<QRgb, int> colorCounts;
+            for (int y = 0; y < h; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    const QRgb p = embedded.pixel(x, y);
+                    if (qAlpha(p) >= 20 && minChannel(x, y) < 240)
+                        ++colorCounts[p];
+                }
+            }
+
+            QRgb background = 0;
+            int backgroundCount = 0;
+            for (auto it = colorCounts.cbegin(); it != colorCounts.cend(); ++it) {
+                if (it.value() > backgroundCount) {
+                    background = it.key();
+                    backgroundCount = it.value();
+                }
+            }
+
+            if (backgroundCount >= (w * h) / 8) {
+                const qreal bgR = qRed(background);
+                const qreal bgG = qGreen(background);
+                const qreal bgB = qBlue(background);
+                const qreal toWhiteR = 255.0 - bgR;
+                const qreal toWhiteG = 255.0 - bgG;
+                const qreal toWhiteB = 255.0 - bgB;
+                const qreal denominator = toWhiteR * toWhiteR + toWhiteG * toWhiteG
+                                          + toWhiteB * toWhiteB;
+                if (denominator > 0.0) {
+                    for (int y = 0; y < h; ++y) {
+                        for (int x = 0; x < w; ++x) {
+                            const QRgb p = embedded.pixel(x, y);
+                            if (qAlpha(p) < 20)
+                                continue;
+                            const qreal coverage = qBound(0.0,
+                                ((qRed(p) - bgR) * toWhiteR + (qGreen(p) - bgG) * toWhiteG
+                                 + (qBlue(p) - bgB) * toWhiteB) / denominator,
+                                1.0);
+                            const int alpha = qRound(qAlpha(p) * coverage);
+                            embedded.setPixel(x, y, alpha < 5 ? qRgba(0, 0, 0, 0)
+                                                               : qRgba(255, 255, 255, alpha));
+                        }
+                    }
+                }
+            }
+        }
+    }
     QSvgRenderer renderer(cachePath(brandId));
-    if (!renderer.isValid())
+    if (embedded.isNull() && !renderer.isValid())
         return QPixmap();
     const qreal dpr = devicePixelRatio > 0 ? devicePixelRatio : 1.0;
     const int px = qRound(size * dpr);
     QPixmap out(px, px);
     out.fill(Qt::transparent);
     // Keep the logo proportions and center it on the square canvas.
-    QSizeF logoSize = renderer.viewBoxF().size();
-    if (logoSize.isEmpty())
+    QSizeF logoSize = embedded.isNull() ? renderer.viewBoxF().size() : QSizeF(embedded.size());
+    if (logoSize.isEmpty() && embedded.isNull())
         logoSize = QSizeF(renderer.defaultSize());
     QRectF target(0, 0, px, px);
     if (!logoSize.isEmpty()) {
@@ -105,7 +213,11 @@ QPixmap BrandLogos::pixmap(const QString &brandId, int size, qreal devicePixelRa
     }
     QPainter painter(&out);
     painter.setRenderHint(QPainter::Antialiasing);
-    renderer.render(&painter, target);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    if (!embedded.isNull())
+        painter.drawImage(target, embedded);
+    else
+        renderer.render(&painter, target);
     painter.end();
     out.setDevicePixelRatio(dpr);
     return out;

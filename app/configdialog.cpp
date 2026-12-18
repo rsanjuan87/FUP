@@ -125,6 +125,10 @@ void ConfigDialog::buildPopupSettings(){
                             "otp.auto_copy.tip"));
     layout->addRow(QString(), listenCheck);
     layout->addRow(QString(), otpCheck);
+    wifiLinkCheck = new QCheckBox(tr("Keep phones connected over Wi-Fi after USB or adb disconnects", "wifi.autolink"), form);
+    wifiLinkCheck->setToolTip(tr("When a phone connects over adb, FUP turns on the Wi-Fi link (this computer must be on the same network) and reconnects over Wi-Fi when adb is gone.",
+                                 "wifi.autolink.tip"));
+    layout->addRow(QString(), wifiLinkCheck);
 
     auto select = [](QComboBox *combo, const QString &value) {
         const int index = combo->findData(value);
@@ -135,6 +139,7 @@ void ConfigDialog::buildPopupSettings(){
     select(motionCombo, config->uiSetting("ui/reducedMotion", "auto").toString());
     listenCheck->setChecked(config->uiSetting("calls/listenExperimental", true).toBool());
     otpCheck->setChecked(config->otpAutoCopy());
+    wifiLinkCheck->setChecked(config->wifiAutoLink());
 
     ui->gridLayout->removeWidget(ui->buttonBox);
     ui->gridLayout->addWidget(form, 1, 0, 1, 1);
@@ -166,6 +171,7 @@ void ConfigDialog::accept(){
     config->setUiSetting("ui/reducedMotion", motionCombo->currentData().toString());
     config->setUiSetting("calls/listenExperimental", listenCheck->isChecked());
     config->setOtpAutoCopy(otpCheck->isChecked());
+    config->setUiSetting("wifi/autoLink", wifiLinkCheck->isChecked());
     config->save();
     QDialog::accept();
 }

@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QWizard>
 #include <QWizardPage>
+#include <functional>
 
 class QCheckBox;
 class QLabel;
@@ -20,7 +21,7 @@ class OnboardingDialog : public QWizard
 {
     Q_OBJECT
 public:
-    enum PageId { WelcomePageId, ToolsPageId, PhonePageId, DonePageId };
+    enum PageId { WelcomePageId, ToolsPageId, NotificationsPageId, PhonePageId, DonePageId };
 
     explicit OnboardingDialog(QWidget *parent = nullptr, PageId start = WelcomePageId);
 
@@ -29,8 +30,22 @@ public:
     /// Opens the wizard on the Tools page (modal) and returns the dialog result.
     static int runToolsCheck(QWidget *parent);
 
+    /// Asks the system for the notification permission and reports the answer. Set by the main
+    /// window on macOS; when empty the Notifications page is skipped.
+    using PermissionRequester = std::function<void(std::function<void(bool)>)>;
+    static void setNotificationRequester(PermissionRequester requester);
+    static PermissionRequester notificationRequester();
+
 protected:
     void done(int result) override;
+    int nextId() const override;
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+
+private:
+    void hideRulers();
 };
 
 class WelcomePage : public QWizardPage
@@ -98,6 +113,18 @@ private:
     QLabel *hint_ = nullptr;
     QProcess adb_;
     QTimer timer_;
+};
+
+/// One permission, one page: the system notification permission.
+class NotificationsPage : public QWizardPage
+{
+    Q_OBJECT
+public:
+    explicit NotificationsPage(QWidget *parent = nullptr);
+
+private:
+    QLabel *status_ = nullptr;
+    QPushButton *allow_ = nullptr;
 };
 
 class DonePage : public QWizardPage

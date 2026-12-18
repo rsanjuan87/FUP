@@ -59,6 +59,7 @@ struct PendingPost {
     QString threadId;
     QString iconPath;
     QList<MacNotifications::Action> actions;
+    bool silent = false;
 };
 
 } // namespace
@@ -87,11 +88,14 @@ struct MacNotifications::Private {
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler
 {
     Q_UNUSED(center)
-    Q_UNUSED(notification)
+    const bool silent = [notification.request.content.userInfo[@"fupSilent"] boolValue];
     if (@available(macOS 11.0, *)) {
-        completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
+        // Silent Android status notifications still appear in Notification Center, but never
+        // create a banner or sound. Ordinary notifications keep banner + list presentation.
+        completionHandler(silent ? UNNotificationPresentationOptionList
+                                 : (UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList));
     } else {
-        completionHandler(UNNotificationPresentationOptionAlert);
+        completionHandler(silent ? UNNotificationPresentationOptionNone : UNNotificationPresentationOptionAlert);
     }
 }
 
@@ -249,7 +253,7 @@ void MacNotifications::requestAuthorization(std::function<void(bool)> callback)
                     return;
                 if (ok) {
                     owner->postImpl(post.identity, post.title, post.subtitle, post.body, post.threadId,
-                                    post.iconPath, post.actions);
+                                    post.iconPath, post.actions, post.silent);
                 } else {
                     emit owner->deliveryFailed(post.identity);
                 }
@@ -273,13 +277,14 @@ void MacNotifications::requestAuthorization(std::function<void(bool)> callback)
 
 void MacNotifications::post(const QString &identity, const QString &title, const QString &subtitle,
                             const QString &body, const QString &threadId, qint64 postTimeMs,
-                            const QString &iconPath, const QList<MacNotifications::Action> &actions)
+                            const QString &iconPath, const QList<MacNotifications::Action> &actions,
+                            bool silent)
 {
     Q_UNUSED(postTimeMs)
     if (!isSupported())
         return;
     if (d->permission == Permission::Allowed) {
-        postImpl(identity, title, subtitle, body, threadId, iconPath, actions);
+        postImpl(identity, title, subtitle, body, threadId, iconPath, actions, silent);
         return;
     }
 
@@ -291,11 +296,12 @@ void MacNotifications::post(const QString &identity, const QString &title, const
     pending.threadId = threadId;
     pending.iconPath = iconPath;
     pending.actions = actions;
+    pending.silent = silent;
 
     refreshPermission([this, pending](Permission value) {
         if (value == Permission::Allowed) {
             postImpl(pending.identity, pending.title, pending.subtitle, pending.body,
-                     pending.threadId, pending.iconPath, pending.actions);
+                     pending.threadId, pending.iconPath, pending.actions, pending.silent);
         } else if (value == Permission::NotDetermined) {
             d->pending.push_back(pending);
             requestAuthorization();
@@ -311,7 +317,7 @@ static NSString *registerCategory(NSMutableDictionary *categories, NSMutableArra
 void MacNotifications::postImpl(const QString &identity, const QString &title,
                                 const QString &subtitle, const QString &body,
                                 const QString &threadId, const QString &iconPath,
-                                const QList<MacNotifications::Action> &actions) const
+                                const QList<MacNotifications::Action> &actions, bool silent) const
 {
     @autoreleasepool {
         UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
@@ -320,8 +326,10 @@ void MacNotifications::postImpl(const QString &identity, const QString &title,
         content.subtitle = toNSString(cleanText(subtitle, 120));
         content.body = toNSString(cleanText(body, 500));
         content.threadIdentifier = toNSString(threadId);
+        content.userInfo = @{ @"fupSilent": @(silent) };
         if (@available(macOS 12.0, *))
-            content.interruptionLevel = UNNotificationInterruptionLevelActive;
+            content.interruptionLevel = silent ? UNNotificationInterruptionLevelPassive
+                                               : UNNotificationInterruptionLevelActive;
 
         NSString *categoryId = registerCategory(d->categories, d->categoryOrder, actions);
         if (categoryId != nil)
@@ -478,7 +486,7 @@ void MacNotifications::requestAuthorization(std::function<void(bool)> callback)
         callback(false);
 }
 void MacNotifications::post(const QString &, const QString &, const QString &, const QString &,
-                            const QString &, qint64, const QString &, const QList<MacNotifications::Action> &)
+                            const QString &, qint64, const QString &, const QList<MacNotifications::Action> &, bool)
 {
 }
 void MacNotifications::remove(const QString &) {}

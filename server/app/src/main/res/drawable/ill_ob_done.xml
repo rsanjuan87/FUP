@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="300dp"
+    android:height="180dp"
+    android:viewportWidth="300"
+    android:viewportHeight="180">
+    <path
+        android:pathData="M 80 90 A 70 70 0 1 0 220 90 A 70 70 0 1 0 80 90 Z"
+        android:fillColor="#1A8247"
+        android:fillAlpha="0.14"/>
+    <path
+        android:pathData="M 104 90 A 46 46 0 1 0 196 90 A 46 46 0 1 0 104 90 Z"
+        android:fillColor="#1A8247"/>
+    <path
+        android:pathData="M 92 90 A 58 58 0 1 0 208 90 A 58 58 0 1 0 92 90 Z"
+        android:strokeColor="#8FCBA5" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path
+        android:pathData="M 122.8 90 L 143.2 110.4 L 180.6 66.2"
+        android:strokeColor="#FFFFFF" android:strokeWidth="10" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path
+        android:pathData="M 62 38 L 65 47 L 74 50 L 65 53 L 62 62 L 59 53 L 50 50 L 59 47 Z"
+        android:fillColor="#8FCBA5"/>
+    <path
+        android:pathData="M 240 39 L 242.25 45.75 L 249 48 L 242.25 50.25 L 240 57 L 237.75 50.25 L 231 48 L 237.75 45.75 Z"
+        android:fillColor="#B9C9DE"/>
+    <path
+        android:pathData="M 244 121 L 247.25 130.75 L 257 134 L 247.25 137.25 L 244 147 L 240.75 137.25 L 231 134 L 240.75 130.75 Z"
+        android:fillColor="#8FCBA5"/>
+    <path
+        android:pathData="M 66 126 L 68 132 L 74 134 L 68 136 L 66 142 L 64 136 L 58 134 L 64 132 Z"
+        android:fillColor="#B9C9DE"/>
+    <path
+        android:pathData="M 96 28 A 4 4 0 1 0 104 28 A 4 4 0 1 0 96 28 Z"
+        android:fillColor="#B9C9DE"/>
+    <path
+        android:pathData="M 208 160 A 4 4 0 1 0 216 160 A 4 4 0 1 0 208 160 Z"
+        android:fillColor="#8FCBA5"/>
+    <path
+        android:pathData="M 36 98 A 4 4 0 1 0 44 98 A 4 4 0 1 0 36 98 Z"
+        android:fillColor="#1A8247"/>
+    <path
+        android:pathData="M 260 92 A 4 4 0 1 0 268 92 A 4 4 0 1 0 260 92 Z"
+        android:fillColor="#7F9BBE"/>
+</vector>

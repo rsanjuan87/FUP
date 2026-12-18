@@ -195,6 +195,22 @@ QWidget *DeviceSettingsPanel::buildDisplayPage()
     form->addRow(tr("Video in windows", "device.render"), renderCombo);
     form->addRow(tr("Video codec", "cc.set.codec"), codecCombo);
     form->addRow(tr("Resize display with the window", "cc.set.flex"), flexCombo);
+    desktopCombo = new QComboBox(videoBox);
+    desktopCombo->addItem(tr("Automatic", "cc.set.desktop.auto"), QStringLiteral("auto"));
+    desktopCombo->addItem(tr("The phone's own desktop", "cc.set.desktop.system"), QStringLiteral("system"));
+    desktopCombo->addItem(tr("FUP desktop (workaround)", "cc.set.desktop.fup"), QStringLiteral("fup"));
+    desktopCombo->setAccessibleName(tr("Virtual desktop", "cc.set.desktop"));
+    desktopCombo->setToolTip(tr("Automatic uses the phone's own desktop mode when it has one and FUP's desktop "
+                                "otherwise. The workaround always uses FUP's desktop and turns on freeform "
+                                "windows on the phone.", "cc.set.desktop.tip"));
+    form->addRow(tr("Virtual desktop", "cc.set.desktop"), desktopCombo);
+    connect(desktopCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int) {
+        if (loading || id.isEmpty())
+            return;
+        const QString v = desktopCombo->currentData().toString();
+        config->setDeviceSetting(id, "desktopMode", v == "auto" ? QVariant() : QVariant(v));
+        changed("desktopMode");
+    });
     bindOverrideCombo(renderCombo, "renderMode");
     bindOverrideCombo(codecCombo, "videoCodec");
     bindOverrideCombo(flexCombo, "flexDisplay");
@@ -398,6 +414,7 @@ void DeviceSettingsPanel::reload()
     setCombo(flexCombo, flex.isValid() ? (flex.toBool() ? "true" : "false") : QString());
     setCombo(audioCombo, raw("audio").toString());
     setCombo(otpCombo, raw("otpAutoCopy").toString());
+    setCombo(desktopCombo, config->desktopMode(id));
     audioHint->setText(config->coherenceMode
                            ? tr("Global setting: the app windows are silent.", "cc.set.audio.global_off")
                            : tr("Global setting: the app windows play sound.", "cc.set.audio.global_on"));

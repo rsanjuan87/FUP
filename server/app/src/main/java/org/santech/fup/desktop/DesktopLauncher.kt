@@ -20,4 +20,16 @@ object DesktopLauncher {
             .put("displayId", displayId)
         return CommandSocket.send(msg)
     }
+
+    /** Window controls (left, right, max, center, move_*, close). False when the desktop is not connected. */
+    fun windowAction(app: DesktopApp, displayId: Int, action: String): Boolean {
+        val msg = JSONObject()
+            .put("v", 2)
+            .put("type", "window_action")
+            .put("id", "w-" + System.nanoTime())
+            .put("package", app.pkg)
+            .put("action", action)
+            .put("displayId", displayId)
+        return CommandSocket.send(msg)
+    }
 }

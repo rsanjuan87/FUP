@@ -95,7 +95,11 @@ object Handshake {
         FeedBack.init(context)
         CallMonitor.refresh(context)
         if (FeedBack.deviceId.isNullOrEmpty()) return scheduleRetry(context)
-        val reply = FeedBack.i.postHelloBlocking(body(context)) ?: return scheduleRetry(context)
+        val reply = FeedBack.i.postHelloBlocking(body(context)) ?: run {
+            // Paired over Wi-Fi and the computer did not answer: it may have a new address.
+            if (Transport.isWifi) WifiPairClient.rediscover()
+            return scheduleRetry(context)
+        }
         when (Pairing.state) {
             PairState.PAIRED -> {
                 // attempt is not reset here: only a hello_ack on the socket does that.

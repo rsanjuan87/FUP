@@ -180,6 +180,12 @@ public:
     bool audioEnabled(const QString &devId);
     bool notificationsEnabled(const QString &devId);
     bool callsEnabled(const QString &devId);
+    /// Virtual desktop: "auto" (FUP's own desktop only when the phone has none), "system" (never
+    /// replace the phone's desktop) or "fup" (workaround: always FUP's desktop, freeform enabled).
+    QString desktopMode(const QString &devId);
+    /// Global: a phone connected over adb also gets the Wi-Fi link and stays connected over Wi-Fi
+    /// when the cable or adb goes away. On by default.
+    bool wifiAutoLink();
     bool autoReconnect(const QString &devId);
     /// Copy detected OTP codes automatically. Global default on (ui/otpAutoCopy); a device can
     /// force "on" or "off" with the deviceSetting "otpAutoCopy" (missing = use global).

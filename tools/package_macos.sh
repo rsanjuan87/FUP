@@ -3,7 +3,7 @@
 #
 # Usage: tools/package_macos.sh [OUT_DIR] [BUILD_DIR]
 #   OUT_DIR    where FUP.app (and FUP.dmg if FUP_MAKE_DMG=1) are written
-#              (default: a new mktemp dir, printed at the end)
+#              (default: /Users/san/Projects/FUP/dist)
 #   BUILD_DIR  shadow build dir (default: OUT_DIR/build)
 #
 # Env:
@@ -24,8 +24,8 @@
 #   - the bundle contains no adb, scrcpy or scrcpy-server binary
 # See docs/tools_release.md.
 #
-# Writes only inside OUT_DIR / BUILD_DIR. Never opens the app, never runs
-# lsregister (that would register the fup:// handler to a scratch path).
+# Writes only inside OUT_DIR / BUILD_DIR. It registers the final stable bundle
+# with LaunchServices and launches only /Users/san/Projects/FUP/dist/FUP.app.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -39,10 +39,10 @@ for t in "$QMAKE" "$MACDEPLOYQT"; do
   [ -x "$t" ] || { echo "missing tool: $t" >&2; exit 1; }
 done
 
-OUT="${1:-$(mktemp -d "${TMPDIR:-/tmp}/fup_pkg.XXXXXX")}"
+OUT="${1:-/Users/san/Projects/FUP/dist}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
-BUILD="${2:-$OUT/build}"
+BUILD="${2:-$(mktemp -d "${TMPDIR:-/tmp}/fup_build.XXXXXX")}"
 mkdir -p "$BUILD"
 BUILD="$(cd "$BUILD" && pwd)"
 case "$BUILD" in "$REPO"/app|"$REPO"/app/*) echo "do not build inside app/" >&2; exit 1;; esac
@@ -304,6 +304,19 @@ if [ "${FUP_MAKE_DMG:-0}" = 1 ]; then
   rm -f "$OUT/FUP.dmg"
   hdiutil create -volname FUP -srcfolder "$APP" -ov -format UDZO "$OUT/FUP.dmg"
   ls -lh "$OUT/FUP.dmg"
+fi
+
+# The stable path is what macOS Notification Center, LaunchServices and the fup:// handler remember.
+# Never open a scratch build directory from the script.
+if [ "$OUT" = "/Users/san/Projects/FUP/dist" ] || [ "$OUT" = "/Users/san/Projects/FUP/dist/" ]; then
+  echo "== register stable bundle"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" >/dev/null 2>&1 || true
+  if [ "${FUP_LAUNCH:-1}" = 1 ]; then
+    echo "== launch stable bundle"
+    pkill -f '/FUP.app/Contents/MacOS/FUP' 2>/dev/null || true
+    sleep 1
+    open "$APP"
+  fi
 fi
 
 echo "== done: $APP"

@@ -38,6 +38,7 @@ class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
 class QProgressBar;
+class QNetworkAccessManager;
 class QStackedWidget;
 class QTabBar;
 class QVBoxLayout;
@@ -106,6 +107,7 @@ public slots:
     // when the control center, the Home window, the tools dialog and the setup wizard exist. ----
     /// Opens the control center: the device list (main window).
     void showControlCenter();
+    void openWifiPairing();
     /// Opens the devices control center (menu Devices, toolbar, tray, Ctrl+Shift+D).
     void openControlCenter();
     /// Opens Home (the per-device app launcher window) for a device (header button, tray, Ctrl+Shift+H).
@@ -113,8 +115,10 @@ public slots:
     /// Opens the per-device configuration (control center, Settings panel of that device).
     /// Device header, menu Devices and toolbar call it with the current device.
     void openDeviceSettings(const QString &deviceId);
-    /// Opens the tools status dialog and starts a check (menu Help, tray, empty state).
+    /// Opens the tools status dialog and starts a tools check (menu Help, empty state).
     void openToolsCheck();
+    /// Checks FUP updates and opens the tools status dialog (tray menu).
+    void openUpdatesCheck();
     /// Opens the setup wizard on its phone page (menu Help, empty states).
     void openSetupPhone();
 
@@ -216,6 +220,9 @@ private:
     void retryPendingLaunch();
     /// Short message: in the status bar while the window is visible, else a tray balloon.
     void showTrayInfo(const QString &text, bool isError = false);
+    void checkAppForUpdates();
+    void showAppUpdateCheckResult(bool ok, const QString &latestVersion = QString(),
+                                 const QString &releaseUrl = QString());
 
     // ---- Per-app native launchers and context menus ----
     void showAppContextMenu(QToolButton *btn, const QPoint &globalPos);
@@ -390,6 +397,9 @@ private:
     QAction *actionCheckTools = nullptr;
     QAction *actionSetupPhone = nullptr;
     QAction *trayShowAction = nullptr;
+    QNetworkAccessManager *appUpdateNetwork = nullptr;
+    QString appUpdateReleaseUrl;
+    bool appUpdateCheckRunning = false;
 
     // Empty-state page (one widget, content swapped per state)
     QWidget *emptyRoot = nullptr;

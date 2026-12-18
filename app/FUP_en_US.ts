@@ -1988,6 +1988,37 @@ You can check the tools again any time from Settings or the tray menu.</translat
         <translation>Check tools...</translation>
     </message>
     <message>
+        <location filename="mainwindow.cpp" line="437"/>
+        <source>Check for updates</source>
+        <comment>tray.check_updates</comment>
+        <translation>Check for updates</translation>
+    </message>
+    <message>
+        <source>FUP update check</source>
+        <comment>tray.update_title</comment>
+        <translation>FUP update check</translation>
+    </message>
+    <message>
+        <source>FUP update available</source>
+        <comment>tray.update_title</comment>
+        <translation>FUP update available</translation>
+    </message>
+    <message>
+        <source>Could not check for FUP updates.</source>
+        <comment>tray.update_failed</comment>
+        <translation>Could not check for FUP updates.</translation>
+    </message>
+    <message>
+        <source>FUP %1 is available. Click to open its release page.</source>
+        <comment>tray.update_available</comment>
+        <translation>FUP %1 is available. Click to open its release page.</translation>
+    </message>
+    <message>
+        <source>FUP is up to date (version %1).</source>
+        <comment>tray.up_to_date</comment>
+        <translation>FUP is up to date (version %1).</translation>
+    </message>
+    <message>
         <location filename="mainwindow.cpp" line="445"/>
         <source>Settings...</source>
         <comment>tray.settings</comment>

@@ -47,8 +47,12 @@ enum class OnboardingPage(val ids: List<SetupId>, val skippable: Boolean) {
     WELCOME(emptyList(), false),
     LISTENER(listOf(SetupId.NOTIFICATION_ACCESS), false),
     POST_NOTIFICATIONS(listOf(SetupId.POST_NOTIFICATIONS), true),
-    CALLS(listOf(SetupId.PHONE_STATE, SetupId.ANSWER_CALLS, SetupId.CALL_LOG, SetupId.CONTACTS), true),
+    CALL_STATE(listOf(SetupId.PHONE_STATE), true),
+    CALL_ANSWER(listOf(SetupId.ANSWER_CALLS), true),
+    CALL_LOG(listOf(SetupId.CALL_LOG), true),
+    CONTACTS(listOf(SetupId.CONTACTS), true),
     BATTERY(listOf(SetupId.BATTERY), true),
+    // Optional now: the Wi-Fi pairing needs no USB debugging.
     USB(listOf(SetupId.USB_DEBUGGING), true),
     XIAOMI(emptyList(), true),
     DONE(emptyList(), false);

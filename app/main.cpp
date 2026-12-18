@@ -173,6 +173,8 @@ int main(int argc, char *argv[]) {
     HttpServer server;
     // qputenv("QT_QPA_PLATFORM_PLUGIN_PATH", QString(QFileInfo(argv[0]).dir().path()+"/Plugins").toUtf8());
     Application app(argc, argv, true);
+    // Keep in sync with VERSION in app/FUP.pro.
+    QCoreApplication::setApplicationVersion(QStringLiteral("1.1.0"));
 #ifdef Q_OS_MACOS
     if (QStyle *nativeStyle = QStyleFactory::create(QStringLiteral("macintosh")))
         app.setStyle(nativeStyle);

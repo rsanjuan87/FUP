@@ -34,6 +34,7 @@ enum class EndPoints{
     wallpaper,
     notification,
     hello,
+    wifiPair,
     unknown
 };
 
@@ -48,6 +49,8 @@ public:
     EndPoints parseEndPoint(const QString &pathString);
 
     void setManager(DevicesManager *manager);
+    /// Listens on every interface (phones on the local network) or only on localhost.
+    void setLan(bool enabled);
 public slots:
     /// Starts listening on localhost. Returns false when the port is not available.
     bool start();
@@ -73,7 +76,8 @@ private:
     /// when the request may go on. Otherwise the response (401 or 429) was already sent.
     /// `authenticated` tells whether a valid token was presented.
     bool authorize(QTcpSocket *socket, Device *dev, const QMap<QString, QString> &headers,
-                   bool *authenticated);
+                   bool *authenticated, bool remotePeer);
+    void handleWifiPair(QTcpSocket *socket, const QString &body);
     void sendJson(QTcpSocket *socket, const QString &status, const QByteArray &json,
                   const QByteArray &additionalHeaders = QByteArray());
     void sendResponseWithHeaders(QTcpSocket *socket,
@@ -84,6 +88,7 @@ private:
 
     QHash<QTcpSocket*, ClientState> clientStates;
     DevicesManager *devManager = nullptr;
+    bool lan = false;
 };
 
 

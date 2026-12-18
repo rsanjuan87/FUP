@@ -6,6 +6,8 @@ CONFIG += c++17
 INCLUDEPATH += $$PWD/ui
 
 SOURCES += \
+    wifi_pairing.cpp \
+    qrcodegen.cpp \
     ui/fup_accessible.cpp \
     ui/fup_badge.cpp \
     ui/fup_button.cpp \
@@ -68,6 +70,8 @@ SOURCES += \
     ws_command_server.cpp
 
 HEADERS += \
+    wifi_pairing.h \
+    qrcodegen.hpp \
     ui/fup_badge.h \
     ui/fup_button.h \
     ui/fup_card.h \

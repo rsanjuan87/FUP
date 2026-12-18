@@ -73,8 +73,13 @@ interface ApiService {
 /** Adds the contract headers to every request and feeds each response into [Pairing]. */
 private class ContractInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): okhttp3.Response {
-        val request = chain.request().newBuilder()
+        val original = chain.request()
+        val request = original.newBuilder()
             .header("X-FUP-Contract", Defs.CONTRACT_VERSION.toString())
+        // Paired over Wi-Fi: the same requests go to the desktop's address on the network.
+        if (Transport.isWifi) {
+            request.url(original.url.newBuilder().host(Transport.host()).port(Transport.port()).build())
+        }
         Pairing.token()?.let { request.header("X-FUP-Token", it) }
         val response = chain.proceed(request.build())
         val peerVersion = response.header("X-FUP-Contract")?.toIntOrNull() ?: 0
@@ -134,6 +139,7 @@ class FeedBack {
             }
 
         fun init(context: Context) {
+            Transport.init(context)
             Pairing.init(context)
             if (prefs == null) {
                 prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -1988,6 +1988,37 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <translation>Verificar herramientas...</translation>
     </message>
     <message>
+        <location filename="mainwindow.cpp" line="437"/>
+        <source>Check for updates</source>
+        <comment>tray.check_updates</comment>
+        <translation>Comprobar actualizaciones</translation>
+    </message>
+    <message>
+        <source>FUP update check</source>
+        <comment>tray.update_title</comment>
+        <translation>Actualización de FUP</translation>
+    </message>
+    <message>
+        <source>FUP update available</source>
+        <comment>tray.update_title</comment>
+        <translation>Actualización de FUP disponible</translation>
+    </message>
+    <message>
+        <source>Could not check for FUP updates.</source>
+        <comment>tray.update_failed</comment>
+        <translation>No se pudieron comprobar las actualizaciones de FUP.</translation>
+    </message>
+    <message>
+        <source>FUP %1 is available. Click to open its release page.</source>
+        <comment>tray.update_available</comment>
+        <translation>FUP %1 está disponible. Haz clic para abrir la página de la versión.</translation>
+    </message>
+    <message>
+        <source>FUP is up to date (version %1).</source>
+        <comment>tray.up_to_date</comment>
+        <translation>FUP está actualizado (versión %1).</translation>
+    </message>
+    <message>
         <location filename="mainwindow.cpp" line="445"/>
         <source>Settings...</source>
         <comment>tray.settings</comment>

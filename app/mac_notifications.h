@@ -31,7 +31,7 @@ public:
     /// Delivers (or replaces) a notification. `identity` is the desktop notification identity.
     void post(const QString &identity, const QString &title, const QString &subtitle,
               const QString &body, const QString &threadId, qint64 postTimeMs,
-              const QString &iconPath, const QList<Action> &actions);
+              const QString &iconPath, const QList<Action> &actions, bool silent = false);
     void remove(const QString &identity);
 
 signals:
@@ -45,7 +45,7 @@ signals:
 private:
     void postImpl(const QString &identity, const QString &title, const QString &subtitle,
                   const QString &body, const QString &threadId, const QString &iconPath,
-                  const QList<Action> &actions) const;
+                  const QList<Action> &actions, bool silent) const;
     struct Private;
     Private *d = nullptr;
 };

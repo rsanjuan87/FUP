@@ -1,18 +1,105 @@
 #include "onboarding_dialog.h"
 
 #include "config.h"
+#include "mac_effects.h"
 
+#include <QLinearGradient>
+#include <QSvgRenderer>
+#include <QMouseEvent>
+#include <QPainterPath>
+#include <QWindow>
+#include <QPainter>
+#include <QRadialGradient>
+
+#include <QAbstractButton>
 #include <QCheckBox>
+#include <QDebug>
 #include <QFileInfo>
 #include <QFont>
+#include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QProgressBar>
+#include <QPointer>
+#include <QStyle>
+#include <QTimer>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QVBoxLayout>
+
+
+// ---------------------------------------------------------------------------------------------
+// Illustrations and page header
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+enum class ArtKind { Welcome, Tools, Notifications, Phone, Done };
+
+/// Illustration from the resources (imgs/onboarding/ill_*.svg), scaled to fit.
+class OnboardingArt : public QWidget
+{
+public:
+    OnboardingArt(ArtKind kind, QWidget *parent) : QWidget(parent)
+    {
+        const char *name = "welcome";
+        switch (kind) {
+        case ArtKind::Welcome: name = "welcome"; break;
+        case ArtKind::Tools: name = "tools"; break;
+        case ArtKind::Notifications: name = "notifications"; break;
+        case ArtKind::Phone: name = "usb"; break;
+        case ArtKind::Done: name = "done"; break;
+        }
+        renderer_.load(QStringLiteral(":/onboarding/ill_%1.svg").arg(QLatin1String(name)));
+        setFixedHeight(150);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const qreal s = qMin(width() / 300.0, height() / 180.0);
+        const QRectF target((width() - 300 * s) / 2, (height() - 180 * s) / 2, 300 * s, 180 * s);
+        renderer_.render(&p, target);
+    }
+
+private:
+    QSvgRenderer renderer_;
+};
+
+/// Illustration, big title and one short line: the top of every page.
+QWidget *makeHeader(QWidget *parent, ArtKind kind, const QString &title, const QString &subtitle)
+{
+    auto *box = new QWidget(parent);
+    box->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    auto *l = new QVBoxLayout(box);
+    l->setContentsMargins(0, 0, 0, 6);
+    l->setSpacing(6);
+    l->addWidget(new OnboardingArt(kind, box));
+    auto *t = new QLabel(title, box);
+    QFont f = t->font();
+    f.setPointSizeF(f.pointSizeF() * 1.7);
+    f.setBold(true);
+    t->setFont(f);
+    t->setAlignment(Qt::AlignCenter);
+    t->setTextFormat(Qt::PlainText);
+    l->addWidget(t);
+    if (!subtitle.isEmpty()) {
+        auto *s = new QLabel(subtitle, box);
+        s->setAlignment(Qt::AlignCenter);
+        s->setWordWrap(true);
+        s->setTextFormat(Qt::PlainText);
+        const bool dark = parent != nullptr && parent->palette().window().color().lightness() < 128;
+        s->setStyleSheet(dark ? QStringLiteral("color: #9FB2CB; font-size: 14px;")
+                              : QStringLiteral("color: #51647C; font-size: 14px;"));
+        l->addWidget(s);
+    }
+    return box;
+}
+} // namespace
 
 // ---------------------------------------------------------------------------------------------
 // Wizard
@@ -21,12 +108,18 @@
 OnboardingDialog::OnboardingDialog(QWidget *parent, PageId start) : QWizard(parent)
 {
     setWindowTitle(tr("Set up FUP", "onboarding.title"));
+    // No title bar: a rounded, draggable surface with its own close button.
+    setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    setAttribute(Qt::WA_TranslucentBackground);
     setOption(QWizard::NoBackButtonOnStartPage, true);
     setOption(QWizard::NoCancelButtonOnLastPage, true);
     setOption(QWizard::HaveHelpButton, false);
-    setMinimumSize(640, 580);
+    setMinimumSize(700, 720);
+    setWizardStyle(QWizard::ClassicStyle);
+    setContentsMargins(26, 22, 26, 18);   // the layout is created on first show
     setPage(WelcomePageId, new WelcomePage);
     setPage(ToolsPageId, new ToolsPage);
+    setPage(NotificationsPageId, new NotificationsPage);
     setPage(PhonePageId, new PhonePage);
     setPage(DonePageId, new DonePage);
     setStartId(start);
@@ -35,6 +128,131 @@ OnboardingDialog::OnboardingDialog(QWidget *parent, PageId start) : QWizard(pare
     setButtonText(QWizard::NextButton, tr("Next", "onboarding.next_button"));
     setButtonText(QWizard::BackButton, tr("Back", "onboarding.back_button"));
     setButtonText(QWizard::CancelButton, tr("Cancel", "onboarding.cancel_button"));
+
+    const bool dark = palette().window().color().lightness() < 128;
+    const QString text = dark ? QStringLiteral("#E8EEF6") : QStringLiteral("#1F2A3A");
+    setStyleSheet(QStringLiteral(
+        "QWizard QPushButton { border-radius: 14px; padding: 8px 22px; min-height: 22px;"
+        "  background: rgba(127,155,190,0.20); border: 1px solid rgba(127,155,190,0.38); color: %1; }"
+        "QWizard QPushButton:hover { background: rgba(127,155,190,0.34); }"
+        "QWizard QPushButton:pressed { background: rgba(127,155,190,0.48); }"
+        "QWizard QPushButton:disabled { color: rgba(127,127,127,0.7); background: rgba(127,155,190,0.08); }"
+        "QWizard QPushButton[primary=\"true\"] { background: #1A8247; border: none; color: white; font-weight: 600; }"
+        "QWizard QPushButton[primary=\"true\"]:hover { background: #1F9654; }"
+        "QWizard QPushButton[primary=\"true\"]:pressed { background: #166B3A; }"
+        "QWizard QPushButton[primary=\"true\"]:disabled { background: rgba(26,130,71,0.35); color: rgba(255,255,255,0.7); }"
+        "QWizard QProgressBar { background: rgba(127,155,190,0.25); border: none; border-radius: 4px; }"
+        "QWizard QProgressBar::chunk { background: #1A8247; border-radius: 4px; }"
+        "QWizard QListWidget { background: rgba(127,155,190,0.10); border: 1px solid rgba(127,155,190,0.25);"
+        "  border-radius: 12px; padding: 6px; }").arg(text));
+    for (QWizard::WizardButton b : {QWizard::NextButton, QWizard::FinishButton, QWizard::CommitButton})
+    {
+        button(b)->setProperty("primary", true);
+        button(b)->style()->unpolish(button(b));
+        button(b)->style()->polish(button(b));
+    }
+
+    auto *closeButton = new QPushButton(QStringLiteral("\u00D7"), this);
+    closeButton->setObjectName(QStringLiteral("onboardingClose"));
+    closeButton->setFixedSize(28, 28);
+    closeButton->setCursor(Qt::PointingHandCursor);
+    closeButton->setStyleSheet(QStringLiteral(
+        "QPushButton { border: none; border-radius: 14px; background: transparent; font-size: 18px; padding: 0; color: %1; }"
+        "QPushButton:hover { background: rgba(127,155,190,0.30); }").arg(text));
+    closeButton->setAccessibleName(tr("Close", "onboarding.close"));
+    connect(closeButton, &QPushButton::clicked, this, &QDialog::reject);
+    closeButton->move(width() - 40, 12);
+    closeButton->raise();
+
+    hideRulers();
+}
+
+void OnboardingDialog::hideRulers()
+{
+    // QWizard draws divider lines (QWizardRuler) around the page: this design has none.
+    // The ruler class has no meta object of its own, so it is found by shape: a thin, wide child.
+    for (QWidget *w : findChildren<QWidget *>()) {
+        if (qobject_cast<QAbstractButton *>(w) != nullptr || qobject_cast<QLabel *>(w) != nullptr)
+            continue;
+        const bool thin = w->isVisible() && w->height() <= 4 && w->width() >= width() / 3;
+        if (thin) {
+            qDebug() << "hiding ruler" << w->metaObject()->className() << w->geometry();
+            w->hide();
+        }
+    }
+}
+
+void OnboardingDialog::showEvent(QShowEvent *event)
+{
+    QWizard::showEvent(event);
+    hideRulers();
+    QTimer::singleShot(0, this, [this]() { hideRulers(); });
+}
+
+void OnboardingDialog::resizeEvent(QResizeEvent *event)
+{
+    QWizard::resizeEvent(event);
+    if (auto *b = findChild<QPushButton *>(QStringLiteral("onboardingClose")))
+        b->move(width() - 40, 12);
+}
+
+void OnboardingDialog::mousePressEvent(QMouseEvent *event)
+{
+    // Dragging anywhere on the free surface moves the window (there is no title bar).
+    if (event->button() == Qt::LeftButton && windowHandle() != nullptr)
+        windowHandle()->startSystemMove();
+    QWizard::mousePressEvent(event);
+}
+
+static OnboardingDialog::PermissionRequester &requesterStorage()
+{
+    static OnboardingDialog::PermissionRequester requester;
+    return requester;
+}
+
+void OnboardingDialog::setNotificationRequester(PermissionRequester requester)
+{
+    requesterStorage() = std::move(requester);
+}
+
+OnboardingDialog::PermissionRequester OnboardingDialog::notificationRequester()
+{
+    return requesterStorage();
+}
+
+int OnboardingDialog::nextId() const
+{
+    const int next = QWizard::nextId();
+    // Without a permission to ask for (not macOS) the Notifications page is skipped.
+    if (next == NotificationsPageId && !requesterStorage())
+        return PhonePageId;
+    return next;
+}
+
+void OnboardingDialog::paintEvent(QPaintEvent *event)
+{
+    Q_UNUSED(event)
+    // Same backdrop as the phone app: soft slate-blue glows, no grid.
+    const bool dark = palette().window().color().lightness() < 128;
+    const QColor base = dark ? QColor(0x0B, 0x1B, 0x2E) : QColor(0xF4, 0xF7, 0xFB);
+    const QColor blob = dark ? QColor(0x3E, 0x6A, 0xA8) : QColor(0x7F, 0x9B, 0xBE);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath clip;
+    clip.addRoundedRect(QRectF(rect()), 22, 22);
+    p.setClipPath(clip);
+    p.fillRect(rect(), base);
+    QRadialGradient top(QPointF(0, height() * 0.1), width() * 0.95);
+    top.setColorAt(0, QColor(blob.red(), blob.green(), blob.blue(), 140));
+    top.setColorAt(1, QColor(blob.red(), blob.green(), blob.blue(), 0));
+    p.fillRect(rect(), top);
+    QRadialGradient bottom(QPointF(width(), height()), width() * 0.9);
+    bottom.setColorAt(0, QColor(blob.red(), blob.green(), blob.blue(), 95));
+    bottom.setColorAt(1, QColor(blob.red(), blob.green(), blob.blue(), 0));
+    p.fillRect(rect(), bottom);
+    p.setClipping(false);
+    p.setPen(QPen(QColor(blob.red(), blob.green(), blob.blue(), 110), 1));
+    p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 22, 22);
 }
 
 bool OnboardingDialog::shouldShow()
@@ -70,19 +288,9 @@ void OnboardingDialog::done(int result)
 
 WelcomePage::WelcomePage(QWidget *parent) : QWizardPage(parent)
 {
-    setTitle(tr("Welcome to FUP", "onboarding.welcome.title"));
     auto *layout = new QVBoxLayout(this);
-    auto *text = new QLabel(
-        tr("FUP shows your phone's notifications and calls on this computer and lets you open "
-           "phone apps in their own windows.\n\n"
-           "To do that it needs two small tools: adb, to talk to the phone over USB, and scrcpy, "
-           "to show the phone's apps. FUP can download them for you, or use the ones already "
-           "installed on this computer.\n\n"
-           "This takes about a minute.", "onboarding.welcome.text"),
-        this);
-    text->setWordWrap(true);
-    text->setTextFormat(Qt::PlainText);
-    layout->addWidget(text);
+    layout->addWidget(makeHeader(this, ArtKind::Welcome, tr("Your phone, on your computer", "onboarding.welcome.title2"),
+                                 tr("Notifications, calls and apps. Setup takes a minute.", "onboarding.welcome.sub")));
     layout->addStretch();
 }
 
@@ -105,10 +313,9 @@ QString sourceText(ToolsManager::Source s)
 
 ToolsPage::ToolsPage(QWidget *parent) : QWizardPage(parent)
 {
-    setTitle(tr("Tools", "onboarding.tools.title"));
-    setSubTitle(tr("FUP needs these tools. Download them here, or use the ones already on this computer.",
-                   "onboarding.tools.subtitle"));
     auto *layout = new QVBoxLayout(this);
+    layout->addWidget(makeHeader(this, ArtKind::Tools, tr("Two small tools", "onboarding.tools.title2"),
+                                 tr("Download them, or use the ones you already have.", "onboarding.tools.sub2")));
 
     auto *grid = new QGridLayout;
     grid->setColumnStretch(1, 1);
@@ -397,18 +604,13 @@ void ToolsPage::secondaryClicked(int tool)
 
 PhonePage::PhonePage(QWidget *parent) : QWizardPage(parent)
 {
-    setTitle(tr("Connect your phone", "onboarding.phone.title"));
-    setSubTitle(tr("Turn on USB debugging once, then connect the phone with a USB cable.",
-                   "onboarding.phone.subtitle"));
     auto *layout = new QVBoxLayout(this);
+    layout->addWidget(makeHeader(this, ArtKind::Phone, tr("Connect your phone", "onboarding.phone.title2"),
+                                 tr("USB debugging and a cable, or pair over Wi-Fi from the tray.", "onboarding.phone.sub2")));
     auto *steps = new QLabel(
-        tr("1. On the phone open Settings > About phone and tap Build number 7 times to enable "
-           "Developer options.\n"
-           "2. Open Settings > Developer options and turn on USB debugging. On some phones "
-           "(Xiaomi, for example) also turn on Install via USB.\n"
-           "3. Connect the phone to this computer and accept the \"Allow USB debugging\" prompt.\n\n"
-           "The first time a phone connects, FUP installs its Android app and asks for the "
-           "permissions it needs.", "onboarding.phone.steps"),
+        tr("1  Settings > About phone: tap Build number 7 times\n"
+           "2  Developer options: turn on USB debugging\n"
+           "3  Plug it in and accept the prompt", "onboarding.phone.steps2"),
         this);
     steps->setWordWrap(true);
     steps->setTextFormat(Qt::PlainText);
@@ -511,13 +713,47 @@ void PhonePage::onPollFinished()
 // Done
 // ---------------------------------------------------------------------------------------------
 
+NotificationsPage::NotificationsPage(QWidget *parent) : QWizardPage(parent)
+{
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(makeHeader(this, ArtKind::Notifications, tr("Allow notifications", "onboarding.notif.title2"),
+                                 tr("Phone alerts appear here, with reply.", "onboarding.notif.sub")));
+    allow_ = new QPushButton(tr("Allow notifications", "onboarding.notif.allow"), this);
+    layout->addWidget(allow_);
+    status_ = new QLabel(this);
+    status_->setWordWrap(true);
+    layout->addWidget(status_);
+    auto *openSettings = new QPushButton(tr("Open Notification Settings...", "onboarding.notif.open"), this);
+    openSettings->hide();
+    layout->addWidget(openSettings);
+    layout->addStretch();
+    connect(openSettings, &QPushButton::clicked, this, []() { mac_effects::openNotificationSettings(); });
+    connect(allow_, &QPushButton::clicked, this, [this, openSettings]() {
+        const auto request = OnboardingDialog::notificationRequester();
+        if (!request)
+            return;
+        allow_->setEnabled(false);
+        QPointer<NotificationsPage> self(this);
+        request([self, openSettings](bool ok) {
+            if (self.isNull())
+                return;
+            self->allow_->setEnabled(!ok);
+            self->status_->setText(ok ? tr("Notifications are allowed.", "onboarding.notif.ok")
+                                      : tr("Not allowed. You can turn it on in System Settings > Notifications > FUP.",
+                                           "onboarding.notif.denied"));
+            openSettings->setVisible(!ok);
+        });
+    });
+}
+
 DonePage::DonePage(QWidget *parent) : QWizardPage(parent)
 {
-    setTitle(tr("All set", "onboarding.done.title"));
     auto *layout = new QVBoxLayout(this);
+    layout->addWidget(makeHeader(this, ArtKind::Done, tr("All set", "onboarding.done.title"), QString()));
     text_ = new QLabel(this);
     text_->setWordWrap(true);
     text_->setTextFormat(Qt::PlainText);
+    text_->setAlignment(Qt::AlignCenter);
     layout->addWidget(text_);
     layout->addStretch();
 }
@@ -525,10 +761,7 @@ DonePage::DonePage(QWidget *parent) : QWizardPage(parent)
 void DonePage::initializePage()
 {
     if (ToolsManager::instance().requiredToolsReady())
-        text_->setText(tr("FUP is ready. It stays in the menu bar; open the window from its icon.\n\n"
-                          "You can check the tools again any time from Settings or the tray menu.",
-                          "onboarding.done.ready"));
+        text_->setText(tr("FUP is ready. Find it in the menu bar.", "onboarding.done.ready2"));
     else
-        text_->setText(tr("Some tools are still missing, so FUP will not work yet. Open the setup again "
-                          "from Settings or the tray menu to finish it.", "onboarding.done.missing"));
+        text_->setText(tr("Some tools are missing. Run the setup again from the tray menu.", "onboarding.done.missing2"));
 }

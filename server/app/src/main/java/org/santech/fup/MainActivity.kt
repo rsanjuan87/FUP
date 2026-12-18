@@ -31,7 +31,9 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /** Plain UI preferences (no secrets): when the desktop was last seen paired. */
-    private val uiPrefs by lazy { getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE) }
+    private lateinit var uiPrefs: android.content.SharedPreferences
+    private var onboardingCompleted by mutableStateOf(false)
+    private var onboardingPageIndex by mutableStateOf(0)
     private var lastMirrored: MirroredNotification? = null
     private val permanentlyDenied = mutableSetOf<SetupId>()
     private var pendingPermission: SetupId? = null
@@ -54,6 +56,9 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        uiPrefs = getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
+        onboardingCompleted = uiPrefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+        onboardingPageIndex = uiPrefs.getInt(KEY_ONBOARDING_PAGE, 0).coerceAtLeast(0)
         NotificationService.updater = this
         FeedBack.init(applicationContext)
         Pairing.listener = Runnable { mainHandler.post { refresh() } }
@@ -78,6 +83,11 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
                     }
                 )
             },
+            onOnboardingBack = ::onboardingBack,
+            onOnboardingNext = ::onboardingNext,
+            onOnboardingSkip = ::onboardingSkip,
+            onReopenOnboarding = ::reopenOnboarding,
+            onOnboardingComplete = ::completeOnboarding,
             // The debug build has the rich QA notification; release has the plain stub. Both are harmless.
             onSendTestNotification = if (SetupChecker.isDebuggable(this)) ({
                 DebugTools.postTestNotification(this)
@@ -88,6 +98,8 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
             FUPTheme {
                 HomeScreen(
                     snapshot = snapshot,
+                    onboardingCompleted = onboardingCompleted,
+                    onboardingPageIndex = onboardingPageIndex,
                     appVersion = versionName(),
                     contractVersion = Defs.CONTRACT_VERSION,
                     message = message,
@@ -96,6 +108,49 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
                 )
             }
         }
+    }
+
+    private fun saveOnboardingPage(index: Int) {
+        onboardingPageIndex = index
+        uiPrefs.edit().putInt(KEY_ONBOARDING_PAGE, index).apply()
+    }
+
+    private fun completeOnboarding() {
+        onboardingCompleted = true
+        uiPrefs.edit()
+            .putBoolean(KEY_ONBOARDING_COMPLETED, true)
+            .putInt(KEY_ONBOARDING_PAGE, 0)
+            .apply()
+        onboardingPageIndex = 0
+    }
+
+    private fun reopenOnboarding() {
+        onboardingCompleted = false
+        uiPrefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, false).apply()
+        saveOnboardingPage(0)
+    }
+
+    private fun onboardingNext() {
+        val pages = snapshot.pages
+        if (pages.isEmpty()) {
+            completeOnboarding()
+            return
+        }
+        val current = onboardingPageIndex.coerceIn(0, pages.lastIndex)
+        saveOnboardingPage((current + 1).coerceAtMost(pages.lastIndex))
+    }
+
+    private fun onboardingBack() {
+        val pages = snapshot.pages
+        if (pages.isEmpty()) return
+        val current = onboardingPageIndex.coerceIn(0, pages.lastIndex)
+        saveOnboardingPage((current - 1).coerceAtLeast(0))
+    }
+
+    private fun onboardingSkip() {
+        val pages = snapshot.pages
+        val current = onboardingPageIndex.coerceIn(0, pages.lastIndex)
+        if (pages[current].skippable) onboardingNext()
     }
 
     private fun onSetupAction(id: SetupId) {
@@ -182,5 +237,7 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
         const val NOTIFICATION_CHANNEL_ID = "10001"
         private const val UI_PREFS = "fup_ui"
         private const val KEY_LAST_CONNECTED = "lastConnectedAt"
+        private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+        private const val KEY_ONBOARDING_PAGE = "onboarding_page"
     }
 }

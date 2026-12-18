@@ -75,7 +75,10 @@ class BroadcastReceiver : BroadcastReceiver() {
 
                 Defs.KEY_PAIR -> pair(context, intent)
 
+                Defs.KEY_WIFI -> wifi(context, intent)
+
                 Defs.KEY_UNPAIR -> {
+                    Transport.clear()
                     Pairing.clear()
                     CommandSocket.stop()
                     Handshake.cancel()
@@ -106,6 +109,22 @@ class BroadcastReceiver : BroadcastReceiver() {
     }
 
     /** Stores the token from the desktop and opens the session. The token is never logged. */
+    /**
+     * The desktop tells (over adb) where it is on the Wi-Fi network, so the link keeps working
+     * without the cable. Picks the address on the phone's own subnet, else the first one.
+     */
+    private fun wifi(context: Context, intent: Intent) {
+        val hosts = intent.getStringExtra("h").orEmpty().split(',').filter { Transport.isValidHost(it) }
+        val port = intent.getIntExtra("p", 44333).takeIf { it in 1..65535 } ?: return
+        val ws = intent.getIntExtra("w", Defs.DEFAULT_WS_PORT).takeIf { it in 1..65535 } ?: return
+        val name = intent.getStringExtra("n")?.take(64)
+        if (hosts.isEmpty()) return
+        val host = Transport.pickOnLocalSubnet(hosts)
+        Transport.setWifi(host, port, ws, name)
+        Handshake.cancel()
+        Handshake.request(context, force = true)
+    }
+
     private fun pair(context: Context, intent: Intent) {
         val token = intent.getStringExtra("token")
         if (token == null || !Pairing.isValidToken(token)) {

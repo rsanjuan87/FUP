@@ -357,6 +357,15 @@ bool Config::callsEnabled(const QString &devId) {
     return deviceSetting(devId, "calls", true).toBool();
 }
 
+bool Config::wifiAutoLink() {
+    return uiSetting(QStringLiteral("wifi/autoLink"), true).toBool();
+}
+
+QString Config::desktopMode(const QString &devId) {
+    const QString v = deviceSetting(devId, "desktopMode").toString();
+    return (v == "system" || v == "fup") ? v : QStringLiteral("auto");
+}
+
 bool Config::autoReconnect(const QString &devId) {
     return deviceSetting(devId, "autoReconnect", true).toBool();
 }

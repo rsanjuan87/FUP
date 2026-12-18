@@ -3,6 +3,8 @@
 #include "devicesmanager.h"
 
 #include "pairing_auth.h"
+#include "wifi_pairing.h"
+#include <QHostInfo>
 
 #include <QHostAddress>
 #include <QJsonDocument>
@@ -119,9 +121,20 @@ void HttpServer::setManager(DevicesManager *manager)
     devManager = manager;
 }
 
+void HttpServer::setLan(bool enabled)
+{
+    lan = enabled;
+    if (!isListening())
+        return;
+    close();
+    if (!listen(lan ? QHostAddress::Any : QHostAddress::LocalHost, Defs::serverPort))
+        qWarning() << "Could not restart the server:" << errorString();
+}
+
 bool HttpServer::start()
 {
-    if (!listen(QHostAddress::LocalHost, Defs::serverPort)) {
+    lan = devManager != nullptr && devManager->lanEnabled();
+    if (!listen(lan ? QHostAddress::Any : QHostAddress::LocalHost, Defs::serverPort)) {
         qWarning() << "Could not start the server:" << errorString();
         return false;
     }
@@ -134,6 +147,13 @@ void HttpServer::incomingConnection(qintptr socketDescriptor)
 {
     QTcpSocket *socket = new QTcpSocket(this);
     if (!socket->setSocketDescriptor(socketDescriptor)) {
+        socket->deleteLater();
+        return;
+    }
+
+    // Anything that is not on this computer needs LAN mode.
+    if (!socket->peerAddress().isLoopback() && !lan) {
+        socket->abort();
         socket->deleteLater();
         return;
     }
@@ -264,7 +284,9 @@ void HttpServer::readClient()
         headers.insert(key, QString::fromUtf8(line.mid(separator + 1)).trimmed());
     }
 
-    if (!Defs::isLocalHostHeader(headers.value("host"))) {
+    // A phone on the local network reaches the computer by IP: only loopback peers are held to
+    // the localhost Host header (the token still protects every endpoint but /wifi/pair).
+    if (socket->peerAddress().isLoopback() && !Defs::isLocalHostHeader(headers.value("host"))) {
         sendResponse(socket, "400 Bad Request", "Invalid Host header");
         return;
     }
@@ -360,6 +382,11 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
         sendResponse(socket, "404 Not Found", "Unknown route");
         return;
     }
+    if (endpoint == EndPoints::wifiPair) {
+        handleWifiPair(socket, body);
+        return;
+    }
+    const bool remotePeer = !socket->peerAddress().isLoopback();
 
     const QString deviceId = headers.value("deviceid");
     if (deviceId.isEmpty()) {
@@ -380,7 +407,7 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
     }
 
     bool authenticated = false;
-    if (!authorize(socket, dev, headers, &authenticated))
+    if (!authorize(socket, dev, headers, &authenticated, remotePeer))
         return;
 
     switch (endpoint) {
@@ -500,14 +527,47 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
         sendResponse(socket, "200 OK", "received");
         return;
     }
+    case EndPoints::wifiPair:
     case EndPoints::unknown:
         sendResponse(socket, "404 Not Found", "Unknown route");
         return;
     }
 }
 
+void HttpServer::handleWifiPair(QTcpSocket *socket, const QString &body)
+{
+    WifiPairing *pairing = devManager != nullptr ? devManager->wifiPairing() : nullptr;
+    if (pairing == nullptr || !pairing->enabled() || !pairing->windowOpen()) {
+        sendJson(socket, "403 Forbidden", "{\"error\":\"no_pairing_window\"}");
+        return;
+    }
+    QJsonDocument document;
+    if (!parseJson(body, document) || !document.isObject()) {
+        sendResponse(socket, "400 Bad Request", "Malformed pairing JSON");
+        return;
+    }
+    const QJsonObject request = document.object();
+    if (!pairing->consume(request.value("code").toString().left(16))) {
+        sendJson(socket, "401 Unauthorized", "{\"error\":\"bad_code\"}");
+        return;
+    }
+    const QString token = devManager->pairRemote(request.value("deviceId").toString(),
+                                                 request.value("name").toString(),
+                                                 request.value("maker").toString());
+    if (token.isEmpty()) {
+        sendResponse(socket, "400 Bad Request", "Invalid device id");
+        return;
+    }
+    QJsonObject reply;
+    reply.insert("contract", 2);
+    reply.insert("token", token);
+    reply.insert("wsPort", static_cast<int>(devManager->wsPort()));
+    reply.insert("name", WifiPairing::hostName().left(64));
+    sendJson(socket, "200 OK", QJsonDocument(reply).toJson(QJsonDocument::Compact));
+}
+
 bool HttpServer::authorize(QTcpSocket *socket, Device *dev, const QMap<QString, QString> &headers,
-                           bool *authenticated)
+                           bool *authenticated, bool remotePeer)
 {
     *authenticated = false;
     const bool hasTokenHeader = headers.contains("x-fup-token");
@@ -520,10 +580,13 @@ bool HttpServer::authorize(QTcpSocket *socket, Device *dev, const QMap<QString, 
         // another app cannot lock the real phone out.
         dev->markAuthenticated();
         *authenticated = true;
+        if (remotePeer && devManager != nullptr)
+            devManager->markWifiLinked(dev);
         return true;
     }
 
-    if (dev->legacyWindowOpen()) {
+    // The warn-mode grace period is for old adb phones only: the network always needs a token.
+    if (!remotePeer && dev->legacyWindowOpen()) {
         // authMode=warn and a device that never authenticated: log and accept.
         if (dev->shouldLogLegacyRequest())
             qWarning() << "device" << dev->id() << "sent a request without a valid token"
@@ -545,7 +608,8 @@ bool HttpServer::authorize(QTcpSocket *socket, Device *dev, const QMap<QString, 
                  "Retry-After: 60\r\n");
         return false;
     }
-    dev->sendPair(false);
+    if (!remotePeer)
+        dev->sendPair(false);
     const char *reason = check == Device::TokenCheck::Missing ? "missing_token" : "bad_token";
     sendJson(socket, "401 Unauthorized",
              QByteArray("{\"error\":\"unauthorized\",\"reason\":\"") + reason + "\"}");
@@ -633,5 +697,7 @@ EndPoints HttpServer::parseEndPoint(const QString &pathString)
         return EndPoints::notification;
     if (pathString == "/hello")
         return EndPoints::hello;
+    if (pathString == "/wifi/pair")
+        return EndPoints::wifiPair;
     return EndPoints::unknown;
 }
