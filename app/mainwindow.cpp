@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "wifi_pairing.h"
 #include "qrcodegen.hpp"
+#include "adb_wifi_dialog.h"
 #include <QPainter>
 #include <QCheckBox>
 #include <QDialog>
@@ -1003,6 +1004,13 @@ void MainWindow::launchApp(const QString &deviceId, const QString &pkgId, const 
     // The package id arrives from the phone: only a valid package name goes any further.
     if (!Device::isValidPackageId(pkgId)) {
         qWarning() << "ignoring launcher with invalid package id" << pkgId;
+        return;
+    }
+
+    // Only linked over FUP Wi-Fi: windows and app launching need adb, so offer ways to get it.
+    if (device->isRemote()) {
+        AdbWifiDialog dialog(config.adbPath(), device->peerAddress(), deviceDisplayName(deviceId), this);
+        dialog.exec();
         return;
     }
 

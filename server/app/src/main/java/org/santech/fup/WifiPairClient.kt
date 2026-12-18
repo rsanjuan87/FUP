@@ -78,9 +78,13 @@ object WifiPairClient {
     fun pair(context: Context, host: String, port: Int, code: String): PairResult {
         if (!Transport.isValidHost(host) || !Regex("^[0-9]{6}$").matches(code)) return PairResult.Failed
         val app = context.applicationContext
+        FeedBack.init(app)
+        // Already a device on the desktop through adb: say so, so the Wi-Fi link joins it.
+        val known = FeedBack.deviceId?.takeIf { !it.startsWith("wifi-") }
         val body = JSONObject()
             .put("code", code)
             .put("deviceId", Transport.wifiDeviceId(app))
+            .put("knownId", known ?: "")
             .put("name", (Build.MODEL ?: "Android").take(64))
             .put("maker", (Build.MANUFACTURER ?: "").take(64))
             .toString()
@@ -100,7 +104,8 @@ object WifiPairClient {
                         FeedBack.init(app)
                         CommandSocket.stop()
                         Transport.setWifi(host, port, ws, json.optString("name").take(64).ifEmpty { null })
-                        FeedBack.deviceId = Transport.wifiDeviceId(app)
+                        val paired = json.optString("deviceId")
+                        FeedBack.deviceId = if (known != null && paired == known) known else Transport.wifiDeviceId(app)
                         Pairing.setToken(token)
                         Handshake.cancel()
                         Handshake.request(app, force = true)

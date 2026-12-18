@@ -701,7 +701,7 @@ Principio: ningún fotograma vacío y ninguna espera visible por la detección.
 |     [escenario compacto 160]  portátil con insignia de descarga     |
 |                                                                    |
 |  Instalemos lo necesario                                           |
-|  FUP usa tres herramientas pequeñas para hablar con tu teléfono.   |
+|  FUP usa herramientas de apoyo para hablar con tu teléfono.   |
 |  Las descargamos por ti y comprobamos cada archivo antes de        |
 |  instalarlo.                                                       |
 |                                                                    |
@@ -1218,7 +1218,7 @@ indican, `empty.*`, `settings.*`, `home.*`, `cc.*`, `main.*`, `menu.*`, `msg.*`)
 | ob.welcome.body | Tu teléfono Android, integrado con tu escritorio: notificaciones, llamadas y apps en sus propias ventanas. | Your Android phone, built into your desktop: notifications, calls and apps in their own windows. |
 | ob.welcome.hint | Tarda unos minutos. Puedes parar cuando quieras. | It takes a few minutes. You can stop whenever you like. |
 | ob.tools.title | Instalemos lo necesario | Let's install what you need |
-| ob.tools.body | FUP usa tres herramientas pequeñas para hablar con tu teléfono. Las descargamos por ti y comprobamos cada archivo antes de instalarlo. | FUP uses three small tools to talk to your phone. We download them for you and check every file before installing it. |
+| ob.tools.body | FUP usa herramientas de apoyo para hablar con tu teléfono. Las descargamos por ti y comprobamos cada archivo antes de instalarlo. | FUP uses supporting tools to talk to your phone. We download them for you and check every file before installing it. |
 | ob.tools.row.adb.desc | Habla con el teléfono por USB | Talks to the phone over USB |
 | ob.tools.row.scrcpy.desc | Muestra las apps en tu pantalla | Shows the apps on your screen |
 | ob.tools.row.server.desc | La parte que corre en el teléfono | The part that runs on the phone |

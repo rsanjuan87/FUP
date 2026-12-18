@@ -35,6 +35,7 @@ enum class EndPoints{
     notification,
     hello,
     wifiPair,
+    companionApk,
     unknown
 };
 
@@ -78,6 +79,8 @@ private:
     bool authorize(QTcpSocket *socket, Device *dev, const QMap<QString, QString> &headers,
                    bool *authenticated, bool remotePeer);
     void handleWifiPair(QTcpSocket *socket, const QString &body);
+    void sendBinary(QTcpSocket *socket, const QByteArray &data, const QByteArray &contentType,
+                    const QByteArray &additionalHeaders);
     void sendJson(QTcpSocket *socket, const QString &status, const QByteArray &json,
                   const QByteArray &additionalHeaders = QByteArray());
     void sendResponseWithHeaders(QTcpSocket *socket,

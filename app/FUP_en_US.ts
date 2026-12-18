@@ -3190,6 +3190,18 @@ The first time a phone connects, FUP installs its Android app and asks for the p
 <context>
     <name>ToolsPage</name>
     <message>
+        <location filename="onboarding_dialog.cpp" line="317"/>
+        <source>Tools to get started</source>
+        <comment>onboarding.tools.title2</comment>
+        <translation>Tools to get started</translation>
+    </message>
+    <message>
+        <location filename="onboarding_dialog.cpp" line="318"/>
+        <source>FUP uses supporting tools to connect to your phone and display its apps. It can download what it needs, or use tools already installed on this computer.</source>
+        <comment>onboarding.tools.sub2</comment>
+        <translation>FUP uses supporting tools to connect to your phone and display its apps. It can download what it needs, or use tools already installed on this computer.</translation>
+    </message>
+    <message>
         <location filename="onboarding_dialog.cpp" line="108"/>
         <source>Tools</source>
         <comment>onboarding.tools.title</comment>
@@ -3387,6 +3399,99 @@ This takes about a minute.</source>
 To do that it needs two small tools: adb, to talk to the phone over USB, and scrcpy, to show the phone&apos;s apps. FUP can download them for you, or use the ones already installed on this computer.
 
 This takes about a minute.</translation>
+    </message>
+</context>
+<context>
+    <name>AdbWifiDialog</name>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>adb is needed</source>
+        <comment>adbwifi.title</comment>
+        <translation>adb is needed</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>%1 is connected to FUP over Wi-Fi only. Opening its apps in windows needs adb, which is not connected. Connect adb over Wi-Fi, or plug the phone in with USB.</source>
+        <comment>adbwifi.intro</comment>
+        <translation>%1 is connected to FUP over Wi-Fi only. Opening its apps in windows needs adb, which is not connected. Connect adb over Wi-Fi, or plug the phone in with USB.</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>FUP can try to connect to the phone now (adb port %1). This works when the phone was connected with USB before, or has Wireless debugging on.</source>
+        <comment>adbwifi.auto</comment>
+        <translation>FUP can try to connect to the phone now (adb port %1). This works when the phone was connected with USB before, or has Wireless debugging on.</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>Connect adb over Wi-Fi</source>
+        <comment>adbwifi.connect</comment>
+        <translation>Connect adb over Wi-Fi</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>Or pair with a code: on the phone open Developer options &gt; Wireless debugging &gt; Pair device with pairing code, then type the address and code it shows.</source>
+        <comment>adbwifi.pair.help</comment>
+        <translation>Or pair with a code: on the phone open Developer options &gt; Wireless debugging &gt; Pair device with pairing code, then type the address and code it shows.</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>Pairing address</source>
+        <comment>adbwifi.pair.address</comment>
+        <translation>Pairing address</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>Pairing code</source>
+        <comment>adbwifi.pair.code</comment>
+        <translation>Pairing code</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>Pair and connect</source>
+        <comment>adbwifi.pair</comment>
+        <translation>Pair and connect</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>FUP does not know the phone&apos;s address yet. Pair with a code instead.</source>
+        <comment>adbwifi.noaddress</comment>
+        <translation>FUP does not know the phone&apos;s address yet. Pair with a code instead.</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>Connecting...</source>
+        <comment>adbwifi.connecting</comment>
+        <translation>Connecting...</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>Could not connect. Plug the phone in with USB once (FUP then opens adb port %1), or pair with a code.</source>
+        <comment>adbwifi.failed</comment>
+        <translation>Could not connect. Plug the phone in with USB once (FUP then opens adb port %1), or pair with a code.</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>Connected to %1. The phone will appear in FUP in a few seconds.</source>
+        <comment>adbwifi.connected</comment>
+        <translation>Connected to %1. The phone will appear in FUP in a few seconds.</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>Enter the pairing address (for example 192.168.1.20:37000) and the 6-digit code.</source>
+        <comment>adbwifi.pair.invalid</comment>
+        <translation>Enter the pairing address (for example 192.168.1.20:37000) and the 6-digit code.</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>Pairing...</source>
+        <comment>adbwifi.pairing</comment>
+        <translation>Pairing...</translation>
+    </message>
+    <message>
+        <location filename="adb_wifi_dialog.cpp" line="1"/>
+        <source>Pairing failed. Check the address and code shown on the phone.</source>
+        <comment>adbwifi.pair.failed</comment>
+        <translation>Pairing failed. Check the address and code shown on the phone.</translation>
     </message>
 </context>
 </TS>

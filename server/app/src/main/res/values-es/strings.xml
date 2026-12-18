@@ -85,4 +85,8 @@
     <string name="cd_step_done">Completado</string>
     <string name="cd_step_pending">Pendiente</string>
     <string name="cd_open_external">Abre los ajustes del sistema</string>
+    <string name="onboarding_back">Atrás</string>
+    <string name="onboarding_skip">Omitir</string>
+    <string name="update_allow_installs">Permite que FUP instale actualizaciones y vuelve.</string>
+    <string name="update_no_installer">Este teléfono no tiene un instalador de apps disponible.</string>
 </resources>

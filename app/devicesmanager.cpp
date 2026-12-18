@@ -5,6 +5,9 @@
 
 #include <QHostInfo>
 
+#include <QDateTime>
+#include <algorithm>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -53,6 +56,69 @@ DevicesManager::~DevicesManager(){
     }
 }
 
+/// `ip:port` (adb over Wi-Fi) or the mDNS name of Wireless debugging; a cable serial has neither.
+bool DevicesManager::isNetworkSerial(const QString &key)
+{
+    return key.contains(QLatin1Char(':')) || key.contains(QLatin1String("._adb-tls"));
+}
+
+/// The logical id of a listed phone. Cable serials are their own id (saved settings and pairing
+/// tokens are keyed by it). A network listing resolves to the phone's hardware serial, so it joins
+/// the cable listing or the Wi-Fi-kept device of the same phone instead of becoming a second one.
+QString DevicesManager::logicalIdFor(const QString &key, const QStringList &usbKeys)
+{
+    if (!isNetworkSerial(key))
+        return key;
+    const QStringList serials = hardwareSerials(key);
+    if (serials.isEmpty())
+        return QString();
+    for (const QString &serial : serials) {
+        if (devices.contains(serial) || usbKeys.contains(serial))
+            return serial;
+    }
+    // The cable serial can differ from both props: compare the props of each cable listing.
+    for (const QString &usb : usbKeys) {
+        for (const QString &serial : hardwareSerials(usb)) {
+            if (serials.contains(serial))
+                return usb;
+        }
+    }
+    return serials.first();
+}
+
+/// `ro.serialno` and `ro.boot.serialno` of a listed phone (either can be the one adb reports as
+/// the cable serial), deduplicated, `ro.serialno` first. Empty when the phone does not answer.
+QStringList DevicesManager::hardwareSerials(const QString &adbKey)
+{
+    const auto cached = serialCache.constFind(adbKey);
+    if (cached != serialCache.constEnd())
+        return cached.value();
+    // A phone that does not answer is not probed again for half a minute (the poll runs on the GUI thread).
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (serialRetryAt.value(adbKey, 0) > now)
+        return QStringList();
+    QProcess probe;
+    probe.start(config->adbPath(), QStringList()
+        << "-s" << adbKey << "shell" << "getprop ro.serialno; getprop ro.boot.serialno");
+    const bool ok = probe.waitForFinished(4000) && probe.exitCode() == 0;
+    if (!ok && probe.state() != QProcess::NotRunning)
+        probe.kill();
+    static const QRegularExpression valid(QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9._-]{4,64}")));
+    QStringList serials;
+    if (ok) {
+        for (const QString &line : QString::fromUtf8(probe.readAllStandardOutput()).split(QLatin1Char('\n'))) {
+            const QString value = line.trimmed();
+            if (valid.match(value).hasMatch() && !serials.contains(value))
+                serials << value;
+        }
+    }
+    if (!serials.isEmpty())
+        serialCache.insert(adbKey, serials);
+    else
+        serialRetryAt.insert(adbKey, now + 30000);
+    return serials;
+}
+
 Device *DevicesManager::get(QString id){
     return devices.value(id);
 }
@@ -98,6 +164,17 @@ void DevicesManager::readOut(int){
     QSet<QString> present;
     QSet<QString> waitingForAuth;
     bool changed = false;
+
+    // One phone can be listed several times (cable, adb over Wi-Fi as ip:port, the mDNS name of
+    // Wireless debugging). Each listing is mapped to the phone's one logical id, and the best
+    // transport (cable first) is the one adb commands go to.
+    struct Listing {
+        QString key;      // the adb serial as listed
+        QString line;     // the `adb devices -l` line, rewritten to start with the logical id
+        int rank = 0;     // 0 cable, 1 ip:port, 2 mDNS name
+    };
+    QStringList usbKeys;
+    QList<QPair<QString, QString>> raw;   // key, trimmed line
     foreach (const QString &l, lines) {
         const QString trimmed = l.trimmed();
         if (trimmed.isEmpty() || trimmed.startsWith('*') || trimmed.startsWith("error:")
@@ -118,22 +195,60 @@ void DevicesManager::readOut(int){
         }
         if (state != "device")
             continue;
-
         QString line = trimmed;
         while (line.contains("  "))
             line.replace("  ", " ");
-        line = line.trimmed();
+        raw.append({key, line.trimmed()});
+        if (!isNetworkSerial(key))
+            usbKeys << key;
+    }
+
+    QMap<QString, Listing> best;   // logical id -> preferred listing
+    QMap<QString, QList<Listing>> others;   // logical id -> the other listings, best first
+    for (const auto &entry : std::as_const(raw)) {
+        const QString &key = entry.first;
+        const QString logical = logicalIdFor(key, usbKeys);
+        if (logical.isEmpty())
+            continue;
+        Listing listing;
+        listing.key = key;
+        listing.line = logical + entry.second.mid(key.size());
+        listing.rank = !isNetworkSerial(key) ? 0 : (key.contains(QLatin1String("._adb-tls")) ? 2 : 1);
+        const auto it = best.constFind(logical);
+        if (it == best.constEnd()) {
+            best.insert(logical, listing);
+        } else if (listing.rank < it->rank) {
+            others[logical].append(it.value());
+            best.insert(logical, listing);
+        } else {
+            others[logical].append(listing);
+        }
+    }
+    for (auto &list : others)
+        std::sort(list.begin(), list.end(), [](const Listing &a, const Listing &b) { return a.rank < b.rank; });
+
+    for (auto it = best.constBegin(); it != best.constEnd(); ++it) {
+        const QString key = it.key();
+        const QString &line = it->line;
         present.insert(key);
+        QStringList alternates;
+        for (const Listing &other : others.value(key))
+            alternates << other.key;
 
         if (devices.contains(key)) {
             Device *oldDev = devices.value(key);
+            // Kept for an immediate switch when the transport in use drops (see Device::init).
+            oldDev->setAlternateSerials(alternates);
             if (!oldDev->adbPresent() && !key.startsWith(QLatin1String("wifi-"))) {
                 // adb came back for a phone that was only reachable over Wi-Fi.
                 oldDev->setLine(line);
+                oldDev->setAdbSerial(it->key);
                 oldDev->setAdbPresent(true);
                 oldDev->connectDevice();
                 continue;
             }
+            if (oldDev->adbSerial() != it->key)
+                oldDev->switchTransport(it->key);
             QString newStatus = "offline";
             if (line.contains(" product:")) {
                 const QStringList prefix =
@@ -150,6 +265,8 @@ void DevicesManager::readOut(int){
         }
 
         Device *dev = createDevice(line);
+        dev->setAdbSerial(it->key);
+        dev->setAlternateSerials(alternates);
         devices.insert(key, dev);
         changed = true;
         emit deviceAdded(dev);
@@ -333,10 +450,27 @@ void DevicesManager::saveRemote(const QString &id, const QString &name, const QS
     config->setUiSetting(QStringLiteral("wifi/devices"), saved);
 }
 
-QString DevicesManager::pairRemote(const QString &deviceId, const QString &name, const QString &maker)
+QString DevicesManager::pairRemote(const QString &deviceId, const QString &name, const QString &maker,
+                                   const QString &knownId, QString *pairedId)
 {
     if (!Defs::isValidRemoteId(deviceId))
         return QString();
+    if (pairedId != nullptr)
+        *pairedId = deviceId;
+    // A phone that is already a device here (it was connected with adb) keeps that one id: its
+    // Wi-Fi link joins the existing device instead of adding a second one.
+    Device *known = knownId.isEmpty() ? nullptr : devices.value(knownId, nullptr);
+    if (known != nullptr && !Defs::isValidRemoteId(knownId) && config->wifiAutoLink()) {
+        config->resetPairing(knownId);
+        const QString joined = config->pairingToken(knownId);
+        if (devices.contains(deviceId))
+            mergeRemote(deviceId, known);
+        ws->closeDevice(knownId);   // the phone reconnects with the new token
+        markWifiLinked(known);
+        if (pairedId != nullptr)
+            *pairedId = knownId;
+        return joined;
+    }
     const QString cleanName = name.simplified().left(64);
     const QString cleanMaker = maker.simplified().left(64);
     // A new pairing always gets a fresh token, so a copied old one stops working.
@@ -369,6 +503,18 @@ void DevicesManager::markWifiLinked(Device *dev)
     }
     saved << dev->id() + QLatin1Char('\t') + dev->model() + QLatin1Char('\t') + dev->manufacturer();
     config->setUiSetting(QStringLiteral("wifi/linked"), saved);
+}
+
+/// A Wi-Fi-only entry (`wifi-...`) turned out to be the same phone as `keep`: one device remains.
+void DevicesManager::mergeRemote(const QString &remoteId, Device *keep)
+{
+    if (keep == nullptr || remoteId == keep->id() || !Defs::isValidRemoteId(remoteId)
+            || !devices.contains(remoteId))
+        return;
+    emit deviceRemoved(remoteId);
+    deviceRemovedSlot(remoteId);
+    forgetRemote(remoteId);
+    markWifiLinked(keep);
 }
 
 void DevicesManager::forgetRemote(const QString &deviceId)

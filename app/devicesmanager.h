@@ -4,6 +4,7 @@
 #include "Device.h"
 #include "config.h"
 
+#include <QHash>
 #include <QObject>
 #include <QElapsedTimer>
 #include <QProcess>
@@ -35,7 +36,9 @@ public:
     void setLanEnabled(bool enabled);
     /// Registers a phone that proved the pairing code. Returns the new token, or an empty
     /// string when the id is not acceptable. A second pairing of the same id rotates the token.
-    QString pairRemote(const QString &deviceId, const QString &name, const QString &maker);
+    QString pairRemote(const QString &deviceId, const QString &name, const QString &maker,
+                       const QString &knownId = QString(), QString *pairedId = nullptr);
+    void mergeRemote(const QString &remoteId, Device *keep);
     void forgetRemote(const QString &deviceId);
     /// A phone that came in over adb just authenticated over the network: remember it, so it stays
     /// listed (and reachable over Wi-Fi) when adb goes away.
@@ -55,6 +58,12 @@ protected:
     QSystemTrayIcon* tray;
     Config *config;
     QMap<QString, Device*> devices;
+    /// Hardware serial of each network adb listing (`ro.serialno`), to tell phones apart.
+    QHash<QString, QStringList> serialCache;
+    QHash<QString, qint64> serialRetryAt;
+    static bool isNetworkSerial(const QString &key);
+    QString logicalIdFor(const QString &key, const QStringList &usbKeys);
+    QStringList hardwareSerials(const QString &adbKey);
 
 protected slots:
 
