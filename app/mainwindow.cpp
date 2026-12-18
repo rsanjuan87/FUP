@@ -1040,7 +1040,113 @@ void MainWindow::showAppContextMenu(QToolButton *btn, const QPoint &globalPos){
     menu.addSeparator();
     menu.addAction(tr("Copy fup:// link", "launcher.menu.copy_link"), this,
                    [this, deviceId, pkgId]() { copyAppLink(deviceId, pkgId); });
+    // The app on the phone itself: needs adb, so it is off for a phone reached only over Wi-Fi.
+    menu.addSeparator();
+    Device *managed = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
+    const bool canManage = managed != nullptr && managed->online() && managed->adbPresent() && !managed->isRemote();
+    menu.setToolTipsVisible(true);
+    const struct { QString text; const char *action; } phoneActions[] = {
+        {tr("Force stop", "launcher.menu.force_stop"), "force_stop"},
+        {tr("Clear cache", "launcher.menu.clear_cache"), "clear_cache"},
+        {tr("Clear data...", "launcher.menu.clear_data"), "clear_data"},
+        {tr("Uninstall...", "launcher.menu.uninstall"), "uninstall"}};
+    for (const auto &entry : phoneActions) {
+        const QString action = QLatin1String(entry.action);
+        QAction *a = menu.addAction(entry.text, this, [this, deviceId, pkgId, action]() {
+            phoneAppAction(deviceId, pkgId, action);
+        });
+        a->setEnabled(canManage);
+        if (!canManage)
+            a->setToolTip(tr("Needs a phone connected with adb.", "launcher.menu.needs_adb"));
+    }
     menu.exec(globalPos);
+}
+
+void MainWindow::phoneAppAction(const QString &deviceId, const QString &pkgId, const QString &actionName)
+{
+    PhoneAppActions::Action action;
+    Device *device = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
+    if (!PhoneAppActions::parseAction(actionName, &action) || !PhoneAppActions::isValidPackage(pkgId))
+        return;
+    if (device == nullptr || !device->online() || !device->adbPresent() || device->isRemote()) {
+        showTrayInfo(tr("Needs a phone connected with adb.", "launcher.menu.needs_adb"), true);
+        return;
+    }
+    QString label = pkgId;
+    foreach (LauncherInfo *info, device->launchers()) {
+        if (info->pkgId == pkgId) {
+            label = info->label;
+            break;
+        }
+    }
+    const QString deviceName = deviceDisplayName(deviceId);
+    const bool destructive = action == PhoneAppActions::Action::ClearData || action == PhoneAppActions::Action::Uninstall;
+    if (!destructive) {
+        runPhoneAppAction(device, pkgId, label, action);
+        return;
+    }
+    const bool uninstall = action == PhoneAppActions::Action::Uninstall;
+    auto *box = new QMessageBox(QMessageBox::Warning,
+                                uninstall ? tr("Uninstall", "app.uninstall.title") : tr("Clear data", "app.clear_data.title"),
+                                uninstall ? tr("Uninstall %1 from %2?", "app.uninstall.text").arg(label, deviceName)
+                                          : tr("Clear all the data of %1 on %2?", "app.clear_data.text").arg(label, deviceName),
+                                QMessageBox::Yes | QMessageBox::Cancel, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setTextFormat(Qt::PlainText);
+    box->setInformativeText(uninstall ? tr("The app and its data are removed from the phone.", "app.uninstall.info")
+                                      : tr("Accounts, settings and files of the app are deleted. This cannot be undone.", "app.clear_data.info"));
+    box->setDefaultButton(QMessageBox::Cancel);
+    box->button(QMessageBox::Yes)->setText(uninstall ? tr("Uninstall", "app.uninstall.title") : tr("Clear data", "app.clear_data.title"));
+    QPointer<Device> guard(device);
+    connect(box, &QDialog::finished, this, [this, guard, pkgId, label, action](int result) {
+        if (result == QMessageBox::Yes && !guard.isNull())
+            runPhoneAppAction(guard.data(), pkgId, label, action);
+    });
+    box->open();
+}
+
+void MainWindow::runPhoneAppAction(Device *device, const QString &pkgId, const QString &label,
+                                   PhoneAppActions::Action action)
+{
+    if (phoneActions == nullptr) {
+        phoneActions = new PhoneAppActions(this);
+        connect(phoneActions, &PhoneAppActions::finished, this, [this](const PhoneAppActions::Result &result) {
+            // The label is looked up again: it is only used in the messages.
+            const QString name = result.package;
+            qInfo() << "phone app action finished" << int(result.action) << name << result.ok << result.errorCode;
+            QString shown = name;
+            for (Device *dev : devicesManager->allDevices()) {
+                foreach (LauncherInfo *info, dev->launchers()) {
+                    if (info->pkgId == name)
+                        shown = info->label;
+                }
+            }
+            QString done;
+            QString failed;
+            switch (result.action) {
+            case PhoneAppActions::Action::ForceStop:
+                done = tr("%1 was stopped.", "app.msg.stopped"); failed = tr("Could not stop %1.", "app.msg.stop_failed"); break;
+            case PhoneAppActions::Action::ClearCache:
+                done = tr("Cache of %1 cleared.", "app.msg.cache_cleared"); failed = tr("Could not clear the cache of %1.", "app.msg.cache_failed"); break;
+            case PhoneAppActions::Action::ClearData:
+                done = tr("Data of %1 cleared.", "app.msg.data_cleared"); failed = tr("Could not clear the data of %1.", "app.msg.data_failed"); break;
+            case PhoneAppActions::Action::Uninstall:
+                done = tr("%1 uninstalled.", "app.msg.uninstalled"); failed = tr("Could not uninstall %1.", "app.msg.uninstall_failed"); break;
+            }
+            if (result.ok) {
+                showTrayInfo(done.arg(shown));
+                if (result.action == PhoneAppActions::Action::Uninstall)
+                    refreshAppList();
+            } else {
+                showTrayInfo(failed.arg(shown) + QLatin1Char(' ') + result.error, true);
+            }
+        });
+    }
+    Q_UNUSED(label)
+    // The window of the app (if open) goes away with it.
+    if (action != PhoneAppActions::Action::ClearCache && device->scrcpyStatus(pkgId) == QProcess::Running)
+        device->stopScrcpy(pkgId);
+    phoneActions->run(config.adbPath(), device->adbSerial(), action, pkgId);
 }
 
 void MainWindow::showGridContextMenu(const QPoint &pos){
@@ -1747,6 +1853,13 @@ void MainWindow::setupPopupUi()
             NotificationStack::snapshotSkins(snapshotDir);
             ConfigDialog::snapshotPages(snapshotDir);
             qApp->quit();
+        });
+    }
+    // Development aid: FUP_PHONE_ACTION="<device id>:<package>:<action>" runs an app action after startup.
+    const QStringList phoneAction = qEnvironmentVariable("FUP_PHONE_ACTION").split(QLatin1Char(':'));
+    if (phoneAction.size() == 3) {
+        QTimer::singleShot(25000, this, [this, phoneAction]() {
+            phoneAppAction(phoneAction.at(0), phoneAction.at(1), phoneAction.at(2));
         });
     }
     // Development aid: FUP_PICKER_PREVIEW=list|icons shows the phone picker with sample phones.
@@ -2615,6 +2728,8 @@ LaunchpadWindow *MainWindow::ensureLaunchpad(const QString &deviceId)
             [this](const QString &id, const QString &pkgId, const QString &action) {
                 if (action == QLatin1String("add_launcher"))
                     addAppLauncher(id, pkgId);
+                else
+                    phoneAppAction(id, pkgId, action);   // force_stop, clear_cache, clear_data, uninstall
                 // "copy_link" is handled by the Home window itself.
             });
     connect(home, &LaunchpadWindow::settingsRequested, this, &MainWindow::openDeviceSettings);

@@ -64,6 +64,7 @@ SOURCES += \
     native_launcher_writer.cpp \
     notification_skin.cpp \
     apk_installer.cpp \
+    phone_app_actions.cpp \
     file_integration.cpp \
     device_picker.cpp \
     notificationhelper.cpp \
@@ -116,6 +117,7 @@ HEADERS += \
     mac_notifications.h \
     notification_skin.h \
     apk_installer.h \
+    phone_app_actions.h \
     file_integration.h \
     device_picker.h \
     mac_notifier_apps.h \

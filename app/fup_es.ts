@@ -2133,6 +2133,26 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <comment>launchpad.menu.copy_link</comment>
         <translation>Copiar enlace</translation>
     </message>
+    <message>
+        <source>Force stop</source>
+        <comment>launchpad.menu.force_stop</comment>
+        <translation>Forzar detención</translation>
+    </message>
+    <message>
+        <source>Clear cache</source>
+        <comment>launchpad.menu.clear_cache</comment>
+        <translation>Borrar caché</translation>
+    </message>
+    <message>
+        <source>Clear data...</source>
+        <comment>launchpad.menu.clear_data</comment>
+        <translation>Borrar datos...</translation>
+    </message>
+    <message>
+        <source>Uninstall...</source>
+        <comment>launchpad.menu.uninstall</comment>
+        <translation>Desinstalar...</translation>
+    </message>
 </context>
 <context>
     <name>LaunchpadWindow</name>
@@ -3095,6 +3115,101 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <comment>apk.msg.failed</comment>
         <translation>No se pudo instalar %1 en %2.</translation>
     </message>
+    <message>
+        <source>Force stop</source>
+        <comment>launcher.menu.force_stop</comment>
+        <translation>Forzar detención</translation>
+    </message>
+    <message>
+        <source>Clear cache</source>
+        <comment>launcher.menu.clear_cache</comment>
+        <translation>Borrar caché</translation>
+    </message>
+    <message>
+        <source>Clear data...</source>
+        <comment>launcher.menu.clear_data</comment>
+        <translation>Borrar datos...</translation>
+    </message>
+    <message>
+        <source>Uninstall...</source>
+        <comment>launcher.menu.uninstall</comment>
+        <translation>Desinstalar...</translation>
+    </message>
+    <message>
+        <source>Needs a phone connected with adb.</source>
+        <comment>launcher.menu.needs_adb</comment>
+        <translation>Requiere un teléfono conectado con adb.</translation>
+    </message>
+    <message>
+        <source>Uninstall</source>
+        <comment>app.uninstall.title</comment>
+        <translation>Desinstalar</translation>
+    </message>
+    <message>
+        <source>Uninstall %1 from %2?</source>
+        <comment>app.uninstall.text</comment>
+        <translation>¿Desinstalar %1 de %2?</translation>
+    </message>
+    <message>
+        <source>The app and its data are removed from the phone.</source>
+        <comment>app.uninstall.info</comment>
+        <translation>La app y sus datos se eliminan del teléfono.</translation>
+    </message>
+    <message>
+        <source>Clear data</source>
+        <comment>app.clear_data.title</comment>
+        <translation>Borrar datos</translation>
+    </message>
+    <message>
+        <source>Clear all the data of %1 on %2?</source>
+        <comment>app.clear_data.text</comment>
+        <translation>¿Borrar todos los datos de %1 en %2?</translation>
+    </message>
+    <message>
+        <source>Accounts, settings and files of the app are deleted. This cannot be undone.</source>
+        <comment>app.clear_data.info</comment>
+        <translation>Se borran las cuentas, los ajustes y los archivos de la app. No se puede deshacer.</translation>
+    </message>
+    <message>
+        <source>%1 was stopped.</source>
+        <comment>app.msg.stopped</comment>
+        <translation>%1 se detuvo.</translation>
+    </message>
+    <message>
+        <source>Could not stop %1.</source>
+        <comment>app.msg.stop_failed</comment>
+        <translation>No se pudo detener %1.</translation>
+    </message>
+    <message>
+        <source>Cache of %1 cleared.</source>
+        <comment>app.msg.cache_cleared</comment>
+        <translation>Caché de %1 borrada.</translation>
+    </message>
+    <message>
+        <source>Could not clear the cache of %1.</source>
+        <comment>app.msg.cache_failed</comment>
+        <translation>No se pudo borrar la caché de %1.</translation>
+    </message>
+    <message>
+        <source>Data of %1 cleared.</source>
+        <comment>app.msg.data_cleared</comment>
+        <translation>Datos de %1 borrados.</translation>
+    </message>
+    <message>
+        <source>Could not clear the data of %1.</source>
+        <comment>app.msg.data_failed</comment>
+        <translation>No se pudieron borrar los datos de %1.</translation>
+    </message>
+    <message>
+        <source>%1 uninstalled.</source>
+        <comment>app.msg.uninstalled</comment>
+        <translation>%1 desinstalada.</translation>
+    </message>
+    <message>
+        <source>Could not uninstall %1.</source>
+        <comment>app.msg.uninstall_failed</comment>
+        <translation>No se pudo desinstalar %1.</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>
@@ -4020,6 +4135,49 @@ Solo toma un minuto.</translation>
         <source>adb could not start.</source>
         <comment>apk.err.adb</comment>
         <translation>No se pudo iniciar adb.</translation>
+    </message>
+</context>
+<context>
+    <name>PhoneAppActions</name>
+    <message>
+        <source>That is not a valid app.</source>
+        <comment>app.err.invalid</comment>
+        <translation>Esa no es una app válida.</translation>
+    </message>
+    <message>
+        <source>adb could not start.</source>
+        <comment>apk.err.adb</comment>
+        <translation>No se pudo iniciar adb.</translation>
+    </message>
+    <message>
+        <source>This Android version cannot clear the cache of a single app. Use "Clear data" or the app settings of the phone.</source>
+        <comment>app.err.cache</comment>
+        <translation>Esta versión de Android no puede borrar la caché de una sola app. Usa «Borrar datos» o los ajustes de apps del teléfono.</translation>
+    </message>
+    <message>
+        <source>The phone does not let this app be uninstalled (it is a system app or is protected).</source>
+        <comment>app.err.protected</comment>
+        <translation>El teléfono no permite desinstalar esta app (es una app del sistema o está protegida).</translation>
+    </message>
+    <message>
+        <source>The phone is restricted from uninstalling apps.</source>
+        <comment>app.err.restricted</comment>
+        <translation>El teléfono tiene restringida la desinstalación de apps.</translation>
+    </message>
+    <message>
+        <source>The phone could not do it.</source>
+        <comment>app.err.generic</comment>
+        <translation>El teléfono no pudo hacerlo.</translation>
+    </message>
+    <message>
+        <source>The phone could not do it: %1</source>
+        <comment>app.err.generic_detail</comment>
+        <translation>El teléfono no pudo hacerlo: %1</translation>
+    </message>
+    <message>
+        <source>The phone took too long and the action was stopped.</source>
+        <comment>app.err.timeout</comment>
+        <translation>El teléfono tardó demasiado y se detuvo la acción.</translation>
     </message>
 </context>
 </TS>
