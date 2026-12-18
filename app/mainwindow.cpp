@@ -607,7 +607,7 @@ void MainWindow::addDevice(Device* dev){
     prepareNativeNames(deviceId);
     updateNotifStatus();
     hookDevice(dev);
-    QIcon icon(":/imgs/status/"+dev->status());
+    QIcon icon(":/imgs/status/"+(dev->online() ? dev->status() : QStringLiteral("offline")));
     for (int i = 0; i < ui->devices->count(); i++) {
         if(ui->devices->itemData(i).toString() == dev->id()){
             ui->devices->setItemText(i, deviceDisplayName(deviceId));
@@ -1989,7 +1989,7 @@ DeviceInfoSnapshot MainWindow::deviceSnapshot(const QString &deviceId) const
     s.id = deviceId;
     Device *dev = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
     s.modelHint = dev != nullptr ? dev->model() : profiles->modelHint(deviceId);
-    const bool online = dev != nullptr && !dev->nulled() && dev->status() != QLatin1String("offline");
+    const bool online = dev != nullptr && dev->online();
     s.connected = online;
     // Without adb (paired over Wi-Fi, or kept by the Wi-Fi link) the phone is on the network.
     const QString transport = online ? (dev->isRemote() ? QStringLiteral("tcp") : transportOf(deviceId))
@@ -2519,7 +2519,7 @@ void MainWindow::refreshLaunchpadIdentity(const QString &deviceId)
     if (home != nullptr) {
         home->setDeviceName(deviceDisplayName(deviceId));
         home->setDeviceIcon(QIcon(deviceIcon(deviceId, 64, devicePixelRatioF())));
-        home->setDeviceOnline(dev != nullptr && !dev->nulled() && dev->status() != QLatin1String("offline"));
+        home->setDeviceOnline(dev != nullptr && dev->online());
         home->setLauncherActionsEnabled(launchersOk);
         home->setHomeLauncherState(launchersOk, launchersOk && nativeLaunchers->hasHomeLauncher(deviceId));
     }
@@ -3879,7 +3879,7 @@ void MainWindow::updateMainState()
         state = toolsMismatch ? MainState::ToolsFix : MainState::Tools;
     else if (dev == nullptr)
         state = unauthorizedDevices > 0 ? MainState::Unauthorized : MainState::NoDevice;
-    else if (dev->status() == QLatin1String("offline"))
+    else if (!dev->online())
         state = MainState::Offline;
     else if (total == 0)
         state = (loadedLaunchersDeviceId == dev->id()) ? MainState::NoApps

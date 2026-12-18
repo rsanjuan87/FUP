@@ -49,6 +49,14 @@ public:
     bool wifiLinked() const { return _wifiLinked; }
     void setWifiLinked(bool linked) { _wifiLinked = linked; }
     bool adbPresent() const { return _adbPresent; }
+    /// True while the phone can be reached: listed by adb, or (without adb) its command channel is
+    /// up or it talked to the desktop in the last few minutes. A phone that left the network
+    /// (Wi-Fi link kept it listed) is offline here.
+    bool online();
+    /// The phone sent something to the desktop (HTTP request): it is reachable.
+    void touchContact();
+    /// Re-evaluates online() and tells the UI when it changed.
+    void refreshOnline();
     void setAdbPresent(bool present);
     /// Name and maker the remote phone reported when it paired.
     void setRemoteIdentity(const QString &name, const QString &manufacturer);
@@ -261,6 +269,8 @@ private:
 
     QString _line;
     bool _adbPresent = true;
+    QElapsedTimer _contact;
+    bool _lastOnline = true;
     bool _wifiLinked = false;
     int _systemDesktop = -1;   ///< -1 unknown, 0 no, 1 yes
     QString _deviceName;

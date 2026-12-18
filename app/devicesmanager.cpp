@@ -301,6 +301,9 @@ void DevicesManager::readOut(int){
             }
         }
     }
+    // Phones without adb (kept by the Wi-Fi link): drop the "connected" mark when they went quiet.
+    for (Device *device : std::as_const(devices))
+        device->refreshOnline();
     emit devicesConnected(devices.values());
 
     // Backoff: 5 s while something is happening or a device is connected, 15 s after 10 quiet

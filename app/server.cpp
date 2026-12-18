@@ -411,6 +411,7 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
     bool authenticated = false;
     if (!authorize(socket, dev, headers, &authenticated, remotePeer))
         return;
+    dev->touchContact();
     if (remotePeer && authenticated) {
         bool isV4 = false;
         const quint32 v4 = socket->peerAddress().toIPv4Address(&isV4);
