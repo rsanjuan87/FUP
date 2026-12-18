@@ -223,6 +223,7 @@ static QByteArray postJson(const MacNotifierApps::Origin &origin, const MacNotif
     o.insert(QStringLiteral("body"), m.body);
     o.insert(QStringLiteral("thread"), m.threadId);
     o.insert(QStringLiteral("silent"), m.silent);
+    o.insert(QStringLiteral("sound"), m.sound);
     o.insert(QStringLiteral("deviceId"), origin.deviceId);
     o.insert(QStringLiteral("pkgId"), origin.pkgId);
     o.insert(QStringLiteral("actions"), actions);

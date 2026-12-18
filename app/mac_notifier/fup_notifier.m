@@ -83,7 +83,7 @@ static NSString *CategoryIdFor(NSArray *actions)
     [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
         if (settings.authorizationStatus == UNAuthorizationStatusNotDetermined) {
             // The user answers this once per app (System Settings > Notifications lists it by name).
-            [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert
+            [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
                                   completionHandler:^(BOOL granted, NSError *error) {
                 self.authorized = granted;
                 self.authChecked = YES;
@@ -191,6 +191,8 @@ static NSString *CategoryIdFor(NSArray *actions)
     content.userInfo = @{ @"fupSilent": @(silent),
                           @"deviceId": StringValue(req[@"deviceId"], 256),
                           @"pkgId": StringValue(req[@"pkgId"], 256) };
+    if (!silent && [req[@"sound"] boolValue])
+        content.sound = [UNNotificationSound defaultSound];
     if (@available(macOS 12.0, *))
         content.interruptionLevel = silent ? UNNotificationInterruptionLevelPassive
                                            : UNNotificationInterruptionLevelActive;

@@ -30,6 +30,7 @@ public:
         QString identity;
         QString title, subtitle, body, threadId;
         bool silent = false;
+        bool sound = true;   ///< play the default notification sound (never for a silent one)
         QList<MacNotifications::Action> actions;
     };
     struct Response {

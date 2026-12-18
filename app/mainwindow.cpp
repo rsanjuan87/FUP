@@ -346,16 +346,30 @@ void MainWindow::init(){
 #ifdef Q_OS_MACOS
     if (MacNotifications::isSupported()) {
         macNotifications = new MacNotifications(this);
-        macNotifications->setNotifierGeneration(config.uiSetting(QStringLiteral("notifier/generation"), 0).toInt());
+        macNotifications->setSoundEnabled(config.uiSetting(QStringLiteral("ui/notificationSound"), true).toBool());
+        int notifierGeneration = config.uiSetting(QStringLiteral("notifier/generation"), 0).toInt();
+        bool notifierGenerationBumped = false;
+        if (!config.uiSetting(QStringLiteral("notifier/soundAuth"), false).toBool()) {
+            // One time: the notifier apps were first authorized without the sound option, and macOS
+            // only asks again for a new app. A new generation makes them new apps (see mac_notifier.md).
+            config.setUiSetting(QStringLiteral("notifier/soundAuth"), true);
+            config.setUiSetting(QStringLiteral("notifier/generation"), ++notifierGeneration);
+            notifierGenerationBumped = true;
+        }
+        if (notifierGenerationBumped)
+            macNotifications->resetNotifierApps(notifierGeneration);   // also deletes the old apps
+        else
+            macNotifications->setNotifierGeneration(notifierGeneration);
         ConfigDialog::NotificationHooks hooks;
-        hooks.status = [this](std::function<void(int)> done) {
+        hooks.status = [this](std::function<void(int, bool)> done) {
             if (macNotifications == nullptr) {
-                done(2);
+                done(2, false);
                 return;
             }
-            macNotifications->refreshPermission([done](MacNotifications::Permission p) {
+            macNotifications->refreshPermission([this, done](MacNotifications::Permission p) {
                 done(p == MacNotifications::Permission::Allowed ? 1
-                     : p == MacNotifications::Permission::NotDetermined ? 0 : 2);
+                     : p == MacNotifications::Permission::NotDetermined ? 0 : 2,
+                     macNotifications != nullptr && macNotifications->soundAllowed());
             });
         };
         hooks.request = [this](std::function<void(bool)> done) {
@@ -1521,6 +1535,8 @@ void MainWindow::on_actionSettings_triggered() {
     ConfigDialog configDlg(this);
     if(configDlg.exec()){
         config.load();
+        if (macNotifications != nullptr)
+            macNotifications->setSoundEnabled(config.uiSetting(QStringLiteral("ui/notificationSound"), true).toBool());
     }
 }
 
@@ -1592,6 +1608,28 @@ void MainWindow::on_actionNotifications_triggered(bool checked)
 void MainWindow::setupPopupUi()
 {
     stack = new NotificationStack(&config, this);
+    stack->setInfoProvider([this](Device *device, const NotificationHelper::Entry &entry) {
+        NotificationCard::Info info;
+        info.appName = notificationAppLabel(device, entry.pkgId);
+        const int knownCount = profiles != nullptr ? profiles->knownDeviceIds().size() : 0;
+        const int connectedCount = devicesManager != nullptr ? devicesManager->allDevices().size() : 0;
+        if (knownCount >= 2 || connectedCount >= 2)
+            info.deviceName = deviceDisplayName(device->id());
+        return info;
+    });
+    // Development aid: FUP_SKIN_SNAPSHOT_DIR=<dir> writes a PNG of every notification skin and exits.
+    const QString snapshotDir = qEnvironmentVariable("FUP_SKIN_SNAPSHOT_DIR");
+    if (!snapshotDir.isEmpty() && QDir::isAbsolutePath(snapshotDir)) {
+        QTimer::singleShot(1500, this, [snapshotDir]() {
+            NotificationStack::snapshotSkins(snapshotDir);
+            qApp->quit();
+        });
+    }
+    // Development aid: FUP_SKIN_PREVIEW=<skin id> shows the sample popup of that skin at startup.
+    const QString previewSkin = qEnvironmentVariable("FUP_SKIN_PREVIEW");
+    if (!previewSkin.isEmpty())
+        QTimer::singleShot(3000, this, [this, previewSkin]() { stack->showPreview(previewSkin); });
+    ConfigDialog::setPreviewHook([this](const QString &skin) { stack->showPreview(skin); });
     connect(stack, &NotificationStack::openRequested, this,
             [this](const QString &deviceId, const QString &pkgId, const QString &key) {
         openAppFromNotification(deviceId, pkgId, key);

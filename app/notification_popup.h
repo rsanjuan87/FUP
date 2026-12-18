@@ -9,11 +9,14 @@
 #include <QScreen>
 #include <QSet>
 #include <QWidget>
+#include <functional>
 
+#include "notification_skin.h"
 #include "notificationhelper.h"
 
 class Config;
 class Device;
+class MacMaterial;
 class ElidedTextLabel;
 class QLabel;
 class QLineEdit;
@@ -23,6 +26,7 @@ class QPushButton;
 class QScreen;
 class QTimer;
 class QToolButton;
+class QVBoxLayout;
 
 /// One popup card of a phone notification. Frameless, always on top, never takes focus
 /// (except the reply field, which the user opens on purpose). Everything shown is plain text.
@@ -30,12 +34,25 @@ class NotificationCard : public QWidget
 {
     Q_OBJECT
 public:
-    NotificationCard(const NotificationHelper::Entry &entry, const QPixmap &icon,
+    /// What the card shows besides the notification itself.
+    struct Info {
+        QString appName;     ///< Name of the phone app (the notification title is the sender).
+        QString deviceName;  ///< Shown after the app name when several phones are known; may be empty.
+        QString skin;        ///< Setting value: "auto", "mac", "windows", ... (see notification_skin.h).
+    };
+
+    NotificationCard(const NotificationHelper::Entry &entry, const QPixmap &icon, const Info &info,
                      bool reducedMotion, QWidget *parent = nullptr);
+    ~NotificationCard() override;
+
+    /// Transparent pixels around the visible card (they hold the shadow).
+    int visualInset() const { return margin; }
+    const notification_skin::Skin &currentSkin() const { return *skin; }
 
     QString identity() const { return currentIdentity; }
-    /// Replaces text, icon and actions. An open reply row and its text are kept.
-    void updateEntry(const NotificationHelper::Entry &entry, const QPixmap &icon);
+    /// Replaces text, icon and actions. An open reply row and its text are kept. Returns true when
+    /// something visible changed (the stack plays the sound then).
+    bool updateEntry(const NotificationHelper::Entry &entry, const QPixmap &icon);
     /// Phone connection state: false greys the actions.
     void setOnline(bool online);
     /// The notification was cleared on the phone.
@@ -70,12 +87,21 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
     void changeEvent(QEvent *event) override;
     void focusInEvent(QFocusEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private slots:
     void tick();
 
 private:
     bool pressedOnCard = false;
+    void buildLayout();
+    void applyStyle();
+    void refreshHover();
+    void refreshTime();
+    QString relativeTime() const;
+    int columnWidth() const;
+    int trailingWidth() const;
+    QImage shadowImage() const;
     void rebuildActions();
     void applyEntry(const NotificationHelper::Entry &entry, const QPixmap &icon);
     void openReply(int actionIndex);
@@ -106,8 +132,21 @@ private:
     QString keptReply;
     QElapsedTimer keptReplyAge;
 
+    const notification_skin::Skin *skin = nullptr;
+    notification_skin::Colors colors;
+    Info info;
+    int margin = 0;
+    QPixmap appIcon;
     QLabel *iconLabel = nullptr;
     QLabel *appLabel = nullptr;
+    QLabel *titleLabel = nullptr;
+    QLabel *subtitleLabel = nullptr;
+    QLabel *timeLabel = nullptr;
+    QWidget *trailing = nullptr;
+    QTimer *clockTimer = nullptr;
+    MacMaterial *material = nullptr;
+    mutable QImage shadowCache;
+    mutable QString shadowKey;
     QToolButton *closeButton = nullptr;
     ElidedTextLabel *body = nullptr;
     QLabel *messageIcon = nullptr;
@@ -158,6 +197,15 @@ public:
     /// Window whose screen is used when it is visible.
     void setAnchorWindow(QWidget *window) { anchorWindow = window; }
 
+    /// Gives the card the name of the phone app and, with several phones, the device name.
+    using InfoProvider = std::function<NotificationCard::Info(Device *, const NotificationHelper::Entry &)>;
+    void setInfoProvider(InfoProvider provider) { infoProvider = std::move(provider); }
+    /// Shows a sample card with the skin of the setting value ("auto", "mac", ...) for a few seconds.
+    void showPreview(const QString &skinSetting);
+    /// Development aid: writes a PNG of every skin, light and dark, with several kinds of
+    /// notification, into `dir` (FUP_SKIN_SNAPSHOT_DIR does this at startup, see MainWindow).
+    static void snapshotSkins(const QString &dir);
+
     /// Shows or updates the card of a notification that was routed to the popup.
     void post(Device *device, const NotificationHelper::Entry &entry);
     /// The notification was cleared on the phone.
@@ -195,6 +243,9 @@ private:
     };
 
     QPixmap iconFor(Device *device, const NotificationHelper::Entry &entry) const;
+    NotificationCard::Info infoFor(Device *device, const NotificationHelper::Entry &entry) const;
+    popup_style::Corner cornerFor() const;
+    bool soundEnabled() const;
     void createCard(Device *device, const NotificationHelper::Entry &entry);
     void startActions(Visible &visible);
     void trackDeviceSignals(Device *device);
@@ -214,6 +265,9 @@ private:
     QueueChip *chip = nullptr;
     QPointer<QScreen> screen;
     QSet<Device *> tracked;
+    InfoProvider infoProvider;
+    QPointer<NotificationCard> preview;
+    QString previewSkin;
 };
 
 #endif // NOTIFICATION_POPUP_H
