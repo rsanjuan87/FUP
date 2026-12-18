@@ -1,4 +1,10 @@
 #include "mainwindow.h"
+#include "wifi_pairing.h"
+#include "qrcodegen.hpp"
+#include <QPainter>
+#include <QCheckBox>
+#include <QDialog>
+#include <QVBoxLayout>
 #include "mac_effects.h"
 #include "mac_material.h"
 #include "ui/fup_badge.h"
@@ -48,7 +54,12 @@
 #include <QCheckBox>
 #include <QMessageBox>
 #include <QApplication>
+#include <QDesktopServices>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QPointer>
+#include <QUrl>
 #include <QSignalBlocker>
 #include <QScopeGuard>
 #include <QScreen>
@@ -325,6 +336,13 @@ void MainWindow::init(){
 #ifdef Q_OS_MACOS
     if (MacNotifications::isSupported()) {
         macNotifications = new MacNotifications(this);
+        OnboardingDialog::setNotificationRequester([this](std::function<void(bool)> done) {
+            if (macNotifications == nullptr) {
+                done(false);
+                return;
+            }
+            macNotifications->requestAuthorization(done);
+        });
         connect(macNotifications, &MacNotifications::actionReceived, this,
                 [this](const QString &identity, int index, const QString &reply) {
             const auto it = nativeEntries.constFind(identity);
@@ -411,26 +429,8 @@ void MainWindow::init(){
     trayShowAction = trayMenu->addAction(tr("Show launcher", "tray.show"), this, [this]() {
         openControlCenter();
     });
-    connect(tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
-        if (reason == QSystemTrayIcon::DoubleClick) {
-            openControlCenter();
-        } else if (reason == QSystemTrayIcon::Trigger) {
-            // One click on the notification area icon opens the Launchpad menu of the phone.
-            if (currentDeviceId.isEmpty() && devicesManager != nullptr) {
-                const QList<Device *> devs = devicesManager->allDevices();
-                if (!devs.isEmpty())
-                    currentDeviceId = devs.first()->id();
-            }
-            if (currentDeviceId.isEmpty())
-                openControlCenter();
-            else
-                openHome(currentDeviceId);
-        }
-    });
-    trayMenu->addAction(tr("Open Home", "home.menu.tray"), this, [this]() { openHome(currentDeviceId); });
     trayMenu->addAction(tr("Control center...", "cc.menu"), this, &MainWindow::openControlCenter);
-    trayMenu->addSeparator();
-    trayMenu->addAction(tr("Reconnect", "tray.reconnect"), this, &MainWindow::connectCurrentDevice);
+    trayMenu->addAction(tr("Pair a phone over Wi-Fi...", "wifi.menu"), this, &MainWindow::openWifiPairing);
     trayMenu->addSeparator();
     // Notification items (added by setupPopupUi, followed by their own separator).
     setupPopupUi();
@@ -438,13 +438,8 @@ void MainWindow::init(){
     // until one of these is chosen.
     nativeLaunchers = NativeLauncherWriter::create();
     if (nativeLaunchers->isSupported()) {
-        trayMenu->addAction(tr("Add all launchers", "launcher.menu.add_all"), this,
-                            &MainWindow::createNativeLaunchers);
-        trayMenu->addAction(tr("Remove all launchers", "launcher.menu.remove_all"), this,
-                            &MainWindow::removeNativeLaunchers);
-        trayMenu->addSeparator();
     }
-    trayMenu->addAction(tr("Check tools...", "tools.menu.check"), this, &MainWindow::openToolsCheck);
+    trayMenu->addAction(tr("Check for updates", "tray.check_updates"), this, &MainWindow::openUpdatesCheck);
 #ifndef Q_OS_MAC
     // On macOS the application menu already carries Settings.
     trayMenu->addAction(tr("Settings...", "tray.settings"), this,
@@ -456,7 +451,14 @@ void MainWindow::init(){
             qApp->quit();
     });
 
-    trayMenu->setDefaultAction(trayShowAction);
+    // Only an anchor for the per-phone status rows; the menu itself holds global actions.
+    trayShowAction->setVisible(false);
+    connect(tray, &QSystemTrayIcon::messageClicked, this, [this]() {
+        if (appUpdateReleaseUrl.isEmpty())
+            return;
+        QDesktopServices::openUrl(QUrl(appUpdateReleaseUrl));
+        appUpdateReleaseUrl.clear();
+    });
 
     devicesManager = new DevicesManager(&config, tray, this);
     server->setManager(devicesManager);
@@ -476,6 +478,11 @@ void MainWindow::init(){
     connect(devicesManager, &DevicesManager::launchersSet, this, &MainWindow::launchersSetSlot);
 
 
+    connect(devicesManager, &DevicesManager::lanEnabledChanged, server, &HttpServer::setLan);
+    // Phones paired over Wi-Fi are restored before these connections exist.
+    for (Device *dev : devicesManager->allDevices())
+        addDevice(dev);
+
     loadDevices();
 }
 
@@ -487,6 +494,9 @@ void MainWindow::addDevice(Device* dev){
     if (dev == nullptr)
         return;
     const QString deviceId = dev->id();
+    // A phone that connects over adb also gets the Wi-Fi link, so it keeps working without the cable.
+    if (!dev->isRemote() && !devicesManager->lanEnabled())
+        devicesManager->setLanEnabled(true);
     const auto refresh = qScopeGuard([this, deviceId] {
         scheduleStateRefresh();
         refreshCenterDevice(deviceId);
@@ -1429,10 +1439,6 @@ void MainWindow::setupPopupUi()
             [this]() { showCallPermissionDialog(currentDevice()); });
     QAction *separator = new QAction(trayMenu);
     separator->setSeparator(true);
-    trayMenu->addAction(showNotificationsAction);
-    trayMenu->addAction(pauseNotificationsAction);
-    trayMenu->addAction(callPermissionsAction);
-    trayMenu->addAction(separator);
     applyPauseState(pauseNotificationsAction->isChecked());
 }
 
@@ -1621,7 +1627,7 @@ void MainWindow::deliverNative(Device *device, const NotificationHelper::Entry &
         actions.append({a.index, a.title, a.hasReply});
     macNotifications->post(entry.identity, title, subtitle, entry.msg,
                            device->id() + QLatin1Char('/') + entry.pkgId,
-                           entry.postTime, iconPath, actions);
+                           entry.postTime, iconPath, actions, entry.silent);
 }
 
 QString MainWindow::deviceDisplayName(const QString &deviceId) const
@@ -1738,7 +1744,9 @@ DeviceInfoSnapshot MainWindow::deviceSnapshot(const QString &deviceId) const
     s.modelHint = dev != nullptr ? dev->model() : profiles->modelHint(deviceId);
     const bool online = dev != nullptr && !dev->nulled() && dev->status() != QLatin1String("offline");
     s.connected = online;
-    const QString transport = online ? transportOf(deviceId) : profiles->lastConnection(deviceId);
+    // Without adb (paired over Wi-Fi, or kept by the Wi-Fi link) the phone is on the network.
+    const QString transport = online ? (dev->isRemote() ? QStringLiteral("tcp") : transportOf(deviceId))
+                                     : profiles->lastConnection(deviceId);
     s.transport = transport == QLatin1String("tcp") ? DeviceInfoSnapshot::Transport::Tcp
                   : transport == QLatin1String("usb") ? DeviceInfoSnapshot::Transport::Usb
                                                        : DeviceInfoSnapshot::Transport::None;
@@ -2055,6 +2063,12 @@ void MainWindow::forgetDevice(const QString &deviceId)
     if (dev != nullptr)
         dev->unpair();  // tells the phone to drop its token too
     config.resetPairing(deviceId);
+    // Paired over Wi-Fi (or kept by the Wi-Fi link): it must leave the saved lists too.
+    devicesManager->forgetRemote(deviceId);
+    if (Defs::isValidRemoteId(deviceId)) {
+        devicesManager->deviceRemovedSlot(deviceId);
+        removeDevice(deviceId);
+    }
     config.clearDeviceSettings(deviceId);
     // Cached icons of this device only (same guard as "Clear cache").
     const QString iconsDir = QDir::cleanPath(Defs::localIconsPath(deviceId));
@@ -2295,6 +2309,208 @@ void MainWindow::openHome(const QString &deviceId)
 void MainWindow::openToolsCheck()
 {
     OnboardingDialog::runToolsCheck(this);
+}
+
+void MainWindow::openUpdatesCheck()
+{
+    checkAppForUpdates();
+    QTimer::singleShot(0, &ToolsManager::instance(), []() {
+        ToolsManager::instance().checkForUpdates();
+    });
+    OnboardingDialog::runToolsCheck(this);
+}
+
+void MainWindow::checkAppForUpdates()
+{
+    if (appUpdateCheckRunning)
+        return;
+
+    if (appUpdateNetwork == nullptr)
+        appUpdateNetwork = new QNetworkAccessManager(this);
+
+    appUpdateCheckRunning = true;
+    QNetworkRequest request(QUrl(QStringLiteral(
+        "https://api.github.com/repos/rsanjuan87/FUP/releases/latest")));
+    request.setRawHeader("Accept", "application/vnd.github+json");
+    request.setRawHeader("User-Agent", "FUP");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(15000);
+
+    QNetworkReply *reply = appUpdateNetwork->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        const bool networkOk = reply->error() == QNetworkReply::NoError;
+        const QByteArray body = reply->readAll();
+        reply->deleteLater();
+        appUpdateCheckRunning = false;
+
+        if (!networkOk) {
+            showAppUpdateCheckResult(false);
+            return;
+        }
+
+        QJsonParseError parseError;
+        const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+            showAppUpdateCheckResult(false);
+            return;
+        }
+
+        const QJsonObject release = document.object();
+        const QString version = release.value(QStringLiteral("tag_name")).toString().trimmed();
+        QUrl releaseUrl(release.value(QStringLiteral("html_url")).toString());
+        if (version.isEmpty()) {
+            showAppUpdateCheckResult(false);
+            return;
+        }
+        if (releaseUrl.scheme() != QLatin1String("https")
+                || releaseUrl.host() != QLatin1String("github.com")) {
+            releaseUrl = QUrl(QStringLiteral("https://github.com/rsanjuan87/FUP/releases/latest"));
+        }
+        showAppUpdateCheckResult(true, version, releaseUrl.toString());
+    });
+}
+
+void MainWindow::showAppUpdateCheckResult(bool ok, const QString &latestVersion,
+                                          const QString &releaseUrl)
+{
+    if (tray == nullptr)
+        return;
+
+    if (!ok) {
+        tray->showMessage(tr("FUP update check", "tray.update_title"),
+                          tr("Could not check for FUP updates.", "tray.update_failed"),
+                          QSystemTrayIcon::Warning, 10000);
+        return;
+    }
+
+    const QString currentVersion = QCoreApplication::applicationVersion();
+    if (ToolsManager::compareVersions(latestVersion, currentVersion) > 0) {
+        appUpdateReleaseUrl = releaseUrl;
+        const QString pendingUrl = appUpdateReleaseUrl;
+        QTimer::singleShot(15000, this, [this, pendingUrl]() {
+            if (appUpdateReleaseUrl == pendingUrl)
+                appUpdateReleaseUrl.clear();
+        });
+        tray->showMessage(tr("FUP update available", "tray.update_title"),
+                          tr("FUP %1 is available. Click to open its release page.",
+                             "tray.update_available").arg(latestVersion),
+                          QSystemTrayIcon::Information, 10000);
+        return;
+    }
+
+    tray->showMessage(tr("FUP update check", "tray.update_title"),
+                      tr("FUP is up to date (version %1).", "tray.up_to_date").arg(currentVersion),
+                      QSystemTrayIcon::Information, 10000);
+}
+
+void MainWindow::openWifiPairing()
+{
+    WifiPairing *pairing = devicesManager->wifiPairing();
+    auto *dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Pair a phone over Wi-Fi", "wifi.title"));
+    auto *layout = new QVBoxLayout(dialog);
+
+    auto *enable = new QCheckBox(tr("Allow phones on my Wi-Fi network", "wifi.enable"), dialog);
+    enable->setChecked(devicesManager->lanEnabled());
+    layout->addWidget(enable);
+
+    auto *info = new QLabel(dialog);
+    info->setTextFormat(Qt::PlainText);
+    info->setWordWrap(true);
+    layout->addWidget(info);
+
+    auto *codeLabel = new QLabel(dialog);
+    codeLabel->setAlignment(Qt::AlignCenter);
+    QFont big = codeLabel->font();
+    big.setPointSize(big.pointSize() * 3);
+    big.setBold(true);
+    codeLabel->setFont(big);
+    codeLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(codeLabel);
+
+    auto *secondsLabel = new QLabel(dialog);
+    secondsLabel->setAlignment(Qt::AlignCenter);
+    QFont small = secondsLabel->font();
+    small.setPointSize(qMax(8, small.pointSize() - 2));
+    secondsLabel->setFont(small);
+    secondsLabel->setEnabled(false);
+    layout->addWidget(secondsLabel);
+
+    auto *qrLabel = new QLabel(dialog);
+    qrLabel->setAlignment(Qt::AlignCenter);
+    qrLabel->setAccessibleName(tr("Pairing QR code", "wifi.qr"));
+    layout->addWidget(qrLabel);
+
+    auto *note = new QLabel(tr("Both devices must be on the same network. Traffic on the local network "
+                               "is not encrypted: use it only on a network you trust.", "wifi.note"), dialog);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+
+    auto *newCode = new QPushButton(tr("New code", "wifi.new_code"), dialog);
+    layout->addWidget(newCode);
+
+    auto refresh = [=]() {
+        const bool on = devicesManager->lanEnabled();
+        newCode->setEnabled(on);
+        if (!on) {
+            info->setText(tr("Turn this on to pair phones without a cable.", "wifi.off"));
+            codeLabel->clear();
+            secondsLabel->clear();
+            qrLabel->clear();
+            return;
+        }
+        info->setText(tr("On the phone open FUP, choose Connect over Wi-Fi and scan the QR or enter the code. "
+                         "This computer: %1", "wifi.how").arg((QStringList() << WifiPairing::hostName() << WifiPairing::lanAddresses()).join(QStringLiteral(", "))));
+        if (pairing->windowOpen()) {
+            codeLabel->setText(pairing->code());
+            secondsLabel->setText(tr("Valid for %1 s", "wifi.valid_for").arg(pairing->secondsLeft()));
+            // The QR carries the same one-time code plus the addresses, so the phone needs no typing.
+            const QString payload = QStringLiteral("fup://pair?h=%1&p=%2&c=%3")
+                    .arg((WifiPairing::lanAddresses() << WifiPairing::hostName()).join(QLatin1Char(',')))
+                    .arg(Defs::serverPort).arg(pairing->code());
+            if (qrLabel->property("payload").toString() != payload) {
+                qrLabel->setProperty("payload", payload);
+                const qrcodegen::QrCode qr = qrcodegen::QrCode::encodeText(payload.toUtf8().constData(),
+                                                                          qrcodegen::QrCode::Ecc::MEDIUM);
+                const int border = 4, scale = 6, n = qr.getSize();
+                QImage img((n + border * 2) * scale, (n + border * 2) * scale, QImage::Format_RGB32);
+                img.fill(Qt::white);
+                QPainter p(&img);
+                p.setPen(Qt::NoPen);
+                p.setBrush(Qt::black);
+                for (int y = 0; y < n; ++y)
+                    for (int x = 0; x < n; ++x)
+                        if (qr.getModule(x, y))
+                            p.drawRect((x + border) * scale, (y + border) * scale, scale, scale);
+                p.end();
+                qrLabel->setPixmap(QPixmap::fromImage(img));
+            }
+        } else {
+            codeLabel->setText(tr("Code expired", "wifi.expired"));
+            secondsLabel->clear();
+            qrLabel->clear();
+            qrLabel->setProperty("payload", QString());
+        }
+    };
+    connect(enable, &QCheckBox::toggled, dialog, [=](bool on) {
+        devicesManager->setLanEnabled(on);
+        if (on)
+            pairing->openWindow();
+        refresh();
+    });
+    connect(newCode, &QPushButton::clicked, dialog, [=]() {
+        pairing->openWindow();
+        refresh();
+    });
+    auto *ticker = new QTimer(dialog);
+    connect(ticker, &QTimer::timeout, dialog, refresh);
+    ticker->start(1000);
+    if (devicesManager->lanEnabled() && !pairing->windowOpen())
+        pairing->openWindow();
+    refresh();
+    dialog->show();
 }
 
 void MainWindow::openSetupPhone()
@@ -2557,6 +2773,13 @@ void MainWindow::buildCenterPages(QWidget *parent)
     addButton->setToolTip(tr("Add device", "cc.act.add_device"));
     connect(addButton, &FupButton::clicked, this, &MainWindow::openSetupPhone);
     listHeader->addWidget(addButton, 0, Qt::AlignTop);
+    auto *wifiButton = new FupButton(QString(), FupButton::Variant::Tertiary, sidebar);
+    wifiButton->setIconName(QStringLiteral("wifi"));
+    wifiButton->setIconOnly(true);
+    wifiButton->setAccessibleLabel(tr("Pair a phone over Wi-Fi", "wifi.title"));
+    wifiButton->setToolTip(tr("Pair a phone over Wi-Fi", "wifi.title"));
+    connect(wifiButton, &FupButton::clicked, this, &MainWindow::openWifiPairing);
+    listHeader->addWidget(wifiButton, 0, Qt::AlignTop);
     auto *settingsButton = new FupButton(QString(), FupButton::Variant::Tertiary, sidebar);
     settingsButton->setIconName(QStringLiteral("gear"));
     settingsButton->setIconOnly(true);

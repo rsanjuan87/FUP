@@ -43,11 +43,15 @@ public:
                         int timeoutMs);
     /// Closes the connection of a device that went away.
     void closeDevice(const QString &deviceId);
+    /// Listens on every interface (phones paired over Wi-Fi) or only on localhost again.
+    void setLan(bool enabled);
 
 private slots:
     void onNewConnection();
 
 private:
+    quint16 listenPort = 0;
+    bool lan = false;
     struct Conn {
         QString deviceId;
         bool authed = false;

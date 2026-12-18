@@ -121,6 +121,10 @@ void ConfigDialog::buildPopupSettings(){
     layout->addRow(tr("Popup position", "ui.corner.label"), cornerCombo);
     layout->addRow(tr("Reduce motion", "ui.reduced_motion"), motionCombo);
     layout->addRow(QString(), listenCheck);
+    wifiLinkCheck = new QCheckBox(tr("Keep phones connected over Wi-Fi after USB or adb disconnects", "wifi.autolink"), form);
+    wifiLinkCheck->setToolTip(tr("When a phone connects over adb, FUP turns on the Wi-Fi link (this computer must be on the same network) and reconnects over Wi-Fi when adb is gone.",
+                                 "wifi.autolink.tip"));
+    layout->addRow(QString(), wifiLinkCheck);
 
     auto select = [](QComboBox *combo, const QString &value) {
         const int index = combo->findData(value);
@@ -130,6 +134,7 @@ void ConfigDialog::buildPopupSettings(){
     select(cornerCombo, config->uiSetting("ui/popupCorner", "auto").toString());
     select(motionCombo, config->uiSetting("ui/reducedMotion", "auto").toString());
     listenCheck->setChecked(config->uiSetting("calls/listenExperimental", true).toBool());
+    wifiLinkCheck->setChecked(config->wifiAutoLink());
 
     ui->gridLayout->removeWidget(ui->buttonBox);
     ui->gridLayout->addWidget(form, 1, 0, 1, 1);
@@ -160,6 +165,7 @@ void ConfigDialog::accept(){
     config->setUiSetting("ui/popupCorner", cornerCombo->currentData().toString());
     config->setUiSetting("ui/reducedMotion", motionCombo->currentData().toString());
     config->setUiSetting("calls/listenExperimental", listenCheck->isChecked());
+    config->setUiSetting("wifi/autoLink", wifiLinkCheck->isChecked());
     config->save();
     QDialog::accept();
 }

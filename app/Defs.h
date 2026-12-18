@@ -65,6 +65,8 @@ public:
     static bool isValidScreenSize(const QString &value);
     /// True when a Host header only names this machine (DNS rebinding hardening).
     static bool isLocalHostHeader(const QString &hostHeader);
+    /// Id of a phone paired over Wi-Fi: "wifi-" plus 8 to 32 letters or digits.
+    static bool isValidRemoteId(const QString &id);
 
     static int serverPort;
     /// Loopback port of the WebSocket command channel (contract v2).

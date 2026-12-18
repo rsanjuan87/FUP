@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Cleartext only to the desktop server reached through adb reverse. -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">localhost</domain>
-        <domain includeSubdomains="false">127.0.0.1</domain>
-    </domain-config>
+    <!-- The app only talks to FUP on the user's own computer: through adb reverse (localhost) or,
+         after a Wi-Fi pairing, its address on the local network. Android cannot list a private
+         subnet here, so cleartext is allowed app-wide; there is no other network traffic. -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

@@ -72,6 +72,7 @@ fun DesktopShellScreen(
     pinned: List<String>,
     running: List<DesktopApp>,
     onLaunch: (DesktopApp) -> Unit,
+    onWindowAction: (DesktopApp, String) -> Unit,
     onTogglePin: (DesktopApp) -> Unit,
     onHome: () -> Unit,
 ) {
@@ -90,6 +91,7 @@ fun DesktopShellScreen(
                     onStart = { startOpen = !startOpen },
                     onHome = { startOpen = false; onHome() },
                     onLaunch = { startOpen = false; onLaunch(it) },
+                    onWindowAction = onWindowAction,
                 )
             }
             if (startOpen) {
@@ -180,6 +182,7 @@ private fun rememberConnectivity(context: Context): String {
 private fun Taskbar(
     c: ShellColors, apps: List<DesktopApp>, pinned: List<String>, running: List<DesktopApp>,
     startOpen: Boolean, onStart: () -> Unit, onHome: () -> Unit, onLaunch: (DesktopApp) -> Unit,
+    onWindowAction: (DesktopApp, String) -> Unit,
 ) {
     val byKey = remember(apps) { apps.associateBy { it.key } }
     val pinnedApps = pinned.mapNotNull { byKey[it] }
@@ -202,19 +205,50 @@ private fun Taskbar(
             Text("⌂", color = c.text, fontSize = 22.sp)
         }
         Box(Modifier.width(1.dp).height(28.dp).background(c.hover))
-        pinnedApps.forEach { AppButton(c, it, false, onLaunch) }
+        pinnedApps.forEach { AppButton(c, it, running.any { r -> r.key == it.key }, onLaunch, onWindowAction) }
         val others = running.filter { r -> pinnedApps.none { it.key == r.key } }
         if (others.isNotEmpty()) Box(Modifier.width(1.dp).height(28.dp).background(c.hover))
-        others.forEach { AppButton(c, it, true, onLaunch) }
+        others.forEach { AppButton(c, it, true, onLaunch, onWindowAction) }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppButton(c: ShellColors, app: DesktopApp, running: Boolean, onLaunch: (DesktopApp) -> Unit) {
+private fun AppButton(
+    c: ShellColors, app: DesktopApp, running: Boolean, onLaunch: (DesktopApp) -> Unit,
+    onWindowAction: (DesktopApp, String) -> Unit,
+) {
     val context = LocalContext.current
     val icon = remember(app.key) { DesktopApps.icon(context, app, 96) }
-    BarButton(c, selected = running, onClick = { onLaunch(app) }, description = app.label) {
-        if (icon != null) Image(icon, app.label, Modifier.size(32.dp))
+    var menu by remember { mutableStateOf(false) }
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    Box {
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
+                .background(if (hovered || running) c.hover else Color.Transparent)
+                .hoverable(source)
+                // Tap opens or raises the app; long press (right click) opens its window controls.
+                .combinedClickable(onClick = { onLaunch(app) }, onLongClick = { if (running) menu = true }),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (icon != null) Image(icon, app.label, Modifier.size(32.dp))
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            val items = listOf(
+                "left" to R.string.win_left, "right" to R.string.win_right, "max" to R.string.win_max,
+                "center" to R.string.win_center, "move_left" to R.string.win_move_left,
+                "move_right" to R.string.win_move_right, "move_up" to R.string.win_move_up,
+                "move_down" to R.string.win_move_down, "close" to R.string.win_close,
+            )
+            items.forEach { (action, label) ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    // Moves keep the menu open so a window can be nudged several times.
+                    onClick = { if (!action.startsWith("move_")) menu = false; onWindowAction(app, action) },
+                )
+            }
+        }
     }
 }
 

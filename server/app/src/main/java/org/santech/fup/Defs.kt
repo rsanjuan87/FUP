@@ -14,6 +14,8 @@ object Defs {
     const val KEY_PAIR = "pair"
     const val KEY_UNPAIR = "unpair"
     const val KEY_CONNECT = "connect"
+    /** Sent by the desktop over adb: where the computer is on the local network. */
+    const val KEY_WIFI = "wifi"
 
     const val CONTRACT_VERSION = 2
     const val DEFAULT_WS_PORT = 44334

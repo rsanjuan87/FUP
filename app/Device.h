@@ -42,6 +42,16 @@ public:
     QSet<LauncherInfo*> launchers();
 
     QString id();
+    /// True for a phone paired over Wi-Fi (id "wifi-..."): no adb, no scrcpy, only HTTP and WebSocket.
+    bool isRemote() const { return _line.startsWith(QLatin1String("wifi-")) || !_adbPresent; }
+    /// A phone first connected over adb that the Wi-Fi link keeps alive: adb may be gone while it stays
+    /// reachable over Wi-Fi.
+    bool wifiLinked() const { return _wifiLinked; }
+    void setWifiLinked(bool linked) { _wifiLinked = linked; }
+    bool adbPresent() const { return _adbPresent; }
+    void setAdbPresent(bool present);
+    /// Name and maker the remote phone reported when it paired.
+    void setRemoteIdentity(const QString &name, const QString &manufacturer);
     QString status();
     QString product();
     QString device();
@@ -73,6 +83,16 @@ public:
     /// Handles the phone's "launch_on_display" request from FUP Desktop: starts pkg/activity on
     /// the display of this device's "_desktop" window. Returns an empty string on success or a
     /// short error name.
+    /// True when the phone brings its own desktop mode (freeform windows / desktop on external
+    /// displays). Probed once over adb and cached.
+    bool systemHasDesktopMode();
+    /// Whether the virtual desktop window gets FUP's own shell: per the device setting, and in
+    /// automatic mode only when the phone has no desktop of its own.
+    bool useFupDesktopShell();
+    /// Window controls of the FUP desktop shell (phones without a desktop mode of their own): moves,
+    /// snaps, maximizes or closes the app's window on the desktop display. Returns an empty string
+    /// when started, or a short error name.
+    QString windowAction(const QString &pkg, const QString &action, int displayId);
     QString launchOnDesktopDisplay(const QString &pkg, const QString &activity, int displayId);
     /// True when the package is in the launcher list this device pushed.
     /// Starts the launcher activity of a package on the main display.
@@ -122,6 +142,8 @@ public:
     void ensureReverseRules();
     /// Asks the app to reopen its WebSocket (after process death or replug). Rate limited.
     void sendWake();
+    /// Over adb: tells the phone where this computer is on the Wi-Fi network (LAN mode only).
+    void sendWifiLocation();
     /// Shows one tray warning (plain text).
     void warnTray(const QString &title, const QString &text);
     /// Stores what the phone reported in POST /hello.
@@ -219,6 +241,9 @@ private:
     std::unique_ptr<NotificationHelper> notifHelper;
 
     QString _line;
+    bool _adbPresent = true;
+    bool _wifiLinked = false;
+    int _systemDesktop = -1;   ///< -1 unknown, 0 no, 1 yes
     QString _deviceName;
     QString _manufacturer;
     QString _brand;

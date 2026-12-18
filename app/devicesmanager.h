@@ -12,6 +12,7 @@
 #include <QTimer>
 
 class WsCommandServer;
+class WifiPairing;
 
 class DevicesManager : public QObject //Thread
 {
@@ -26,6 +27,19 @@ public:
     Device* get(QString id);
     QList<Device*> allDevices() const { return devices.values(); }
     void deviceRemovedSlot(QString id);
+
+    // ---- Phones paired over Wi-Fi (no adb) ----
+    WifiPairing *wifiPairing() const { return wifi; }
+    bool lanEnabled();
+    /// Opens (or closes) the HTTP, WebSocket and discovery listeners to the local network.
+    void setLanEnabled(bool enabled);
+    /// Registers a phone that proved the pairing code. Returns the new token, or an empty
+    /// string when the id is not acceptable. A second pairing of the same id rotates the token.
+    QString pairRemote(const QString &deviceId, const QString &name, const QString &maker);
+    void forgetRemote(const QString &deviceId);
+    /// A phone that came in over adb just authenticated over the network: remember it, so it stays
+    /// listed (and reachable over Wi-Fi) when adb goes away.
+    void markWifiLinked(Device *dev);
 public slots:
     void load(){
         // A manual refresh or a USB event: poll now and go back to the fast cadence.
@@ -57,6 +71,7 @@ protected slots:
     void readOut(int);
     void autoPollTick();
 signals:
+    void lanEnabledChanged(bool enabled);
     void deviceAdded(Device*);
     void deviceUpdated(Device*);
     void deviceRemoved(QString);
@@ -86,6 +101,12 @@ private:
     static constexpr int kIdlePollsBeforeBackoff = 10;
     bool adbStartFailureReported = false;
     WsCommandServer *ws = nullptr;
+    WifiPairing *wifi = nullptr;
+
+    Device *createDevice(const QString &line);
+    void loadRemoteDevices();
+    void saveRemote(const QString &id, const QString &name, const QString &maker);
+    static QString remoteLine(const QString &id, const QString &name);
 };
 
 #endif // DEVICESMANAGER_H

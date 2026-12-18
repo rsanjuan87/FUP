@@ -74,7 +74,7 @@ object CommandSocket {
     private fun connect() {
         reconnect = null
         if (!wanted || Pairing.state != PairState.PAIRED) return
-        val request = Request.Builder().url("ws://127.0.0.1:$port/v2/ws").build()
+        val request = Request.Builder().url("ws://${Transport.host()}:${Transport.wsPort(port)}/v2/ws").build()
         socket = client.newWebSocket(request, Listener())
     }
 

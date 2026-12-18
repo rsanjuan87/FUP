@@ -57,9 +57,20 @@ WsCommandServer::~WsCommandServer()
         server->close();
 }
 
+void WsCommandServer::setLan(bool enabled)
+{
+    lan = enabled;
+    if (listenPort == 0 || !server->isListening())
+        return;
+    server->close();
+    if (!server->listen(lan ? QHostAddress::Any : QHostAddress::LocalHost, listenPort))
+        qWarning() << "Could not restart the WebSocket server:" << server->errorString();
+}
+
 bool WsCommandServer::start(quint16 port)
 {
-    if (!server->listen(QHostAddress::LocalHost, port)) {
+    listenPort = port;
+    if (!server->listen(lan ? QHostAddress::Any : QHostAddress::LocalHost, port)) {
         qWarning() << "Could not start the WebSocket server:" << server->errorString();
         return false;
     }
@@ -98,7 +109,11 @@ void WsCommandServer::onNewConnection()
 
         const QNetworkRequest request = socket->request();
         const bool hasOrigin = request.hasRawHeader("Origin") || !socket->origin().isEmpty();
-        const bool localHost = Defs::isLocalHostHeader(QString::fromLatin1(request.rawHeader("Host")));
+        // A phone on the local network connects with the computer's IP as Host. Only allowed
+        // while LAN mode is on; the token in the hello is still mandatory.
+        const bool remotePeer = !socket->peerAddress().isLoopback();
+        const bool localHost = remotePeer ? lan
+                                          : Defs::isLocalHostHeader(QString::fromLatin1(request.rawHeader("Host")));
         const bool pathOk = socket->requestUrl().path() == QLatin1String(kPath);
 
         Conn conn;
@@ -196,6 +211,20 @@ void WsCommandServer::handleText(QWebSocket *socket, const QString &text)
                 reply.insert("error", error);
             socket->sendTextMessage(compactJson(reply));
         }
+    } else if (type == QLatin1String("window_action")) {
+        const QString error = device->windowAction(message.value("package").toString(),
+                                                   message.value("action").toString(),
+                                                   message.value("displayId").toInt(-1));
+        if (message.value("id").isString()) {
+            QJsonObject reply;
+            reply.insert("v", 2);
+            reply.insert("type", "result");
+            reply.insert("id", message.value("id").toString());
+            reply.insert("ok", error.isEmpty());
+            if (!error.isEmpty())
+                reply.insert("error", error);
+            socket->sendTextMessage(compactJson(reply));
+        }
     } else if (type == QLatin1String("hello")) {
         // A second hello is ignored.
     } else if (message.value("id").isString()) {
@@ -234,6 +263,8 @@ void WsCommandServer::handleHello(QWebSocket *socket, Conn &conn, const QJsonObj
         return;
     }
     device->markAuthenticated();
+    if (!socket->peerAddress().isLoopback() && manager != nullptr)
+        manager->markWifiLinked(device);
 
     // One live connection per device: the older one is replaced.
     QWebSocket *old = active.value(deviceId, nullptr);

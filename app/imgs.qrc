@@ -1,6 +1,18 @@
 <RCC>
     <qresource prefix="/">
         <file>tools_manifest.json</file>
+        <file alias="onboarding/ill_battery.svg">imgs/onboarding/ill_battery.svg</file>
+        <file alias="onboarding/ill_callanswer.svg">imgs/onboarding/ill_callanswer.svg</file>
+        <file alias="onboarding/ill_calllog.svg">imgs/onboarding/ill_calllog.svg</file>
+        <file alias="onboarding/ill_callstate.svg">imgs/onboarding/ill_callstate.svg</file>
+        <file alias="onboarding/ill_contacts.svg">imgs/onboarding/ill_contacts.svg</file>
+        <file alias="onboarding/ill_done.svg">imgs/onboarding/ill_done.svg</file>
+        <file alias="onboarding/ill_listener.svg">imgs/onboarding/ill_listener.svg</file>
+        <file alias="onboarding/ill_notifications.svg">imgs/onboarding/ill_notifications.svg</file>
+        <file alias="onboarding/ill_post.svg">imgs/onboarding/ill_post.svg</file>
+        <file alias="onboarding/ill_tools.svg">imgs/onboarding/ill_tools.svg</file>
+        <file alias="onboarding/ill_usb.svg">imgs/onboarding/ill_usb.svg</file>
+        <file alias="onboarding/ill_welcome.svg">imgs/onboarding/ill_welcome.svg</file>
         <file alias="tray_dark">imgs/tray/tray_dark.png</file>
         <file alias="tray_light">imgs/tray/tray_light.png</file>
         <file alias="icon">imgs/icon.png</file>

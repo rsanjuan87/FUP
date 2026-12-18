@@ -142,7 +142,9 @@ void NotificationHelper::handleElement(const QJsonObject &object, const QString 
     // when the text changed. Ongoing notifications (music player, VPN...) never pop up.
     // Persistent notifications are state/controls, not transient alerts. They stay in
     // Notification Center only and must never be re-posted as noisy macOS banners.
-    const bool showToast = !entry.ongoing && !entry.persistent && !entry.silent
+    // A silent notification still appears in macOS Notification Center; its silent flag only
+    // changes presentation (no banner/sound), not whether the native request is created.
+    const bool showToast = !entry.ongoing && !entry.persistent
                            && (!isUpdate || previous->msg != entry.msg);
     entry.seq = isUpdate ? previous->seq : nextSeq++;
 
@@ -150,10 +152,10 @@ void NotificationHelper::handleElement(const QJsonObject &object, const QString 
     Route route = router ? router() : Route::Tray;
     if (route == Route::Popup && key.isEmpty())
         route = Route::Tray;
-    entry.popup = showToast && route == Route::Popup;
+    entry.popup = showToast && !entry.silent && route == Route::Popup;
     entry.native = showToast && route == Route::Native;
 
-    if (showToast && route == Route::Tray && tray != nullptr) {
+    if (showToast && !entry.silent && route == Route::Tray && tray != nullptr) {
         // The icon name comes from the phone: only a plain file inside the device icons
         // folder is ever opened.
         QString iconPath = Defs::safeIconFile(deviceId, entry.icon);

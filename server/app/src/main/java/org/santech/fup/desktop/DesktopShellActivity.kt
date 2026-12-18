@@ -26,6 +26,9 @@ class DesktopShellActivity : ComponentActivity() {
                 pinned = pinned,
                 running = running,
                 onLaunch = ::launch,
+                onWindowAction = { app, action ->
+                    DesktopLauncher.windowAction(app, display?.displayId ?: 0, action)
+                },
                 onTogglePin = ::togglePin,
                 onHome = ::bringToFront,
             )

@@ -1,5 +1,6 @@
 #include "Defs.h"
 #include "Device.h"
+#include "wifi_pairing.h"
 #include "popup_style.h"
 #include "ws_command_server.h"
 #include "virtual_display_watcher.h"
@@ -150,8 +151,14 @@ void Device::init(){
     connect(&logcat, &QProcess::readyReadStandardError, this, &Device::readLogcat);
     connect(&logcat, &QProcess::readyReadStandardOutput, this, &Device::readLogcat);
     connect(&logcat, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this]{
-        if (!disconnecting)
-            emit deviceDisconected(id());
+        if (disconnecting)
+            return;
+        // adb is gone but the Wi-Fi link keeps the phone: it stays listed and reachable.
+        if (_wifiLinked && config != nullptr && config->wifiAutoLink()) {
+            setAdbPresent(false);
+            return;
+        }
+        emit deviceDisconected(id());
     });
     connect(&logcat, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error){
         if (error == QProcess::FailedToStart)
@@ -322,6 +329,9 @@ static void ensureCompanionInstalled(const QString &adb, const QString &serial)
 
 void Device::connectDevice(){
 
+    if (id().startsWith(QLatin1String("wifi-")))
+        return;
+    _adbPresent = true;
     if (nulled() || logcat.state() != QProcess::NotRunning) {
         return;
     }
@@ -371,18 +381,16 @@ void Device::connectDevice(){
 
     // The token is sent on every connect: it heals a reinstall or cleared app data.
     sendPair(true);
+    sendWifiLocation();
     requestAction(Defs::KEY_START_SERVICE);
     requestAction(Defs::KEY_GET_LAUNCHERS);
-    runInAdb("monkey -p "+Defs::KEY_PACKAGE_ID+" -c android.intent.category.LAUNCHER 1", [this](QProcess* p){
-        QString out = QString(p->readAll());
-        if(out.contains("error"))
-            runInAdb("am start -n "+Defs::KEY_PACKAGE_ID+"/.MainActivity");
-    });
+    // "monkey" would switch the phone to automatic rotation: start the activity directly.
+    runInAdb("am start -n "+Defs::KEY_PACKAGE_ID+"/.MainActivity");
 }
 
 void Device::resumeHelper()
 {
-    if (nulled())
+    if (nulled() || isRemote())
         return;
 
     ensureCompanionInstalled(config->adbPath(), id());
@@ -399,20 +407,13 @@ void Device::resumeHelper()
     sendPair(true);
     requestAction(Defs::KEY_START_SERVICE);
     requestAction(Defs::KEY_GET_LAUNCHERS);
-    runInAdb(QStringLiteral("monkey -p ") + Defs::KEY_PACKAGE_ID
-             + QStringLiteral(" -c android.intent.category.LAUNCHER 1"), [this](QProcess *p) {
-        if (p == nullptr)
-            return;
-        const QString out = QString::fromUtf8(p->readAll());
-        if (out.contains(QLatin1String("error")))
-            runInAdb(QStringLiteral("am start -n ") + Defs::KEY_PACKAGE_ID
-                     + QStringLiteral("/.MainActivity"));
-    });
+    // "monkey" would switch the phone to automatic rotation: start the activity directly.
+    runInAdb(QStringLiteral("am start -n ") + Defs::KEY_PACKAGE_ID + QStringLiteral("/.MainActivity"));
 }
 
 void Device::refreshIdentity()
 {
-    if (nulled())
+    if (nulled() || isRemote())
         return;
     const QString script = QStringLiteral(
         "echo @name; settings get global device_name; "
@@ -464,6 +465,23 @@ void Device::refreshIdentity()
     emit identityChanged();
 }
 
+void Device::setAdbPresent(bool present)
+{
+    if (_adbPresent == present)
+        return;
+    _adbPresent = present;
+    emit deviceUpdated(id());
+}
+
+void Device::setRemoteIdentity(const QString &name, const QString &manufacturer)
+{
+    if (_deviceName == name && _manufacturer == manufacturer)
+        return;
+    _deviceName = name.left(64);
+    _manufacturer = manufacturer.left(64);
+    emit identityChanged();
+}
+
 void Device::ensureReverseRules(){
     constexpr qint64 kReverseCheckIntervalMs = 30000;
     if (nulled() || disconnecting || logcat.state() == QProcess::NotRunning)
@@ -498,6 +516,8 @@ void Device::disconnectDevice(){
 }
 
 void Device::startAdb(const QStringList &params, std::function<void(QProcess*)> onAdbFinished){
+    if (isRemote())
+        return;   // paired over Wi-Fi: there is no adb transport for this phone
     QPointer<QProcess> p = new QProcess(this);
     p->setProcessChannelMode(QProcess::MergedChannels);
 
@@ -1084,7 +1104,11 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
             // stays available with right click or MOD+b in the scrcpy window. The desktop
             // window starts no app: FUP Desktop (the shell) is started on it later and draws
             // its own bars, with the same flex-resize flags as the app windows.
-            args << "--no-vd-system-decorations";
+            // With the phone's own desktop on the display the system draws its own bars and
+            // window frames: scrcpy must not hide them. Only per-app windows and FUP's shell
+            // run without system decorations.
+            if (!isDesktop || useFupDesktopShell())
+                args << "--no-vd-system-decorations";
             if (!isDesktop)
                 args << "--start-app=+" + pkgId;
             if (!resizableFork && config->flexDisplay(id())) {
@@ -1199,6 +1223,42 @@ bool Device::isValidActivityName(const QString &name)
     return name.size() <= 200 && pattern.match(name).hasMatch();
 }
 
+bool Device::systemHasDesktopMode()
+{
+    if (_systemDesktop >= 0)
+        return _systemDesktop == 1;
+    bool has = false;
+    const QString adb = config->adbPath();
+    const BlockingResult feature = runBlocking(adb, QStringList()
+        << "-s" << id() << "shell" << "pm" << "has-feature" << "android.software.freeform_window_management");
+    has = feature.ok && feature.output.trimmed() == QLatin1String("true");
+    if (!has) {
+        // Android 14+/15: desktop windowing on external displays, switched on in developer options.
+        const BlockingResult forced = runBlocking(adb, QStringList()
+            << "-s" << id() << "shell" << "settings" << "get" << "global" << "force_desktop_mode_on_external_displays");
+        has = forced.ok && forced.output.trimmed() == QLatin1String("1");
+    }
+    if (!has) {
+        // Android 15+ builds with desktop windowing in the framework can set the windowing mode of a
+        // display (freeform = 5): the command exists only there (Android 13 and older phones lack it).
+        const BlockingResult help = runBlocking(adb, QStringList()
+            << "-s" << id() << "shell" << "cmd" << "window" << "help");
+        has = help.ok && help.output.contains(QLatin1String("set-display-windowing-mode"));
+    }
+    _systemDesktop = has ? 1 : 0;
+    return has;
+}
+
+bool Device::useFupDesktopShell()
+{
+    const QString mode = config->desktopMode(id());
+    if (mode == QLatin1String("fup"))
+        return true;
+    if (mode == QLatin1String("system"))
+        return false;
+    return !systemHasDesktopMode();
+}
+
 void Device::startDesktopShell(QProcess *scrcpy, const QString &line)
 {
     if (scrcpy->property("desktopShellStarted").toBool()
@@ -1210,6 +1270,16 @@ void Device::startDesktopShell(QProcess *scrcpy, const QString &line)
         return;
     scrcpy->setProperty("desktopShellStarted", true);
     scrcpy->setProperty("vdDisplayId", displayId);
+    // The phone has its own desktop mode (or the setting says so): leave it alone, FUP's shell
+    // must not replace it.
+    if (!useFupDesktopShell())
+        return;
+    if (config->desktopMode(id()) == QLatin1String("fup")) {
+        // Workaround for phones without a desktop mode: allow freeform and resizable windows.
+        startAdb(QStringList() << "-s" << id() << "shell"
+                               << "settings put global enable_freeform_support 1; "
+                                  "settings put global force_resizable_activities 1", nullptr);
+    }
     const QStringList args = QStringList()
         << "-s" << id() << "shell" << "am" << "start" << "--display" << QString::number(displayId)
         << "-n" << QStringLiteral("org.santech.fup/.desktop.DesktopShellActivity");
@@ -1235,6 +1305,99 @@ void Device::startDesktopShell(QProcess *scrcpy, const QString &line)
     });
 }
 
+QString Device::windowAction(const QString &pkg, const QString &action, int displayId)
+{
+    QProcess *scrcpy = scrcpyProcess.value(Defs::ActionVirtualDesktop, nullptr);
+    if (scrcpy == nullptr || scrcpy->state() != QProcess::Running)
+        return QStringLiteral("no_desktop");
+    if (displayId <= 0 || scrcpy->property("vdDisplayId").toInt() != displayId)
+        return QStringLiteral("bad_display");
+    static const QSet<QString> actions = {"left", "right", "max", "center", "move_left", "move_right",
+                                          "move_up", "move_down", "close"};
+    if (!isValidPackageId(pkg) || !actions.contains(action))
+        return QStringLiteral("bad_request");
+    if (action == QLatin1String("close")) {
+        startAdb(QStringList() << "-s" << id() << "shell" << "am" << "force-stop" << pkg, nullptr);
+        return QString();
+    }
+    const QString display = QString::number(displayId);
+    const QString script = QStringLiteral("dumpsys activity activities; echo @@SIZE; wm size -d %1; echo @@DPI; wm density -d %1")
+                               .arg(display);
+    QPointer<Device> self(this);
+    const QString serial = id();
+    startAdb(QStringList() << "-s" << serial << "shell" << script,
+             [self, serial, pkg, action, displayId](QProcess *adb) {
+        if (self.isNull())
+            return;
+        const QString out = QString::fromUtf8(adb->readAll());
+        const int sizeAt = out.indexOf(QLatin1String("@@SIZE"));
+        const int dpiAt = out.indexOf(QLatin1String("@@DPI"));
+        if (sizeAt < 0 || dpiAt < 0)
+            return;
+        const QString dump = out.left(sizeAt);
+        static const QRegularExpression sizeRe(QStringLiteral("(?:Override|Physical) size: (\\d+)x(\\d+)"));
+        static const QRegularExpression dpiRe(QStringLiteral("(?:Override|Physical) density: (\\d+)"));
+        // The override value, when present, is the one in effect: it is listed last.
+        int w = 0, h = 0, dpi = 160;
+        auto last = sizeRe.globalMatch(out.mid(sizeAt, dpiAt - sizeAt));
+        while (last.hasNext()) { const auto m = last.next(); w = m.captured(1).toInt(); h = m.captured(2).toInt(); }
+        auto lastDpi = dpiRe.globalMatch(out.mid(dpiAt));
+        while (lastDpi.hasNext()) dpi = lastDpi.next().captured(1).toInt();
+        if (w <= 0 || h <= 0)
+            return;
+
+        // The newest task of the package on this display (the dump lists the top one first).
+        static const QRegularExpression rootRe(QStringLiteral("RootTask id=\\d+ bounds=\\[\\d+,\\d+\\]\\[\\d+,\\d+\\] displayId=(\\d+)"));
+        static const QRegularExpression taskRe(QStringLiteral(
+            "taskId=(\\d+): ([A-Za-z0-9_.]+)/\\S+ bounds=\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"));
+        int currentDisplay = -1, taskId = -1, l = 0, t = 0, r = 0, b = 0;
+        const QStringList lines = dump.split(QLatin1Char('\n'));
+        for (const QString &line : lines) {
+            const auto root = rootRe.match(line);
+            if (root.hasMatch()) { currentDisplay = root.captured(1).toInt(); continue; }
+            if (currentDisplay != displayId)
+                continue;
+            const auto task = taskRe.match(line);
+            if (task.hasMatch() && task.captured(2) == pkg) {
+                taskId = task.captured(1).toInt();
+                l = task.captured(3).toInt(); t = task.captured(4).toInt();
+                r = task.captured(5).toInt(); b = task.captured(6).toInt();
+                break;
+            }
+        }
+        if (taskId < 0)
+            return;
+
+        // Free area between the shell's status bar (28 dp) and taskbar (56 dp).
+        const double px = dpi / 160.0;
+        const int top = qRound(28 * px), bottom = h - qRound(56 * px);
+        const int areaH = bottom - top;
+        const int step = qRound(48 * px);
+        int nl = l, nt = t, nr = r, nb = b;
+        const int bw = r - l, bh = b - t;
+        if (action == QLatin1String("left")) { nl = 0; nt = top; nr = w / 2; nb = bottom; }
+        else if (action == QLatin1String("right")) { nl = w / 2; nt = top; nr = w; nb = bottom; }
+        else if (action == QLatin1String("max")) { nl = 0; nt = top; nr = w; nb = bottom; }
+        else if (action == QLatin1String("center")) {
+            const int cw = w * 6 / 10, ch = areaH * 7 / 10;
+            nl = (w - cw) / 2; nt = top + (areaH - ch) / 2; nr = nl + cw; nb = nt + ch;
+        } else {
+            int dx = 0, dy = 0;
+            if (action == QLatin1String("move_left")) dx = -step;
+            else if (action == QLatin1String("move_right")) dx = step;
+            else if (action == QLatin1String("move_up")) dy = -step;
+            else if (action == QLatin1String("move_down")) dy = step;
+            nl = qBound(0, l + dx, qMax(0, w - bw)); nt = qBound(top, t + dy, qMax(top, bottom - bh));
+            nr = nl + bw; nb = nt + bh;
+        }
+        self->startAdb(QStringList() << "-s" << serial << "shell" << "am" << "task" << "resize"
+                                     << QString::number(taskId) << QString::number(nl) << QString::number(nt)
+                                     << QString::number(nr) << QString::number(nb),
+                       nullptr);
+    });
+    return QString();
+}
+
 QString Device::launchOnDesktopDisplay(const QString &pkg, const QString &activity, int displayId)
 {
     QProcess *scrcpy = scrcpyProcess.value(Defs::ActionVirtualDesktop, nullptr);
@@ -1246,9 +1409,22 @@ QString Device::launchOnDesktopDisplay(const QString &pkg, const QString &activi
     if (!isValidPackageId(pkg) || !isValidActivityName(activity))
         return QStringLiteral("bad_request");
     const QString component = pkg + "/" + activity;
-    startAdb(QStringList() << "-s" << id() << "shell" << "am" << "start" << "--display"
-                           << QString::number(displayId) << "-n" << component,
-             [](QProcess *) {});
+    // Apps open as floating windows (windowing mode 5, freeform) on the desktop display. A phone
+    // that does not support it answers with an error: then the same app opens normally.
+    QPointer<Device> self(this);
+    const QString serial = id();
+    startAdb(QStringList() << "-s" << serial << "shell" << "am" << "start" << "--display"
+                           << QString::number(displayId) << "--windowingMode" << "5" << "-n" << component,
+             [self, serial, displayId, component](QProcess *adb) {
+        if (self.isNull())
+            return;
+        const QString out = QString::fromUtf8(adb->readAll());
+        if (adb->exitCode() == 0 && !out.contains("Error") && !out.contains("Exception"))
+            return;
+        self->startAdb(QStringList() << "-s" << serial << "shell" << "am" << "start" << "--display"
+                                     << QString::number(displayId) << "-n" << component,
+                       [](QProcess *) {});
+    });
     return QString();
 }
 
@@ -1267,7 +1443,8 @@ void Device::launchApp(const QString &pkgId)
         return;
     }
     // The package id is validated above, so it is safe inside the device shell command.
-    runInAdb("monkey -p " + pkgId + " -c android.intent.category.LAUNCHER 1");
+    // The launcher intent of the package; "monkey" would switch the phone to automatic rotation.
+    runInAdb("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p " + pkgId);
 }
 
 int Device::scrcpyCount() {
@@ -1386,6 +1563,24 @@ void Device::sendPair(bool force)
     QMap<QString, int> intExtras;
     intExtras.insert("contract", 2);
     requestAction("pair", extras, intExtras, nullptr);
+}
+
+void Device::sendWifiLocation()
+{
+    if (nulled() || isRemote() || !config->wifiAutoLink()
+            || !config->uiSetting(QStringLiteral("wifi/enabled"), false).toBool())
+        return;
+    const QStringList addresses = WifiPairing::lanAddresses();
+    if (addresses.isEmpty())
+        return;
+    // The phone keeps using Wi-Fi when the cable is pulled; the token is the one already sent.
+    QMap<QString, QString> extras;
+    extras.insert("h", addresses.join(QLatin1Char(',')));
+    extras.insert("n", WifiPairing::hostName());
+    QMap<QString, int> intExtras;
+    intExtras.insert("p", Defs::serverPort);
+    intExtras.insert("w", Defs::wsPort);
+    requestAction("wifi", extras, intExtras, nullptr);
 }
 
 void Device::sendWake()

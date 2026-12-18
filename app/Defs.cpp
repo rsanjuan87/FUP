@@ -145,3 +145,9 @@ bool Defs::isLocalHostHeader(const QString &hostHeader){
         QRegularExpression::CaseInsensitiveOption);
     return pattern.match(hostHeader).hasMatch();
 }
+
+bool Defs::isValidRemoteId(const QString &id){
+    static const QRegularExpression pattern(
+        QRegularExpression::anchoredPattern(QStringLiteral("wifi-[A-Za-z0-9]{8,32}")));
+    return pattern.match(id).hasMatch();
+}

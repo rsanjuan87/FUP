@@ -76,7 +76,7 @@ private:
     QWidget *generalHolder = nullptr;
 
     QList<SizeRow> rows;
-    QComboBox *renderCombo, *codecCombo, *flexCombo, *audioCombo;
+    QComboBox *renderCombo, *codecCombo, *flexCombo, *audioCombo, *desktopCombo = nullptr;
     QListWidget *appSizes;
     QLineEdit *appPkg, *appSize;
     QPushButton *appAdd, *appRemove;
