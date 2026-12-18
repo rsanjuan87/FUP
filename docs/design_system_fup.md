@@ -1888,6 +1888,12 @@ Regla del icono de la carpeta (macOS, `mac_effects::setFolderIcon(path, QImage)`
    la silueta es una cavidad en la cara de la carpeta, con borde de luz blanco (90 %) en el borde inferior, cuerpo
    azul oscuro (50 %), detalle original al 25 % y sombra interior en el borde superior (la luz viene de arriba).
    Se escribe una vez por ejecución de la app.
+
+   Calado del móvil: el móvil (`app/imgs/folder_glyph_phone.png`, recurso `:/folder_glyph_phone`, misma trama
+   cuadrada que el glifo) se recorta de la cavidad del portátil con una franja de separación (1/70 del lado) y
+   forma su propia abertura poco profunda: cuerpo al 16 %, sombra interior al 45 %, borde de luz inferior y la
+   cámara del glifo al 35 %. El portátil y el Android quedan como la cavidad profunda. Así el móvil se lee como
+   una ventana al color de la carpeta y se distingue del fondo.
 4. Se actualiza al cambiar el icono o el nombre del dispositivo y se quita (`setIcon:nil`) al borrar la carpeta
    vacía.
 5. Consejo en la interfaz (una vez, tras crear el primer lanzador): se puede arrastrar la carpeta del

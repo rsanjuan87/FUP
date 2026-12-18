@@ -651,7 +651,7 @@ void observeAccessibility(std::function<void()> changed)
 }
 
 bool setFolderIcon(const QString &path, const QImage &badge, qreal sideFraction, qreal centerY,
-                   bool engraved)
+                   bool engraved, const QImage &cutout)
 {
     NSString *nsPath = path.toNSString();
     NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
@@ -680,40 +680,91 @@ bool setFolderIcon(const QString &path, const QImage &badge, qreal sideFraction,
                      operation:NSCompositingOperationSourceOver
                       fraction:1.0];
     } else {
-        // Recessed look (Chrome/Parallels style): the badge silhouette is a dent in the folder
-        // face. Light edge on the lower rim, darker body, faint original detail, and an inner
-        // shadow along the upper edge (light comes from above).
+        // Recessed look (Chrome/Parallels style): a shape is a dent in the folder face: light rim
+        // on the lower edge, darker body, faint detail and an inner shadow along the upper edge
+        // (light comes from above). With a `cutout` (the phone) the rest is a deep recess and the
+        // cutout is a shallow, lighter opening of its own, so both read as different pieces.
         const NSSize gs = NSMakeSize(side, side);
         const NSRect full = NSMakeRect(0, 0, side, side);
         const CGFloat dy = side / 160.0;
-        auto tinted = ^NSImage *(NSColor *color) {
+        NSImage *cutImage = nil;
+        CGImageRef cutCg = cutout.isNull() ? nullptr : cgImageFrom(cutout);
+        if (cutCg) {
+            cutImage = [[NSImage alloc] initWithCGImage:cutCg size:NSZeroSize];
+            CGImageRelease(cutCg);
+        }
+        auto layerOf = ^NSImage *(void (^draw)(void)) {
             return [NSImage imageWithSize:gs flipped:NO drawingHandler:^BOOL(NSRect) {
-                [badgeImage drawInRect:full fromRect:NSZeroRect
-                             operation:NSCompositingOperationSourceOver fraction:1.0];
-                [color set];
-                NSRectFillUsingOperation(full, NSCompositingOperationSourceIn);
+                draw();
                 return YES;
             }];
         };
-        NSImage *highlight = tinted([NSColor colorWithWhite:1.0 alpha:0.9]);
-        NSImage *body = tinted([NSColor colorWithRed:0.10 green:0.30 blue:0.50 alpha:0.50]);
-        NSImage *inner = [NSImage imageWithSize:gs flipped:NO drawingHandler:^BOOL(NSRect) {
-            [[NSColor colorWithRed:0.04 green:0.18 blue:0.34 alpha:0.75] set];
-            NSRectFill(NSInsetRect(full, 3, 3));
-            [badgeImage drawInRect:NSOffsetRect(full, 0, -dy) fromRect:NSZeroRect
-                         operation:NSCompositingOperationDestinationOut fraction:1.0];
-            [badgeImage drawInRect:full fromRect:NSZeroRect
-                         operation:NSCompositingOperationDestinationIn fraction:1.0];
-            return YES;
-        }];
-        [highlight drawInRect:NSOffsetRect(rect, 0, -dy * 0.8) fromRect:NSZeroRect
-                    operation:NSCompositingOperationSourceOver fraction:1.0];
-        [body drawInRect:rect fromRect:NSZeroRect
-               operation:NSCompositingOperationSourceOver fraction:1.0];
-        [badgeImage drawInRect:rect fromRect:NSZeroRect
-                     operation:NSCompositingOperationSourceOver fraction:0.25];
-        [inner drawInRect:rect fromRect:NSZeroRect
-                operation:NSCompositingOperationSourceOver fraction:1.0];
+        auto tinted = ^NSImage *(NSImage *shape, NSColor *color) {
+            return layerOf(^{
+                [shape drawInRect:full fromRect:NSZeroRect
+                        operation:NSCompositingOperationSourceOver fraction:1.0];
+                [color set];
+                NSRectFillUsingOperation(full, NSCompositingOperationSourceIn);
+            });
+        };
+        auto engrave = ^(NSImage *shape, NSColor *bodyColor, NSColor *shadowColor, NSImage *detail,
+                         CGFloat detailFraction) {
+            NSImage *light = tinted(shape, [NSColor colorWithWhite:1.0 alpha:0.9]);
+            NSImage *rim = layerOf(^{
+                [light drawInRect:NSOffsetRect(full, 0, -dy * 0.8) fromRect:NSZeroRect
+                        operation:NSCompositingOperationSourceOver fraction:1.0];
+                [shape drawInRect:full fromRect:NSZeroRect
+                        operation:NSCompositingOperationDestinationOut fraction:1.0];
+            });
+            NSImage *body = tinted(shape, bodyColor);
+            NSImage *inner = layerOf(^{
+                [shadowColor set];
+                NSRectFill(NSInsetRect(full, 3, 3));
+                [shape drawInRect:NSOffsetRect(full, 0, -dy) fromRect:NSZeroRect
+                        operation:NSCompositingOperationDestinationOut fraction:1.0];
+                [shape drawInRect:full fromRect:NSZeroRect
+                        operation:NSCompositingOperationDestinationIn fraction:1.0];
+            });
+            [rim drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+            [body drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+            if (detail)
+                [detail drawInRect:rect fromRect:NSZeroRect
+                         operation:NSCompositingOperationSourceOver fraction:detailFraction];
+            [inner drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+        };
+        NSColor *deepBody = [NSColor colorWithRed:0.10 green:0.30 blue:0.50 alpha:0.50];
+        NSColor *deepShadow = [NSColor colorWithRed:0.04 green:0.18 blue:0.34 alpha:0.75];
+        if (!cutImage) {
+            engrave(badgeImage, deepBody, deepShadow, badgeImage, 0.25);
+        } else {
+            // Cutout grown by a thin gap so the two shapes do not touch.
+            const CGFloat gap = side / 70.0;
+            NSImage *grown = layerOf(^{
+                for (int i = 0; i < 16; ++i) {
+                    const CGFloat a = i * M_PI / 8.0;
+                    [cutImage drawInRect:NSOffsetRect(full, cos(a) * gap, sin(a) * gap) fromRect:NSZeroRect
+                               operation:NSCompositingOperationSourceOver fraction:1.0];
+                }
+            });
+            NSImage *rest = layerOf(^{
+                [badgeImage drawInRect:full fromRect:NSZeroRect
+                             operation:NSCompositingOperationSourceOver fraction:1.0];
+                [grown drawInRect:full fromRect:NSZeroRect
+                        operation:NSCompositingOperationDestinationOut fraction:1.0];
+            });
+            NSImage *cutDetail = layerOf(^{
+                [badgeImage drawInRect:full fromRect:NSZeroRect
+                             operation:NSCompositingOperationSourceOver fraction:1.0];
+                [cutImage drawInRect:full fromRect:NSZeroRect
+                           operation:NSCompositingOperationDestinationIn fraction:1.0];
+            });
+            engrave(rest, deepBody, deepShadow, badgeImage, 0.22);
+            engrave(cutImage, [NSColor colorWithRed:0.10 green:0.30 blue:0.50 alpha:0.16],
+                    [NSColor colorWithRed:0.04 green:0.18 blue:0.34 alpha:0.45], cutDetail, 0.35);
+#if !__has_feature(objc_arc)
+            [cutImage release];
+#endif
+        }
     }
     [out unlockFocus];
     const bool ok = [workspace setIcon:out forFile:nsPath options:0];
