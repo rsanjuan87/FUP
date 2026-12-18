@@ -874,6 +874,8 @@ void MainWindow::addAppLauncher(const QString &deviceId, const QString &pkgId){
     }
     const NativeLauncherResult r = nativeLaunchers->createLauncher(deviceId, spec);
     if (r.succeeded > 0)
+        applyFolderIcons(deviceId);
+    if (r.succeeded > 0)
         showTrayInfo(tr("Launcher created for %1.", "launcher.msg.created").arg(spec.label));
     else
         showTrayInfo(tr("Could not create the launcher for %1.", "launcher.msg.create_failed").arg(spec.label)
@@ -1237,6 +1239,8 @@ void MainWindow::createLaunchersFor(const QString &deviceId){
         return;
     }
     const NativeLauncherResult r = nativeLaunchers->createLaunchers(device->id(), apps);
+    if (r.succeeded > 0)
+        applyFolderIcons(device->id());
     showTrayInfo(tr("Launchers created: %1, failed: %2.%3", "launcher.msg.created_all")
                      .arg(r.succeeded).arg(r.failed)
                      .arg(r.errorText.isEmpty() ? QString() : " " + r.errorText), r.failed > 0);
@@ -1868,6 +1872,7 @@ void MainWindow::onProfileChanged(const QString &deviceId)
         nativeNames.insert(deviceId, name);
         nativeLaunchers->renameDevice(deviceId, name);
     }
+    applyFolderIcons(deviceId);
     // The Home launcher carries the name and the icon of the device: write it again.
     if (nativeLaunchers->hasHomeLauncher(deviceId))
         nativeLaunchers->createHomeLauncher(deviceId, name, homeIconFile(deviceId));
@@ -1908,6 +1913,13 @@ QString MainWindow::homeIconFile(const QString &deviceId) const
     return path;
 }
 
+void MainWindow::applyFolderIcons(const QString &deviceId)
+{
+    if (!nativeLaunchers || !nativeLaunchers->isSupported() || deviceId.isEmpty())
+        return;
+    nativeLaunchers->updateFolderIcons(deviceId, deviceIcon(deviceId, 512, 1.0).toImage());
+}
+
 void MainWindow::addHomeLauncher(const QString &deviceId)
 {
     if (!nativeLaunchers || !nativeLaunchers->isSupported())
@@ -1916,6 +1928,7 @@ void MainWindow::addHomeLauncher(const QString &deviceId)
     const QString name = deviceDisplayName(deviceId);
     const NativeLauncherResult r = nativeLaunchers->createHomeLauncher(deviceId, name, homeIconFile(deviceId));
     if (r.succeeded > 0) {
+        applyFolderIcons(deviceId);
         showTrayInfo(tr("Home launcher created for %1.", "home.msg.launcher_created").arg(name));
         showHomeLauncherCreated(deviceId, name);
     } else {

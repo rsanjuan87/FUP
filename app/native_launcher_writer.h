@@ -72,6 +72,11 @@ public:
     virtual NativeLauncherResult removeHomeLauncher(const QString &deviceId);
     virtual bool hasHomeLauncher(const QString &deviceId) const;
 
+    // Finder folder icons (macOS): the root "Apps de FUP" folder gets the FUP glyph and the
+    // device folder gets `deviceIcon` (square image). Folders that do not exist are skipped.
+    // No-op elsewhere.
+    virtual void updateFolderIcons(const QString &deviceId, const QImage &deviceIcon);
+
     static std::unique_ptr<NativeLauncherWriter> create();
 
     // Shared helper: "fup://home?device=<enc>" (device id percent-encoded).

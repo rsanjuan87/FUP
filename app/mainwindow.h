@@ -283,6 +283,8 @@ private:
     void onProfileChanged(const QString &deviceId);
     void refreshDeviceNames();
     QString homeIconFile(const QString &deviceId) const;
+    /// Finder icons of the launcher folders (root glyph + device icon); no-op off macOS.
+    void applyFolderIcons(const QString &deviceId);
     void prepareNativeNames(const QString &deviceId);
     void addHomeLauncher(const QString &deviceId);
     void removeHomeLauncher(const QString &deviceId);

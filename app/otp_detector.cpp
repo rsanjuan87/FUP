@@ -17,7 +17,11 @@ struct Candidate {
 const QRegularExpression &numericCandidatePattern()
 {
     static const QRegularExpression pattern(
-        QStringLiteral("(?<![\\p{L}\\p{N}])(?:\\d(?:[ -]?\\d){2,9})(?![\\p{L}\\p{N}])"));
+        // 4-8 digits, optionally grouped (123 456, 123-456, 12 34). Not part of a longer number,
+        // phone, amount (1500.50, $500), date (12/18/2026, 10:30) or percentage.
+        QStringLiteral("(?<![\\p{L}\\p{N}])(?<![$€£¥])(?<!\\d[.,:/])(?<!\\d[ -])"
+                       "(?:\\d(?:[ -]?\\d){3,7})"
+                       "(?![\\p{L}\\p{N}])(?![.,:/]\\d)(?![ -]\\d)(?!\\s?%)"));
     return pattern;
 }
 
@@ -33,21 +37,21 @@ const QRegularExpression &alphanumericCandidatePattern()
 const QRegularExpression &credentialCuePattern()
 {
     static const QRegularExpression pattern(
-        QStringLiteral("\\b(?:\\w*code|\\w*kode|c[oó]digo|\\w*codice|pin|tan)\\b"),
+        QStringLiteral("\\b(?:\\w*code|\\w*kode|c[oó]digo|\\w*codice|clave|contrase[nñ]a|passwor[dt]|pin|tan)\\b"),
         QRegularExpression::CaseInsensitiveOption);
     return pattern;
 }
 
 const QRegularExpression &specificCuePattern()
 {
+    // Words that name a one-time credential. Generic verbs (use, enter...) and "expires" are not
+    // here: they sit next to years, room numbers and prices as often as next to codes.
     static const QRegularExpression pattern(
-        QStringLiteral("\\b(?:otp|one[ -]time|verification|verify|authentication|authenticate|"
-                       "sign[ -]?in|login|security|passcode|pass code|pin|verificaci[oó]n|"
+        QStringLiteral("\\b(?:otp|one[ -]?time|verification|verify|authentication|authenticate|"
+                       "sign[ -]?in|login|log[ -]?in|security|passcode|pass code|pin|verificaci[oó]n|"
                        "autenticaci[oó]n|autenticacao|confirmaci[oó]n|confirma[cç][aã]o|"
                        "v[eé]rification|authentification|anmeldung|best[aä]tigung|"
-                       "verifizierung|codice|verifica|accesso|use|enter|introduce|ingresa|"
-                       "insira|utilisez|saisissez|eingeben|verwenden|inserisci|scadenza|"
-                       "expires?|expira|expir[aá]|expir[ae]|expires?|do not share|"
+                       "verifizierung|verifica|accesso|do not share|don'?t share|"
                        "no compartas|n[aã]o compartilhe|ne partagez pas|nicht teilen|"
                        "non condividere)\\b"),
         QRegularExpression::CaseInsensitiveOption);
@@ -57,11 +61,14 @@ const QRegularExpression &specificCuePattern()
 const QRegularExpression &negativeCuePattern()
 {
     static const QRegularExpression pattern(
-        QStringLiteral("\\b(?:order|reference|tracking|shipment|phone|call|invoice|transaction|"
+        QStringLiteral("\\b(?:(?:zip|postal|area|country|promo|discount|coupon|gift|colou?r|dial|tracking)\\s+code|"
+                       "c[oó]digo postal|order|reference|tracking|shipment|phone|call|invoice|transaction|"
                        "amount|date|pedido|referencia|seguimiento|env[ií]o|tel[eé]fono|llama|"
                        "factura|transacci[oó]n|importe|data|commande|r[eé]f[eé]rence|suivi|"
                        "t[eé]l[eé]phone|facture|montant|bestellung|referenz|sendung|rechnung|"
-                       "betrag|ordine|riferimento|spedizione|fattura|importo)\\b"),
+                       "betrag|ordine|riferimento|spedizione|fattura|importo|zip|postal|postcode|area|country|"
+                       "dial|extension|room|flight|gate|seat|floor|apartment|apt|points|"
+                       "prefijo|vuelo|puerta|habitaci[oó]n|piso|puntos)\\b"),
         QRegularExpression::CaseInsensitiveOption);
     return pattern;
 }
@@ -74,17 +81,27 @@ QString normalizedCode(const QString &candidate)
     return code;
 }
 
-bool cueNear(const QRegularExpression &pattern, const QString &text, int start, int end, int distance)
+constexpr int kNoCue = 1 << 20;
+
+/// Characters between the candidate and the nearest cue match (0 when they touch); kNoCue if none.
+int cueDistance(const QRegularExpression &pattern, const QString &text, int start, int end)
 {
+    int best = kNoCue;
     QRegularExpressionMatchIterator matches = pattern.globalMatch(text);
     while (matches.hasNext()) {
         const QRegularExpressionMatch match = matches.next();
-        const int matchStart = match.capturedStart();
-        const int matchEnd = match.capturedEnd();
-        if (matchStart <= end + distance && matchEnd >= start - distance)
-            return true;
+        const int gap = match.capturedEnd() <= start ? start - match.capturedEnd()
+                        : (match.capturedStart() >= end ? match.capturedStart() - end : 0);
+        best = qMin(best, gap);
     }
-    return false;
+    return best;
+}
+
+bool looksLikeDateOrPhone(const QString &raw)
+{
+    static const QRegularExpression date(QRegularExpression::anchoredPattern(
+        QStringLiteral("(?:\\d{4}[ -]\\d{1,2}[ -]\\d{1,2}|\\d{1,2}[ -]\\d{1,2}[ -]\\d{2,4})")));
+    return date.match(raw).hasMatch();
 }
 
 QVector<Candidate> findCandidates(const QString &text)
@@ -96,7 +113,7 @@ QVector<Candidate> findCandidates(const QString &text)
             const QRegularExpressionMatch match = matches.next();
             const QString raw = match.captured();
             const QString code = normalizedCode(raw);
-            if (numeric && (code.size() < 3 || code.size() > 10))
+            if (numeric && (code.size() < 4 || code.size() > 8 || looksLikeDateOrPhone(raw)))
                 continue;
             if (!numeric && (code.size() < 4 || code.size() > 12))
                 continue;
@@ -114,14 +131,16 @@ QVector<Candidate> findCandidates(const QString &text)
             candidate.code = code;
             candidate.start = match.capturedStart();
             candidate.end = match.capturedEnd();
-            candidate.nearbyCredentialCue = cueNear(credentialCuePattern(), text,
-                                                      candidate.start, candidate.end, 40);
-            candidate.nearbySpecificCue = cueNear(specificCuePattern(), text,
-                                                  candidate.start, candidate.end, 40);
-            candidate.nearbyNegativeCue = cueNear(negativeCuePattern(), text,
-                                                  candidate.start, candidate.end, 40);
-            if (candidate.nearbyNegativeCue)
+            const int credentialDistance = cueDistance(credentialCuePattern(), text, candidate.start, candidate.end);
+            const int specificDistance = cueDistance(specificCuePattern(), text, candidate.start, candidate.end);
+            const int negativeDistance = cueDistance(negativeCuePattern(), text, candidate.start, candidate.end);
+            // A cue that names the code right next to it ("OTP is 123456", "code: 123456") wins
+            // over a distant "order"/"transaction"; the nearest cue decides.
+            if (negativeDistance <= 40 && negativeDistance <= qMin(credentialDistance, specificDistance))
                 continue;
+            candidate.nearbyCredentialCue = credentialDistance <= 40;
+            candidate.nearbySpecificCue = specificDistance <= 40 || credentialDistance <= 25;
+            candidate.nearbyNegativeCue = false;
             candidate.score = numeric ? 1 : 2;
             candidate.score += candidate.nearbyCredentialCue ? 4 : 0;
             candidate.score += candidate.nearbySpecificCue ? 8 : 0;

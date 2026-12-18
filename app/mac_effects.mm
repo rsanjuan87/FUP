@@ -650,7 +650,7 @@ void observeAccessibility(std::function<void()> changed)
                 }];
 }
 
-bool setFolderIcon(const QString &path, const QImage &badge)
+bool setFolderIcon(const QString &path, const QImage &badge, qreal sideFraction, qreal centerY)
 {
     NSString *nsPath = path.toNSString();
     NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
@@ -670,9 +670,9 @@ bool setFolderIcon(const QString &path, const QImage &badge)
               fromRect:NSZeroRect
              operation:NSCompositingOperationSourceOver
               fraction:1.0];
-    // Centered above the folder tab: the label area sits in the lower-middle of the folder.
-    const CGFloat side = size.width * 0.42;
-    [badgeImage drawInRect:NSMakeRect((size.width - side) / 2, size.height * 0.20, side, side)
+    // Centered on the folder body: the label area sits in the lower-middle of the folder.
+    const CGFloat side = size.width * sideFraction;
+    [badgeImage drawInRect:NSMakeRect((size.width - side) / 2, size.height * centerY - side / 2, side, side)
                   fromRect:NSZeroRect
                  operation:NSCompositingOperationSourceOver
                   fraction:1.0];

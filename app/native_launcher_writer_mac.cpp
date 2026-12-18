@@ -3,8 +3,13 @@
 
 #ifdef Q_OS_MAC
 
+#include "mac_effects.h"
+
+#include <QByteArray>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDebug>
+#include <QHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -21,6 +26,8 @@ const char kMarkerFile[] = "Contents/Resources/fup_launcher.txt";
 // Marker kept inside every device folder: it is what ties the folder to a device id, so the
 // folder can be found (and renamed) whatever its display name is.
 const char kFolderMarkerFile[] = ".fup_device";
+// Hidden file Finder keeps inside a folder with a custom icon ("Icon" + carriage return).
+const char kFolderIconFile[] = "Icon\r";
 const qint64 kMaxIconSourceBytes = 8 * 1024 * 1024;
 const int kMaxIconSourceSide = 8192;
 
@@ -328,15 +335,18 @@ void cleanupFolders(const QString &deviceFolder)
     };
     if (!deviceFolder.isEmpty() && QFileInfo(deviceFolder).isDir()
         && !QFileInfo(deviceFolder).isSymLink()
-        && onlyOurs(deviceFolder, {QString::fromLatin1(kFolderMarkerFile), QStringLiteral(".DS_Store")})) {
+        && onlyOurs(deviceFolder, {QString::fromLatin1(kFolderMarkerFile), QStringLiteral(".DS_Store"),
+                                   QString::fromLatin1(kFolderIconFile)})) {
         QFile::remove(deviceFolder + QLatin1Char('/') + QLatin1String(kFolderMarkerFile));
         QFile::remove(deviceFolder + QStringLiteral("/.DS_Store"));
+        QFile::remove(deviceFolder + QLatin1Char('/') + QLatin1String(kFolderIconFile));
         QDir().rmdir(deviceFolder);
     }
     const QString root = launchersRoot();
     if (QFileInfo(root).isDir() && !QFileInfo(root).isSymLink()
-        && onlyOurs(root, {QStringLiteral(".DS_Store")})) {
+        && onlyOurs(root, {QStringLiteral(".DS_Store"), QString::fromLatin1(kFolderIconFile)})) {
         QFile::remove(root + QStringLiteral("/.DS_Store"));
+        QFile::remove(root + QLatin1Char('/') + QLatin1String(kFolderIconFile));
         QDir().rmdir(root);
     }
 }
@@ -623,6 +633,35 @@ public:
         }
         ++result.succeeded;
         return result;
+    }
+
+    void updateFolderIcons(const QString &deviceId, const QImage &deviceIcon) override
+    {
+        // Root: the FUP glyph. Skipped while the folder already carries a custom icon.
+        const QString root = launchersRoot();
+        if (QFileInfo(root).isDir() && !QFileInfo(root).isSymLink()
+            && !QFileInfo::exists(root + QLatin1Char('/') + QLatin1String(kFolderIconFile))) {
+            const QImage glyph(QStringLiteral(":/folder_glyph"));
+            if (!glyph.isNull() && !mac_effects::setFolderIcon(root, glyph, 0.62, 0.42))
+                qWarning() << "could not set the icon of" << root;
+        }
+        // Device folder: the device icon, rewritten only when the image changed.
+        const QString folder = findDeviceFolder(deviceId);
+        if (folder.isEmpty() || deviceIcon.isNull())
+            return;
+        const QImage square = squaredIcon(deviceIcon);
+        QImage argb = square.convertToFormat(QImage::Format_ARGB32);
+        const QByteArray digest = QCryptographicHash::hash(
+            QByteArray::fromRawData(reinterpret_cast<const char *>(argb.constBits()), argb.sizeInBytes()),
+            QCryptographicHash::Sha1).toHex();
+        static QHash<QString, QByteArray> applied;
+        const bool hasIcon = QFileInfo::exists(folder + QLatin1Char('/') + QLatin1String(kFolderIconFile));
+        if (hasIcon && applied.value(folder) == digest)
+            return;
+        if (mac_effects::setFolderIcon(folder, square))
+            applied.insert(folder, digest);
+        else
+            qWarning() << "could not set the icon of" << folder;
     }
 
     NativeLauncherResult migrateLegacyLaunchers(const QString &deviceId,
