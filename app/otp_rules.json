@@ -1,0 +1,290 @@
+{
+ "schema": 1,
+ "version": 1,
+ "patterns": {
+  "numeric": "(?<![\\p{L}\\p{N}])(?<![$€£¥])(?<!\\d[.,:/])(?<!\\d[ -])(?:\\d(?:[ -]?\\d){3,7})(?![\\p{L}\\p{N}])(?![.,:/]\\d)(?![ -]\\d)(?!\\s?%)",
+  "alphanumeric": "(?<![\\p{L}\\p{N}])(?=[A-Za-z0-9-]{4,12}(?![\\p{L}\\p{N}]))(?=[A-Za-z0-9-]*[A-Za-z])(?=[A-Za-z0-9-]*\\d)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?![\\p{L}\\p{N}])",
+  "credentialCue": "\\b(?:\\w*code|\\w*kode|c[oó]digo|\\w*codice|clave|contrase[nñ]a|passwor[dt]|pin|tan)\\b",
+  "specificCue": "\\b(?:otp|one[ -]?time|verification|verify|authentication|authenticate|sign[ -]?in|login|log[ -]?in|security|passcode|pass code|pin|verificaci[oó]n|autenticaci[oó]n|autenticacao|confirmaci[oó]n|confirma[cç][aã]o|v[eé]rification|authentification|anmeldung|best[aä]tigung|verifizierung|verifica|accesso|do not share|don'?t share|no compartas|n[aã]o compartilhe|ne partagez pas|nicht teilen|non condividere)\\b",
+  "negativeCue": "\\b(?:(?:zip|postal|area|country|promo|discount|coupon|gift|colou?r|dial|tracking)\\s+code|c[oó]digo postal|order|reference|tracking|shipment|phone|call|invoice|transaction|amount|date|pedido|referencia|seguimiento|env[ií]o|tel[eé]fono|llama|factura|transacci[oó]n|importe|data|commande|r[eé]f[eé]rence|suivi|t[eé]l[eé]phone|facture|montant|bestellung|referenz|sendung|rechnung|betrag|ordine|riferimento|spedizione|fattura|importo|zip|postal|postcode|area|country|dial|extension|room|flight|gate|seat|floor|apartment|apt|points|prefijo|vuelo|puerta|habitaci[oó]n|piso|puntos)\\b",
+  "dateLike": "(?:\\d{4}[ -]\\d{1,2}[ -]\\d{1,2}|\\d{1,2}[ -]\\d{1,2}[ -]\\d{2,4})"
+ },
+ "params": {
+  "minDigits": 4,
+  "maxDigits": 8,
+  "minAlnum": 4,
+  "maxAlnum": 12,
+  "cueDistance": 40,
+  "adjacentCredentialDistance": 25
+ },
+ "autoCopy": [
+  "high"
+ ],
+ "tests": [
+  {
+   "title": "Bank",
+   "body": "Your OTP is 123123",
+   "copy": "123123"
+  },
+  {
+   "title": "Bank",
+   "body": "Your code is 123 456",
+   "copy": "123456"
+  },
+  {
+   "title": "Bank",
+   "body": "Your verification code is 123-456",
+   "copy": "123456"
+  },
+  {
+   "title": "Bank",
+   "body": "Use 12 34 as your OTP",
+   "copy": "1234"
+  },
+  {
+   "title": "Bank",
+   "body": "Your PIN is 4821",
+   "copy": "4821"
+  },
+  {
+   "title": "Google",
+   "body": "G-553821 is your Google verification code",
+   "copy": "553821"
+  },
+  {
+   "title": "Google",
+   "body": "Your Google code is G-553821",
+   "copy": "553821"
+  },
+  {
+   "title": "Bank",
+   "body": "Your code is 553821",
+   "copy": "553821"
+  },
+  {
+   "title": "Bank",
+   "body": "553821 is your code",
+   "copy": "553821"
+  },
+  {
+   "title": "Bank",
+   "body": "Code: 553821",
+   "copy": "553821"
+  },
+  {
+   "title": "Bank",
+   "body": "Use A1B2C3 to sign in",
+   "copy": "A1B2C3"
+  },
+  {
+   "title": "Bank",
+   "body": "Your OTP is 654321. Do not share. Order 998877 shipped",
+   "copy": "654321"
+  },
+  {
+   "title": "Bank",
+   "body": "Your OTP is 654321, valid for 10 minutes",
+   "copy": "654321"
+  },
+  {
+   "title": "Bank",
+   "body": "OTP 123456 for transaction of $500.00",
+   "copy": "123456"
+  },
+  {
+   "title": "Bank",
+   "body": "Your one-time password is 87654321",
+   "copy": "87654321"
+  },
+  {
+   "title": "WhatsApp",
+   "body": "Your WhatsApp code: 123-456",
+   "copy": "123456"
+  },
+  {
+   "title": "Uber",
+   "body": "Your Uber code is 1234",
+   "copy": "1234"
+  },
+  {
+   "title": "Bank",
+   "body": "<#> 482913 is your verification code",
+   "copy": "482913"
+  },
+  {
+   "title": "Netflix",
+   "body": "Your Netflix household code: 7K2P9Q",
+   "copy": "7K2P9Q"
+  },
+  {
+   "title": "Instagram",
+   "body": "Your Instagram code is 123 456. Don't share it.",
+   "copy": "123456"
+  },
+  {
+   "title": "Microsoft",
+   "body": "123456 is your Microsoft account security code",
+   "copy": "123456"
+  },
+  {
+   "title": "Amazon",
+   "body": "Your Amazon OTP is 4829. Do not share it with anyone.",
+   "copy": "4829"
+  },
+  {
+   "title": "Apple",
+   "body": "Your Apple ID Code is: 123 456. Don't share it with anyone.",
+   "copy": "123456"
+  },
+  {
+   "title": "PayPal",
+   "body": "PayPal: 482913 is your security code. Don't share your code.",
+   "copy": "482913"
+  },
+  {
+   "title": "Bank",
+   "body": "Enter 482913 to log in to your account",
+   "copy": "482913"
+  },
+  {
+   "title": "Bank",
+   "body": "Your login code is 7261",
+   "copy": "7261"
+  },
+  {
+   "title": "Bank",
+   "body": "Authentication code: 48 29",
+   "copy": "4829"
+  },
+  {
+   "title": "Bank",
+   "body": "Tu código de verificación es 482913",
+   "copy": "482913"
+  },
+  {
+   "title": "Bank",
+   "body": "Tu codigo es 482913. No lo compartas",
+   "copy": "482913"
+  },
+  {
+   "title": "BBVA",
+   "body": "BBVA: Tu clave es 482913",
+   "copy": "482913"
+  },
+  {
+   "title": "BBVA",
+   "body": "Clave de operaciones: 482913 para confirmar tu compra",
+   "copy": "482913"
+  },
+  {
+   "title": "Instagram",
+   "body": "559580 es su código de inicio de sesión de Instagram.\nDebe mantenerse en privado. Instagram nunca se comunicará contigo por teléfono o correo electrónico para compartir este código.",
+   "copy": "559580"
+  },
+  {
+   "title": "Mensajes",
+   "body": "Tu código de verificación es\n186884. Por tu seguridad, no lo compartas.\n10:04 a. m.",
+   "copy": "186884"
+  },
+  {
+   "title": "Shop",
+   "body": "Your order 99887766 has shipped",
+   "copy": ""
+  },
+  {
+   "title": "Mom",
+   "body": "Call me at 5551234567",
+   "copy": ""
+  },
+  {
+   "title": "Bank",
+   "body": "Your balance is 1500.50 on 12/18/2026",
+   "copy": ""
+  },
+  {
+   "title": "Chat",
+   "body": "Meeting at 10:30 in room 204",
+   "copy": ""
+  },
+  {
+   "title": "Bank",
+   "body": "Your OTP is 123456 or 654321",
+   "copy": ""
+  },
+  {
+   "title": "Post",
+   "body": "Zip code 90210",
+   "copy": ""
+  },
+  {
+   "title": "Post",
+   "body": "Postal code 28001 for delivery",
+   "copy": ""
+  },
+  {
+   "title": "Phone",
+   "body": "Your area code is 415",
+   "copy": ""
+  },
+  {
+   "title": "Shop",
+   "body": "Use promo code SAVE2024 for 20% off",
+   "copy": ""
+  },
+  {
+   "title": "News",
+   "body": "Offer expires 2026",
+   "copy": ""
+  },
+  {
+   "title": "Bank",
+   "body": "Call 555-123-4567 or +34 612 345 678",
+   "copy": ""
+  },
+  {
+   "title": "Fly",
+   "body": "Flight IB3456 gate 22 seat 14A",
+   "copy": ""
+  },
+  {
+   "title": "Bank",
+   "body": "Your payment of 1,250 was received",
+   "copy": ""
+  },
+  {
+   "title": "Bank",
+   "body": "Paid 3500 EUR to Juan",
+   "copy": ""
+  },
+  {
+   "title": "Dev",
+   "body": "Build 20261218 finished",
+   "copy": ""
+  },
+  {
+   "title": "Dev",
+   "body": "Version 2.4.1 released, 1024 downloads",
+   "copy": ""
+  },
+  {
+   "title": "Taxi",
+   "body": "Your driver arrives in 5 min. Plate 4821 KLM",
+   "copy": ""
+  },
+  {
+   "title": "Bank",
+   "body": "Your invoice 20261218 is ready",
+   "copy": ""
+  },
+  {
+   "title": "Shop",
+   "body": "Tracking number 1234567890 for your parcel",
+   "copy": ""
+  },
+  {
+   "title": "Chat",
+   "body": "Score 1234 points today",
+   "copy": ""
+  }
+ ]
+}

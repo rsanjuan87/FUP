@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file>otp_rules.json</file>
+    </qresource>
+</RCC>

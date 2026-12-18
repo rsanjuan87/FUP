@@ -135,6 +135,10 @@ else
   echo "warning: no APK at $APK; build it or set FUP_APK (auto-install will not work)" >&2
 fi
 
+# The OTP detection rules ship inside the app; the same file is published with each release so
+# installed apps can pick up improvements (see app/otp_rules_updater.cpp).
+cp "$REPO/app/otp_rules.json" "$OUT/otp_rules.json"
+
 echo "== macdeployqt"
 "$MACDEPLOYQT" "$APP"
 

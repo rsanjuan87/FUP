@@ -125,6 +125,10 @@ void ConfigDialog::buildPopupSettings(){
                             "otp.auto_copy.tip"));
     layout->addRow(QString(), listenCheck);
     layout->addRow(QString(), otpCheck);
+    otpRulesCheck = new QCheckBox(tr("Update OTP detection rules online", "otp.rules_online"), form);
+    otpRulesCheck->setToolTip(tr("Downloads the newest OTP detection rules from the FUP releases on GitHub (a plain download; nothing about you is sent). The rules built into this version are used otherwise.",
+                                 "otp.rules_online.tip"));
+    layout->addRow(QString(), otpRulesCheck);
     wifiLinkCheck = new QCheckBox(tr("Keep phones connected over Wi-Fi after USB or adb disconnects", "wifi.autolink"), form);
     wifiLinkCheck->setToolTip(tr("When a phone connects over adb, FUP turns on the Wi-Fi link (this computer must be on the same network) and reconnects over Wi-Fi when adb is gone.",
                                  "wifi.autolink.tip"));
@@ -139,6 +143,7 @@ void ConfigDialog::buildPopupSettings(){
     select(motionCombo, config->uiSetting("ui/reducedMotion", "auto").toString());
     listenCheck->setChecked(config->uiSetting("calls/listenExperimental", true).toBool());
     otpCheck->setChecked(config->otpAutoCopy());
+    otpRulesCheck->setChecked(config->uiSetting("otp/remoteRules", true).toBool());
     wifiLinkCheck->setChecked(config->wifiAutoLink());
 
     ui->gridLayout->removeWidget(ui->buttonBox);
@@ -171,6 +176,7 @@ void ConfigDialog::accept(){
     config->setUiSetting("ui/reducedMotion", motionCombo->currentData().toString());
     config->setUiSetting("calls/listenExperimental", listenCheck->isChecked());
     config->setOtpAutoCopy(otpCheck->isChecked());
+    config->setUiSetting("otp/remoteRules", otpRulesCheck->isChecked());
     config->setUiSetting("wifi/autoLink", wifiLinkCheck->isChecked());
     config->save();
     QDialog::accept();

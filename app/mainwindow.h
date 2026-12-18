@@ -32,6 +32,7 @@
 #include "device_card_widget.h"
 #include "device_profiles.h"
 
+class OtpRulesUpdater;
 class QAction;
 class QLabel;
 class QLineEdit;
@@ -241,6 +242,7 @@ private:
 
     // ---- Device profiles, control center and Home windows ----
     DeviceProfiles *profiles = nullptr;
+    OtpRulesUpdater *otpRules = nullptr;
     BrandLogos *brandLogos = nullptr;
     MacNotifications *macNotifications = nullptr;
     struct NativeEntry {

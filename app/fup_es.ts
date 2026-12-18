@@ -219,6 +219,18 @@
 <context>
     <name>ConfigDialog</name>
     <message>
+        <location filename="configdialog.cpp" line="1"/>
+        <source>Update OTP detection rules online</source>
+        <comment>otp.rules_online</comment>
+        <translation>Actualizar en línea las reglas de detección de OTP</translation>
+    </message>
+    <message>
+        <location filename="configdialog.cpp" line="1"/>
+        <source>Downloads the newest OTP detection rules from the FUP releases on GitHub (a plain download; nothing about you is sent). The rules built into this version are used otherwise.</source>
+        <comment>otp.rules_online.tip</comment>
+        <translation>Descarga las reglas de detección de OTP más recientes de los releases de FUP en GitHub (una descarga simple; no se envía nada tuyo). Si no, se usan las reglas incluidas en esta versión.</translation>
+    </message>
+    <message>
         <location filename="configdialog.cpp" line="41"/>
         <source>Video in windows</source>
         <comment>device.render</comment>

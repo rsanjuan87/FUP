@@ -2,6 +2,7 @@
 #include "wifi_pairing.h"
 #include "qrcodegen.hpp"
 #include "adb_wifi_dialog.h"
+#include "otp_rules_updater.h"
 #include <QPainter>
 #include <QCheckBox>
 #include <QDialog>
@@ -320,6 +321,9 @@ MainWindow::~MainWindow()
 
 void MainWindow::init(){
     profiles = new DeviceProfiles(this);
+    // OTP detection rules: built-in ones first, a newer published set when there is one.
+    otpRules = new OtpRulesUpdater(&config, this);
+    otpRules->start();
     // Cards of older builds that listed one phone under its network adb serial (ip:port, mDNS name).
     for (const QString &known : profiles->knownDeviceIds()) {
         if (DevicesManager::isNetworkSerial(known))
@@ -1629,7 +1633,7 @@ void MainWindow::autoCopyOtp(Device *dev, const NotificationHelper::Entry &entry
 {
     Q_UNUSED(isUpdate)
     constexpr qint64 kFreshMs = 2 * 60 * 1000;
-    if (dev == nullptr || entry.otp.confidence != OtpConfidence::High || entry.otp.code.isEmpty()
+    if (dev == nullptr || !OtpDetector::shouldAutoCopy(entry.otp.confidence) || entry.otp.code.isEmpty()
             || entry.ongoing || !config.otpAutoCopy(dev->id()))
         return;
     // Only a notification that has just been posted: replays after a reconnect are not copied.

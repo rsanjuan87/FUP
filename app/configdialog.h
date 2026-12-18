@@ -48,6 +48,7 @@ private:
     QComboBox *motionCombo = nullptr;
     QCheckBox *listenCheck = nullptr;
     QCheckBox *otpCheck = nullptr;
+    QCheckBox *otpRulesCheck = nullptr;
     QCheckBox *wifiLinkCheck = nullptr;
     QCheckBox *updatesCheck = nullptr;
     void buildPopupSettings();

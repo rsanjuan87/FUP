@@ -64,6 +64,7 @@ SOURCES += \
     native_launcher_writer.cpp \
     notificationhelper.cpp \
     otp_detector.cpp \
+    otp_rules_updater.cpp \
     pairing_auth.cpp \
     onboarding_dialog.cpp \
     server.cpp \
@@ -131,6 +132,7 @@ HEADERS += \
     native_launcher_writer.h \
     notificationhelper.h \
     otp_detector.h \
+    otp_rules_updater.h \
     pairing_auth.h \
     onboarding_dialog.h \
     server.h \
@@ -183,4 +185,5 @@ include (QAutostart/QAutostart.pri)
 
 RESOURCES += \
     imgs.qrc \
+    otp.qrc \
     ui/ui_kit.qrc
