@@ -1,0 +1,268 @@
+#include "apk_installer.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QPointer>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <memory>
+
+namespace {
+
+constexpr qint64 kMaxFileBytes = 4LL * 1024 * 1024 * 1024;   // adb itself refuses far less than this
+constexpr int kInstallTimeoutMs = 10 * 60 * 1000;
+constexpr int kBuildTimeoutMs = 5 * 60 * 1000;
+
+QString baseName(const QString &path)
+{
+    return QFileInfo(path).fileName();
+}
+
+/// First "Failure [CODE ...]" / "INSTALL_FAILED_..." found in the tool output.
+QString failureCode(const QString &output)
+{
+    static const QRegularExpression code(QStringLiteral("(INSTALL_[A-Z_]+|INSTALL_PARSE_FAILED_[A-Z_]+)"));
+    const QRegularExpressionMatch m = code.match(output);
+    return m.hasMatch() ? m.captured(1) : QString();
+}
+
+QString lastLine(const QString &output)
+{
+    const QStringList lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (int i = lines.size() - 1; i >= 0; --i) {
+        const QString line = lines.at(i).trimmed();
+        if (!line.isEmpty())
+            return line.left(300);
+    }
+    return QString();
+}
+
+} // namespace
+
+ApkInstaller::ApkInstaller(QObject *parent) : QObject(parent)
+{
+    qRegisterMetaType<ApkInstaller::Result>();
+}
+
+bool ApkInstaller::isInstallable(const QString &path)
+{
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    return suffix == QLatin1String("apk") || suffix == QLatin1String("aab");
+}
+
+bool ApkInstaller::isBundle(const QString &path)
+{
+    return QFileInfo(path).suffix().compare(QLatin1String("aab"), Qt::CaseInsensitive) == 0;
+}
+
+QStringList ApkInstaller::filterInstallable(const QStringList &paths)
+{
+    QStringList out;
+    for (const QString &path : paths) {
+        const QFileInfo info(path);
+        if (!isInstallable(path) || !info.isFile() || info.size() <= 0 || info.size() > kMaxFileBytes)
+            continue;
+        const QString absolute = info.absoluteFilePath();
+        if (!out.contains(absolute))
+            out << absolute;
+    }
+    return out;
+}
+
+QString ApkInstaller::findBundletool()
+{
+    QString found = QStandardPaths::findExecutable(QStringLiteral("bundletool"));
+    if (!found.isEmpty())
+        return found;
+    const QStringList usual = {
+        QStringLiteral("/opt/homebrew/bin/bundletool"), QStringLiteral("/usr/local/bin/bundletool"),
+        QStringLiteral("/usr/bin/bundletool"), QDir::homePath() + QStringLiteral("/.local/bin/bundletool"),
+        QDir::homePath() + QStringLiteral("/bin/bundletool")};
+    for (const QString &candidate : usual) {
+        if (QFileInfo(candidate).isExecutable())
+            return candidate;
+    }
+    return QString();
+}
+
+QString ApkInstaller::describeFailure(const QString &code, const QString &fallback)
+{
+    // Worded for the person at the computer; the raw code stays in `errorCode`.
+    if (code == QLatin1String("INSTALL_FAILED_UPDATE_INCOMPATIBLE"))
+        return tr("The phone has this app signed with a different key. Uninstall it from the phone first.", "apk.err.incompatible");
+    if (code == QLatin1String("INSTALL_FAILED_VERSION_DOWNGRADE"))
+        return tr("The phone already has a newer version of this app.", "apk.err.downgrade");
+    if (code == QLatin1String("INSTALL_FAILED_INSUFFICIENT_STORAGE"))
+        return tr("The phone does not have enough free storage.", "apk.err.storage");
+    if (code == QLatin1String("INSTALL_FAILED_USER_RESTRICTED") || code == QLatin1String("INSTALL_FAILED_ABORTED"))
+        return tr("The phone refused the installation. On Xiaomi and some other phones, turn on \"Install via USB\" in the developer options.", "apk.err.restricted");
+    if (code == QLatin1String("INSTALL_FAILED_OLDER_SDK"))
+        return tr("This app needs a newer Android version than the phone has.", "apk.err.old_sdk");
+    if (code == QLatin1String("INSTALL_FAILED_NO_MATCHING_ABIS"))
+        return tr("This app is not built for the phone's processor.", "apk.err.abi");
+    if (code == QLatin1String("INSTALL_FAILED_ALREADY_EXISTS"))
+        return tr("The app is already installed.", "apk.err.exists");
+    if (code.startsWith(QLatin1String("INSTALL_PARSE_FAILED")))
+        return tr("The file is not a valid Android package.", "apk.err.parse");
+    if (code == QLatin1String("no_bundletool"))
+        return tr("Installing an .aab file needs bundletool and Java. Install bundletool (for example \"brew install bundletool\") and try again.", "apk.err.no_bundletool");
+    if (code == QLatin1String("bad_file"))
+        return tr("The file cannot be read.", "apk.err.bad_file");
+    if (code == QLatin1String("timeout"))
+        return tr("The installation took too long and was stopped.", "apk.err.timeout");
+    return fallback.isEmpty() ? tr("The installation failed.", "apk.err.generic")
+                              : tr("The installation failed: %1", "apk.err.generic_detail").arg(fallback);
+}
+
+void ApkInstaller::report(const Result &result)
+{
+    emit finished(result);
+}
+
+void ApkInstaller::install(const QString &adbPath, const QString &serial, const QString &deviceName,
+                           const QString &file)
+{
+    const QFileInfo info(file);
+    Result bad;
+    bad.file = baseName(file);
+    bad.deviceName = deviceName;
+    if (!isInstallable(file) || !info.isFile() || !info.isReadable()) {
+        bad.errorCode = QStringLiteral("bad_file");
+        bad.error = describeFailure(bad.errorCode, QString());
+        report(bad);
+        return;
+    }
+    emit started(baseName(file), deviceName);
+    if (isBundle(file))
+        installBundle(adbPath, serial, deviceName, info.absoluteFilePath());
+    else
+        installApk(adbPath, serial, deviceName, info.absoluteFilePath());
+}
+
+void ApkInstaller::installApk(const QString &adbPath, const QString &serial, const QString &deviceName,
+                              const QString &file)
+{
+    auto *process = new QProcess(this);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    Result base;
+    base.file = baseName(file);
+    base.deviceName = deviceName;
+    QPointer<ApkInstaller> self(this);
+    connect(process, &QProcess::errorOccurred, this, [this, process, base](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        Result r = base;
+        r.error = tr("adb could not start.", "apk.err.adb");
+        r.errorCode = QStringLiteral("adb");
+        process->deleteLater();
+        report(r);
+    });
+    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, process, base](int code, QProcess::ExitStatus status) {
+        const QString output = QString::fromUtf8(process->readAll());
+        Result r = base;
+        const bool success = status == QProcess::NormalExit && code == 0
+                             && output.contains(QLatin1String("Success"));
+        if (success) {
+            r.ok = true;
+        } else {
+            r.errorCode = failureCode(output);
+            r.error = describeFailure(r.errorCode, lastLine(output));
+        }
+        process->deleteLater();
+        report(r);
+    });
+    // -r: replace an installed copy, keeping its data. -t: allow test packages (debug builds).
+    process->start(adbPath, {QStringLiteral("-s"), serial, QStringLiteral("install"), QStringLiteral("-r"),
+                             QStringLiteral("-t"), file});
+    QTimer::singleShot(kInstallTimeoutMs, process, [this, process, base]() {
+        if (process->state() == QProcess::NotRunning)
+            return;
+        process->disconnect(this);
+        process->kill();
+        Result r = base;
+        r.errorCode = QStringLiteral("timeout");
+        r.error = describeFailure(r.errorCode, QString());
+        process->deleteLater();
+        report(r);
+    });
+}
+
+void ApkInstaller::installBundle(const QString &adbPath, const QString &serial, const QString &deviceName,
+                                 const QString &file)
+{
+    Result base;
+    base.file = baseName(file);
+    base.deviceName = deviceName;
+    const QString bundletool = findBundletool();
+    if (bundletool.isEmpty()) {
+        Result r = base;
+        r.errorCode = QStringLiteral("no_bundletool");
+        r.error = describeFailure(r.errorCode, QString());
+        report(r);
+        return;
+    }
+    // Step 1: one universal .apks set (works on any phone), in a folder that goes away afterwards.
+    auto tmp = std::make_shared<QTemporaryDir>();
+    if (!tmp->isValid()) {
+        Result r = base;
+        r.errorCode = QStringLiteral("bad_file");
+        r.error = describeFailure(r.errorCode, QString());
+        report(r);
+        return;
+    }
+    const QString apks = tmp->path() + QStringLiteral("/bundle.apks");
+    auto *build = new QProcess(this);
+    build->setProcessChannelMode(QProcess::MergedChannels);
+    QStringList buildArgs = {QStringLiteral("build-apks"), QStringLiteral("--bundle=") + file,
+                             QStringLiteral("--output=") + apks, QStringLiteral("--mode=universal"),
+                             QStringLiteral("--adb=") + adbPath, QStringLiteral("--overwrite")};
+    connect(build, &QProcess::errorOccurred, this, [this, build, base](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        Result r = base;
+        r.errorCode = QStringLiteral("no_bundletool");
+        r.error = describeFailure(r.errorCode, QString());
+        build->deleteLater();
+        report(r);
+    });
+    connect(build, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, build, base, apks, adbPath, serial, tmp, bundletool](int code, QProcess::ExitStatus status) {
+        const QString output = QString::fromUtf8(build->readAll());
+        build->deleteLater();
+        if (status != QProcess::NormalExit || code != 0 || !QFileInfo::exists(apks)) {
+            Result r = base;
+            r.error = describeFailure(QString(), lastLine(output));
+            report(r);
+            return;
+        }
+        // Step 2: install the set on that one phone.
+        auto *install = new QProcess(this);
+        install->setProcessChannelMode(QProcess::MergedChannels);
+        connect(install, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this, install, base, tmp](int installCode, QProcess::ExitStatus installStatus) {
+            const QString installOutput = QString::fromUtf8(install->readAll());
+            Result r = base;
+            if (installStatus == QProcess::NormalExit && installCode == 0) {
+                r.ok = true;
+            } else {
+                r.errorCode = failureCode(installOutput);
+                r.error = describeFailure(r.errorCode, lastLine(installOutput));
+            }
+            install->deleteLater();
+            Q_UNUSED(tmp)   // the temporary folder lives until here
+            report(r);
+        });
+        install->start(bundletool, {QStringLiteral("install-apks"), QStringLiteral("--apks=") + apks,
+                                    QStringLiteral("--device-id=") + serial, QStringLiteral("--adb=") + adbPath});
+    });
+    build->start(bundletool, buildArgs);
+    QTimer::singleShot(kBuildTimeoutMs, build, [build]() {
+        if (build->state() != QProcess::NotRunning)
+            build->kill();
+    });
+}

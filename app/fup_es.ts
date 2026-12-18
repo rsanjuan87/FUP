@@ -758,6 +758,46 @@ Use it only if you need a sharper picture in big windows.</source>
         <comment>settings.autostart.failed</comment>
         <translation>No se pudo cambiar la entrada de inicio de FUP. Comprueba que puedes escribir en tus elementos de inicio de sesión.</translation>
     </message>
+    <message>
+        <source>Install apps (.apk and .aab)</source>
+        <comment>settings.group.install</comment>
+        <translation>Instalar apps (.apk y .aab)</translation>
+    </message>
+    <message>
+        <source>Phone menu</source>
+        <comment>settings.install.mode</comment>
+        <translation>Menú de teléfonos</translation>
+    </message>
+    <message>
+        <source>List</source>
+        <comment>settings.install.mode.list</comment>
+        <translation>Lista</translation>
+    </message>
+    <message>
+        <source>Icons</source>
+        <comment>settings.install.mode.icons</comment>
+        <translation>Iconos</translation>
+    </message>
+    <message>
+        <source>With one phone connected</source>
+        <comment>settings.install.single</comment>
+        <translation>Con un solo teléfono conectado</translation>
+    </message>
+    <message>
+        <source>Install right away</source>
+        <comment>settings.install.single.install</comment>
+        <translation>Instalar al momento</translation>
+    </message>
+    <message>
+        <source>Ask first</source>
+        <comment>settings.install.single.ask</comment>
+        <translation>Preguntar antes</translation>
+    </message>
+    <message>
+        <source>With several phones, a menu asks which one to install on.</source>
+        <comment>settings.install.hint</comment>
+        <translation>Con varios teléfonos, un menú pregunta en cuál instalar.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>
@@ -2980,6 +3020,66 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <comment>notif.app.unknown</comment>
         <translation>una app del teléfono</translation>
     </message>
+    <message>
+        <source>Nothing to install: FUP installs .apk and .aab files.</source>
+        <comment>apk.msg.nothing</comment>
+        <translation>Nada que instalar: FUP instala archivos .apk y .aab.</translation>
+    </message>
+    <message>
+        <source>No phone is connected. Connect one with USB debugging on to install apps.</source>
+        <comment>apk.msg.no_device</comment>
+        <translation>No hay ningún teléfono conectado. Conecta uno con la depuración USB activada para instalar apps.</translation>
+    </message>
+    <message>
+        <source>%n file(s)</source>
+        <comment>apk.files</comment>
+        <translation>%n archivo(s)</translation>
+    </message>
+    <message>
+        <source>Install</source>
+        <comment>apk.ask.title</comment>
+        <translation>Instalar</translation>
+    </message>
+    <message>
+        <source>Install %1 on %2?</source>
+        <comment>apk.ask.text</comment>
+        <translation>¿Instalar %1 en %2?</translation>
+    </message>
+    <message>
+        <source>Install</source>
+        <comment>apk.ask.install</comment>
+        <translation>Instalar</translation>
+    </message>
+    <message>
+        <source>Wi-Fi</source>
+        <comment>apk.transport.wifi</comment>
+        <translation>Wi-Fi</translation>
+    </message>
+    <message>
+        <source>USB</source>
+        <comment>apk.transport.usb</comment>
+        <translation>USB</translation>
+    </message>
+    <message>
+        <source>Install %1 on...</source>
+        <comment>apk.pick.title</comment>
+        <translation>Instalar %1 en...</translation>
+    </message>
+    <message>
+        <source>Installing %1 on %2...</source>
+        <comment>apk.msg.installing</comment>
+        <translation>Instalando %1 en %2...</translation>
+    </message>
+    <message>
+        <source>%1 installed on %2.</source>
+        <comment>apk.msg.installed</comment>
+        <translation>%1 instalado en %2.</translation>
+    </message>
+    <message>
+        <source>Could not install %1 on %2.</source>
+        <comment>apk.msg.failed</comment>
+        <translation>No se pudo instalar %1 en %2.</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>
@@ -3832,6 +3932,79 @@ Solo toma un minuto.</translation>
         <source>My phone</source>
         <comment>notif.preview.device</comment>
         <translation>Mi teléfono</translation>
+    </message>
+</context>
+<context>
+    <name>ApkInstaller</name>
+    <message>
+        <source>The phone has this app signed with a different key. Uninstall it from the phone first.</source>
+        <comment>apk.err.incompatible</comment>
+        <translation>El teléfono tiene esta app firmada con otra clave. Desinstálala primero del teléfono.</translation>
+    </message>
+    <message>
+        <source>The phone already has a newer version of this app.</source>
+        <comment>apk.err.downgrade</comment>
+        <translation>El teléfono ya tiene una versión más nueva de esta app.</translation>
+    </message>
+    <message>
+        <source>The phone does not have enough free storage.</source>
+        <comment>apk.err.storage</comment>
+        <translation>El teléfono no tiene suficiente espacio libre.</translation>
+    </message>
+    <message>
+        <source>The phone refused the installation. On Xiaomi and some other phones, turn on "Install via USB" in the developer options.</source>
+        <comment>apk.err.restricted</comment>
+        <translation>El teléfono rechazó la instalación. En Xiaomi y otros teléfonos, activa «Instalar vía USB» en las opciones de desarrollador.</translation>
+    </message>
+    <message>
+        <source>This app needs a newer Android version than the phone has.</source>
+        <comment>apk.err.old_sdk</comment>
+        <translation>Esta app necesita una versión de Android más nueva que la del teléfono.</translation>
+    </message>
+    <message>
+        <source>This app is not built for the phone's processor.</source>
+        <comment>apk.err.abi</comment>
+        <translation>Esta app no está compilada para el procesador del teléfono.</translation>
+    </message>
+    <message>
+        <source>The app is already installed.</source>
+        <comment>apk.err.exists</comment>
+        <translation>La app ya está instalada.</translation>
+    </message>
+    <message>
+        <source>The file is not a valid Android package.</source>
+        <comment>apk.err.parse</comment>
+        <translation>El archivo no es un paquete de Android válido.</translation>
+    </message>
+    <message>
+        <source>Installing an .aab file needs bundletool and Java. Install bundletool (for example "brew install bundletool") and try again.</source>
+        <comment>apk.err.no_bundletool</comment>
+        <translation>Instalar un archivo .aab requiere bundletool y Java. Instala bundletool (por ejemplo «brew install bundletool») e inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>The file cannot be read.</source>
+        <comment>apk.err.bad_file</comment>
+        <translation>No se puede leer el archivo.</translation>
+    </message>
+    <message>
+        <source>The installation took too long and was stopped.</source>
+        <comment>apk.err.timeout</comment>
+        <translation>La instalación tardó demasiado y se detuvo.</translation>
+    </message>
+    <message>
+        <source>The installation failed.</source>
+        <comment>apk.err.generic</comment>
+        <translation>La instalación falló.</translation>
+    </message>
+    <message>
+        <source>The installation failed: %1</source>
+        <comment>apk.err.generic_detail</comment>
+        <translation>La instalación falló: %1</translation>
+    </message>
+    <message>
+        <source>adb could not start.</source>
+        <comment>apk.err.adb</comment>
+        <translation>No se pudo iniciar adb.</translation>
     </message>
 </context>
 </TS>

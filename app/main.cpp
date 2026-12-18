@@ -193,12 +193,14 @@ int main(int argc, char *argv[]) {
         if (argl.at(i).startsWith(Defs::UrlScheme + QStringLiteral("://"), Qt::CaseInsensitive))
             launchUrls.append(argl.at(i).toUtf8());
     }
+    const QStringList installFiles = Application::installPaths(argl.mid(1));
     if (app.isSecondary()) {
         // A second launch (autostart, direct exec, Linux/Windows launcher) never starts a second
         // instance: no ports, no tray icon, no config access. It asks the running one to show
         // its window, or hands it the fup:// URL, and exits.
-        const QByteArray message = launchUrls.isEmpty() ? Application::showMessage()
-                                                        : launchUrls.first();
+        const QByteArray message = !installFiles.isEmpty() ? Application::installMessage(installFiles)
+                                   : launchUrls.isEmpty() ? Application::showMessage()
+                                                          : launchUrls.first();
         // One message per launch: the receiving socket may merge back-to-back messages.
         const bool sent = app.sendMessage(message, 1000);
         if (!sent)
@@ -262,6 +264,7 @@ int main(int argc, char *argv[]) {
     QObject::connect(&app, SIGNAL(instanceStarted()), w, SLOT(showControlCenter()));
     QObject::connect(&app, &Application::launchRequested, w, &MainWindow::handleLaunchRequest);
     QObject::connect(&app, &Application::homeRequested, w, &MainWindow::openHome);
+    QObject::connect(&app, &Application::installRequested, w, &MainWindow::installFiles);
     QObject::connect(&app, &Application::notifierResponses, w, &MainWindow::drainNotifierInbox);
     QObject::connect(&app, &Application::showRequested, w, []() {
         if (w != nullptr)
@@ -275,7 +278,7 @@ int main(int argc, char *argv[]) {
     // Cold start shows the control center (device list) unless FUP was started in the background
     // or a fup:// launcher URL asked for an app / Home: those must never show the control center.
     QTimer coldShow;
-    if (!backgroundStart && launchUrls.isEmpty()) {
+    if (!backgroundStart && launchUrls.isEmpty() && installFiles.isEmpty()) {
         coldShow.setSingleShot(true);
         coldShow.setInterval(350);
         QObject::connect(&coldShow, &QTimer::timeout, w, []() {
@@ -288,6 +291,9 @@ int main(int argc, char *argv[]) {
                          [&coldShow]() { coldShow.stop(); });
         coldShow.start();
     }
+    // Cold start with .apk / .aab arguments: install once the phones had time to be listed.
+    if (!installFiles.isEmpty())
+        QTimer::singleShot(6000, w, [installFiles]() { if (w != nullptr) w->installFiles(installFiles); });
     // Cold start through a fup:// URL: the main window keeps the request until the device and
     // its launcher list are known (see MainWindow::handleLaunchRequest).
     for (const QByteArray &url : qAsConst(launchUrls))

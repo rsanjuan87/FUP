@@ -1,6 +1,7 @@
 #include "application.h"
 #include <QApplicationStateChangeEvent>
 #include <QDebug>
+#include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QUrlQuery>
 #include "Defs.h"
@@ -88,8 +89,40 @@ bool Application::handleLaunchUrl(const QUrl &url)
     return true;
 }
 
+QByteArray Application::installMessage(const QStringList &paths)
+{
+    return QByteArrayLiteral("install\n") + paths.join(QLatin1Char('\n')).toUtf8();
+}
+
+QStringList Application::installPaths(const QStringList &arguments)
+{
+    QStringList out;
+    for (const QString &argument : arguments) {
+        if (argument.startsWith(QLatin1Char('-')) || argument.contains(QStringLiteral("://")))
+            continue;
+        const QFileInfo info(argument);
+        const QString suffix = info.suffix().toLower();
+        if ((suffix == QLatin1String("apk") || suffix == QLatin1String("aab")) && info.isFile()) {
+            const QString absolute = info.absoluteFilePath();
+            if (!out.contains(absolute))
+                out << absolute;
+        }
+    }
+    return out;
+}
+
 bool Application::handleLaunchMessage(const QByteArray &message)
 {
+    // Install request: a list of paths, one per line. Only existing .apk / .aab files go on.
+    if (message.startsWith("install\n")) {
+        if (message.size() > 64 * 1024)
+            return false;
+        const QStringList paths = installPaths(QString::fromUtf8(message.mid(8)).split(QLatin1Char('\n'), Qt::SkipEmptyParts));
+        if (paths.isEmpty())
+            return false;
+        emit installRequested(paths.mid(0, 50));
+        return true;
+    }
     // A launch URL is short; anything bigger is not one.
     if (message.size() > 2048)
         return false;
@@ -107,7 +140,15 @@ bool Application::handleLaunchMessage(const QByteArray &message)
 bool Application::event(QEvent *event)
 {
     if (event->type() == QEvent::FileOpen) {
-        handleLaunchUrl(static_cast<QFileOpenEvent *>(event)->url());
+        auto *open = static_cast<QFileOpenEvent *>(event);
+        // A file (Finder "Open With", drop on the icon): .apk and .aab are installed, a URL is a launcher.
+        if (!open->file().isEmpty()) {
+            const QStringList paths = installPaths({open->file()});
+            if (!paths.isEmpty())
+                emit installRequested(paths);
+            return true;
+        }
+        handleLaunchUrl(open->url());
         return true;
     }
     if (event->type() == QEvent::Quit && quitGuard && !quitGuard()) {

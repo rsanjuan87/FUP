@@ -22,6 +22,7 @@
 #include "mac_effects.h"
 #include "mac_notifications.h"
 #include "WrapLayout.h"
+#include "apk_installer.h"
 #include "config.h"
 #include "devicesmanager.h"
 #include "server.h"
@@ -80,6 +81,10 @@ public slots:
     // fup://launch request from a native launcher: selects the device, looks the app up
     // in its launcher list and starts it. Unknown device or package is ignored (qWarning).
     void handleLaunchRequest(QString deviceId, QString pkgId);
+    /// Install .apk / .aab files on a connected phone: asks which one when several are connected
+    /// (menu or icons, see Settings > General), or installs / asks at once when there is only one.
+    /// Called from the right-click menu entries of the file manager and from the command line.
+    void installFiles(const QStringList &paths);
     /// A notification was clicked: opens the phone app that raised it (its window on the desktop);
     /// when that app has no launcher, the device in the control center.
     /// `key` (raw phone key of the notification) also fires what a tap on it opens on the phone,
@@ -404,6 +409,15 @@ private:
     bool quitting = false;
     bool firstShowHandled = false;
     bool toolsReady = true;
+    // Install queue: one file at a time, so the phone's package installer is never flooded.
+    struct InstallJob { QPointer<Device> device; QString file; };
+    ApkInstaller *apkInstaller = nullptr;
+    QList<InstallJob> installQueue;
+    bool installRunning = false;
+    QList<Device *> installTargets() const;
+    void enqueueInstall(Device *device, const QStringList &files);
+    void startNextInstall();
+    void onInstallFinished(const ApkInstaller::Result &result);
     bool toolsMismatch = false;
     bool appMenuOpen = false;
     bool appListRefreshPending = false;

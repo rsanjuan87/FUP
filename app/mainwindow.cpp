@@ -20,6 +20,7 @@
 #include "ui_mainwindow.h"
 #include "Defs.h"
 #include "configdialog.h"
+#include "device_picker.h"
 #include "call_permission_dialog.h"
 #include "popup_style.h"
 #include "application.h"
@@ -1232,6 +1233,128 @@ bool MainWindow::confirmQuit(){
     return false;
 }
 
+// Phones adb can reach right now (a phone known only over the network has no adb to install with).
+QList<Device *> MainWindow::installTargets() const
+{
+    QList<Device *> targets;
+    if (devicesManager == nullptr)
+        return targets;
+    for (Device *dev : devicesManager->allDevices()) {
+        if (dev != nullptr && dev->online() && dev->adbPresent() && !dev->isRemote())
+            targets.append(dev);
+    }
+    return targets;
+}
+
+void MainWindow::installFiles(const QStringList &paths)
+{
+    const QStringList files = ApkInstaller::filterInstallable(paths);
+    if (files.isEmpty()) {
+        showTrayInfo(tr("Nothing to install: FUP installs .apk and .aab files.", "apk.msg.nothing"), true);
+        return;
+    }
+    const QList<Device *> targets = installTargets();
+    if (targets.isEmpty()) {
+        showTrayInfo(tr("No phone is connected. Connect one with USB debugging on to install apps.", "apk.msg.no_device"), true);
+        return;
+    }
+    const QString what = files.size() == 1 ? QFileInfo(files.first()).fileName()
+                                           : tr("%n file(s)", "apk.files", files.size());
+    if (targets.size() == 1) {
+        Device *only = targets.first();
+        const QString name = deviceDisplayName(only->id());
+        if (config.uiSetting(QStringLiteral("install/singleDevice"), QStringLiteral("install")).toString()
+                == QLatin1String("ask")) {
+            auto *box = new QMessageBox(QMessageBox::Question, tr("Install", "apk.ask.title"),
+                                        tr("Install %1 on %2?", "apk.ask.text").arg(what, name),
+                                        QMessageBox::Yes | QMessageBox::Cancel, this);
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            box->setTextFormat(Qt::PlainText);
+            box->setDefaultButton(QMessageBox::Yes);
+            box->button(QMessageBox::Yes)->setText(tr("Install", "apk.ask.install"));
+            QPointer<Device> guard(only);
+            connect(box, &QDialog::finished, this, [this, guard, files](int result) {
+                if (result == QMessageBox::Yes && !guard.isNull())
+                    enqueueInstall(guard.data(), files);
+            });
+            box->open();
+            return;
+        }
+        enqueueInstall(only, files);
+        return;
+    }
+
+    QList<device_picker::Entry> entries;
+    const qreal dpr = devicePixelRatioF();
+    for (Device *dev : targets) {
+        device_picker::Entry entry;
+        entry.id = dev->id();
+        entry.name = deviceDisplayName(dev->id());
+        entry.detail = transportOf(dev->adbSerial()) == QLatin1String("tcp") ? tr("Wi-Fi", "apk.transport.wifi")
+                                                                      : tr("USB", "apk.transport.usb");
+        entry.icon = deviceIcon(dev->id(), 56, dpr);
+        entries.append(entry);
+    }
+    const device_picker::Mode mode = device_picker::modeFromSetting(
+        config.uiSetting(QStringLiteral("install/pickerMode"), QStringLiteral("list")).toString());
+    device_picker::show(this, tr("Install %1 on...", "apk.pick.title").arg(what), entries, mode, QCursor::pos(),
+                        [this, files](const QString &id) {
+        Device *dev = devicesManager != nullptr ? devicesManager->get(id) : nullptr;
+        if (dev != nullptr)
+            enqueueInstall(dev, files);
+    });
+}
+
+void MainWindow::enqueueInstall(Device *device, const QStringList &files)
+{
+    if (device == nullptr)
+        return;
+    if (apkInstaller == nullptr) {
+        apkInstaller = new ApkInstaller(this);
+        connect(apkInstaller, &ApkInstaller::started, this, [this](const QString &file, const QString &deviceName) {
+            showTrayInfo(tr("Installing %1 on %2...", "apk.msg.installing").arg(file, deviceName));
+        });
+        connect(apkInstaller, &ApkInstaller::finished, this, &MainWindow::onInstallFinished);
+    }
+    for (const QString &file : files)
+        installQueue.append({QPointer<Device>(device), file});
+    startNextInstall();
+}
+
+void MainWindow::startNextInstall()
+{
+    if (installRunning)
+        return;
+    while (!installQueue.isEmpty()) {
+        const InstallJob job = installQueue.takeFirst();
+        if (job.device.isNull() || !job.device->online())
+            continue;
+        installRunning = true;
+        apkInstaller->install(config.adbPath(), job.device->adbSerial(), deviceDisplayName(job.device->id()), job.file);
+        return;
+    }
+}
+
+void MainWindow::onInstallFinished(const ApkInstaller::Result &result)
+{
+    installRunning = false;
+    if (result.ok) {
+        showTrayInfo(tr("%1 installed on %2.", "apk.msg.installed").arg(result.file, result.deviceName));
+    } else {
+        showTrayInfo(tr("Could not install %1 on %2.", "apk.msg.failed").arg(result.file, result.deviceName), true);
+        auto *box = new QMessageBox(QMessageBox::Warning, tr("Install", "apk.ask.title"),
+                                    tr("Could not install %1 on %2.", "apk.msg.failed").arg(result.file, result.deviceName),
+                                    QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setTextFormat(Qt::PlainText);
+        box->setInformativeText(result.error);
+        if (!result.errorCode.isEmpty())
+            box->setDetailedText(result.errorCode);
+        box->open();
+    }
+    startNextInstall();
+}
+
 void MainWindow::handleLaunchRequest(QString deviceId, QString pkgId){
     if (!Device::isValidPackageId(pkgId)) {
         qWarning() << "ignoring fup:// launch with invalid package id" << pkgId;
@@ -1624,6 +1747,21 @@ void MainWindow::setupPopupUi()
             NotificationStack::snapshotSkins(snapshotDir);
             ConfigDialog::snapshotPages(snapshotDir);
             qApp->quit();
+        });
+    }
+    // Development aid: FUP_PICKER_PREVIEW=list|icons shows the phone picker with sample phones.
+    const QString pickerPreview = qEnvironmentVariable("FUP_PICKER_PREVIEW");
+    if (!pickerPreview.isEmpty()) {
+        QTimer::singleShot(3000, this, [this, pickerPreview]() {
+            QList<device_picker::Entry> entries;
+            const QStringList names = {QStringLiteral("Redmi Note 11 Pro 5G"), QStringLiteral("Pixel 8"),
+                                       QStringLiteral("Emulator 5554")};
+            const QStringList details = {QStringLiteral("USB"), QStringLiteral("Wi-Fi"), QStringLiteral("USB")};
+            QPixmap icon(QStringLiteral(":/phone"));
+            for (int i = 0; i < names.size(); ++i)
+                entries.append({QString::number(i), names.at(i), details.at(i), icon});
+            device_picker::show(this, tr("Install %1 on...", "apk.pick.title").arg(QStringLiteral("app-debug.apk")),
+                                entries, device_picker::modeFromSetting(pickerPreview), QPoint(500, 300), [](const QString &) {});
         });
     }
     // Development aid: FUP_SKIN_PREVIEW=<skin id> shows the sample popup of that skin at startup.
