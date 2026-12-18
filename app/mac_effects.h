@@ -127,8 +127,10 @@ void observeAccessibility(std::function<void()> changed);
 /// `side` is the badge width as a fraction of the folder icon; `centerY` is the badge centre as a
 /// fraction of the icon height measured from the bottom. `engraved` draws the badge as a recess in
 /// the folder face (shadow on the upper edge, light on the lower rim) instead of a flat overlay.
+/// `cutout` (same frame as `badge`, only its alpha matters) marks a part of the badge that is cut
+/// out of the engraving as a shallower opening of its own (the phone against the laptop).
 bool setFolderIcon(const QString &path, const QImage &badge, qreal side = 0.5, qreal centerY = 0.44,
-                   bool engraved = false);
+                   bool engraved = false, const QImage &cutout = QImage());
 
 /// Test/diagnostics helper: describes the native view tree of `window` (class names, frames,
 /// materials). Empty when unavailable.
@@ -161,7 +163,8 @@ inline QColor systemColor(const QString &) { return QColor(); }
 inline QColor accentColor() { return QColor(); }
 inline void hapticLevelChange() {}
 inline void observeAccessibility(std::function<void()>) {}
-inline bool setFolderIcon(const QString &, const QImage &, qreal = 0.5, qreal = 0.44, bool = false)
+inline bool setFolderIcon(const QString &, const QImage &, qreal = 0.5, qreal = 0.44, bool = false,
+                          const QImage & = QImage())
 {
     return false;
 }

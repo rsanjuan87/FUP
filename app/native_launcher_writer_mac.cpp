@@ -642,7 +642,8 @@ public:
         static bool rootDone = false;
         if (!rootDone && QFileInfo(root).isDir() && !QFileInfo(root).isSymLink()) {
             const QImage glyph(QStringLiteral(":/folder_glyph"));
-            if (!glyph.isNull() && mac_effects::setFolderIcon(root, glyph, 0.62, 0.42, true))
+            const QImage phone(QStringLiteral(":/folder_glyph_phone"));
+            if (!glyph.isNull() && mac_effects::setFolderIcon(root, glyph, 0.62, 0.42, true, phone))
                 rootDone = true;
             else
                 qWarning() << "could not set the icon of" << root;
