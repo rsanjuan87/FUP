@@ -6,20 +6,32 @@
 #include <QDialog>
 #include <functional>
 
-namespace Ui {
-class ConfigDialog;
-}
-
 class QCheckBox;
 class QComboBox;
+class QGroupBox;
+class QLabel;
+class QLineEdit;
+class QSpinBox;
+class QTabWidget;
+class QVBoxLayout;
+class QWidget;
 
+/// Global settings of FUP: what applies to every phone. A phone can override most of the window,
+/// video, notification and connection options in the control center ("Same as global settings").
+///
+/// Four pages, from what everybody touches to what almost nobody does:
+///   General        phones and tools (Wi-Fi link, update check)
+///   Notifications  popups, one-time codes, calls
+///   Windows        how phone apps open on the computer
+///   Advanced       paths of the tools FUP normally manages itself
+/// Nothing is stored until OK: Cancel throws every change away.
 class ConfigDialog : public QDialog
 {
     Q_OBJECT
 
 public:
     explicit ConfigDialog(QWidget *parent = nullptr);
-    ~ConfigDialog();
+    ~ConfigDialog() override;
 
     /// macOS notification permission, provided by the main window (the dialog does not own the
     /// notification center). Empty functions hide the section.
@@ -36,45 +48,65 @@ public:
     /// Shows a sample popup with the skin of a settings value; provided by the main window.
     static void setPreviewHook(std::function<void(const QString &)> hook);
 
+    /// Development aid: writes a PNG of every page into `dir` (FUP_SKIN_SNAPSHOT_DIR, see MainWindow).
+    static void snapshotPages(const QString &dir);
+
 public slots:
-    void accept();
-    void editAdbPath();
-    void editScrcpyPath();
-    void editScrcpyServerPath();
-    void toggleCustomAdbPath(bool v);
-    void toggleCustomScrcpyPath(bool v);
-    void toggleCustomScrcpyServerPath(bool v);
-    void setAdbPath(QString v);
-    void setScrcpyPath(QString v);
-    void setScrcpyServerPath(QString v);
-    void setCoherenceMode(bool v);
-
-private slots:
-    void on_customScreenSizeCheck_toggled(bool checked);
-
-    void on_widthEdit_valueChanged(int);
-
-    void on_heightEdit_valueChanged(int);
+    void accept() override;
 
 protected:
     void changeEvent(QEvent *event) override;
 
 private:
+    /// A tool path with its "use my own" switch. Stored with a leading "!" while the switch is off.
+    struct PathRow {
+        QGroupBox *box = nullptr;
+        QLineEdit *edit = nullptr;
+        QString original;      ///< Stored value when the dialog opened ("!" prefix = switch off).
+        QString defaultValue;  ///< Value that means "let FUP manage this tool".
+    };
+
+    QWidget *buildGeneralPage();
+    QWidget *buildNotificationsPage();
+    QWidget *buildWindowsPage();
+    QWidget *buildAdvancedPage();
+    PathRow buildPathRow(QWidget *parent, const QString &title, const QString &dialogTitle,
+                         const QString &value, const QString &defaultValue);
+    static QString storedPath(const PathRow &row);
+    /// Wraps the page content: group boxes at the top, a stretch below.
+    static QWidget *newPage(QVBoxLayout **layout);
+    static QLabel *hint(const QString &text, QWidget *parent);
+
     std::function<void()> refreshNotificationStatus;
-    Ui::ConfigDialog *ui;
-    Config* config;
-    QComboBox *styleCombo = nullptr;
-    QComboBox *cornerCombo = nullptr;
-    QComboBox *skinCombo = nullptr;
-    QCheckBox *soundCheck = nullptr;
-    QComboBox *motionCombo = nullptr;
-    QCheckBox *listenCheck = nullptr;
-    QCheckBox *otpCheck = nullptr;
-    QCheckBox *otpRulesCheck = nullptr;
+    Config *config = nullptr;
+    QTabWidget *tabs = nullptr;
+
+    // General
+    QCheckBox *autostartCheck = nullptr;
+    QCheckBox *hiddenCheck = nullptr;
+    bool autostartWas = false;
+    bool hiddenWas = false;
     QCheckBox *wifiLinkCheck = nullptr;
     QCheckBox *updatesCheck = nullptr;
-    void buildPopupSettings();
-    void buildToolsSettings();
+    // Notifications
+    QComboBox *styleCombo = nullptr;
+    QComboBox *skinCombo = nullptr;
+    QComboBox *cornerCombo = nullptr;
+    QComboBox *motionCombo = nullptr;
+    QCheckBox *soundCheck = nullptr;
+    QCheckBox *otpCheck = nullptr;
+    QCheckBox *otpRulesCheck = nullptr;
+    QCheckBox *listenCheck = nullptr;
+    // Windows
+    QCheckBox *coherenceCheck = nullptr;
+    QComboBox *renderCombo = nullptr;
+    QGroupBox *sizeBox = nullptr;
+    QSpinBox *widthEdit = nullptr;
+    QSpinBox *heightEdit = nullptr;
+    // Advanced
+    PathRow adbRow;
+    PathRow scrcpyRow;
+    PathRow serverRow;
 };
 
 #endif // CONFIGDIALOG_H

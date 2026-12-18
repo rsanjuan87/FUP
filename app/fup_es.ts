@@ -568,6 +568,196 @@ Use it only if you need a sharper picture in big windows.</source>
         <comment>ui.notifications.no_sound</comment>
         <translation>Permitidas, el sonido está desactivado en los ajustes de macOS.</translation>
     </message>
+    <message>
+        <source>Settings</source>
+        <comment>settings.title</comment>
+        <translation>Ajustes</translation>
+    </message>
+    <message>
+        <source>General</source>
+        <comment>settings.tab.general</comment>
+        <translation>General</translation>
+    </message>
+    <message>
+        <source>Notifications</source>
+        <comment>settings.tab.notifications</comment>
+        <translation>Notificaciones</translation>
+    </message>
+    <message>
+        <source>Windows</source>
+        <comment>settings.tab.windows</comment>
+        <translation>Ventanas</translation>
+    </message>
+    <message>
+        <source>Advanced</source>
+        <comment>settings.tab.advanced</comment>
+        <translation>Avanzado</translation>
+    </message>
+    <message>
+        <source>Startup</source>
+        <comment>settings.group.startup</comment>
+        <translation>Inicio</translation>
+    </message>
+    <message>
+        <source>Start FUP when I sign in to the computer</source>
+        <comment>settings.autostart</comment>
+        <translation>Iniciar FUP al iniciar sesión en el equipo</translation>
+    </message>
+    <message>
+        <source>Start hidden in the system tray</source>
+        <comment>settings.autostart.hidden</comment>
+        <translation>Iniciar oculto en la bandeja del sistema</translation>
+    </message>
+    <message>
+        <source>FUP starts without opening its window. Open it from the tray icon (the menu bar on macOS). Needs a system tray.</source>
+        <comment>settings.autostart.hidden.tip</comment>
+        <translation>FUP arranca sin abrir su ventana. Ábrelo desde el icono de la bandeja (la barra de menús en macOS). Requiere una bandeja del sistema.</translation>
+    </message>
+    <message>
+        <source>Phones</source>
+        <comment>settings.group.phones</comment>
+        <translation>Teléfonos</translation>
+    </message>
+    <message>
+        <source>Keep phones connected over Wi-Fi after USB or adb disconnects</source>
+        <comment>wifi.autolink</comment>
+        <translation>Mantener los teléfonos conectados por Wi-Fi cuando se desconecte el USB o adb</translation>
+    </message>
+    <message>
+        <source>When a phone connects over adb, FUP turns on the Wi-Fi link (this computer must be on the same network) and reconnects over Wi-Fi when adb is gone.</source>
+        <comment>wifi.autolink.tip</comment>
+        <translation>Cuando un teléfono se conecta por adb, FUP activa el enlace Wi-Fi (este equipo debe estar en la misma red) y se reconecta por Wi-Fi cuando adb ya no está.</translation>
+    </message>
+    <message>
+        <source>Tools</source>
+        <comment>settings.group.tools</comment>
+        <translation>Herramientas</translation>
+    </message>
+    <message>
+        <source>adb and scrcpy are downloaded and updated by FUP.</source>
+        <comment>settings.tools.hint</comment>
+        <translation>FUP descarga y actualiza adb y scrcpy.</translation>
+    </message>
+    <message>
+        <source>Each phone can override most of these settings in the control center.</source>
+        <comment>settings.hint.per_device</comment>
+        <translation>Cada teléfono puede cambiar la mayoría de estos ajustes en el centro de control.</translation>
+    </message>
+    <message>
+        <source>Notifications</source>
+        <comment>settings.group.notifications</comment>
+        <translation>Notificaciones</translation>
+    </message>
+    <message>
+        <source>Popup cards</source>
+        <comment>settings.group.popups</comment>
+        <translation>Tarjetas emergentes</translation>
+    </message>
+    <message>
+        <source>Appearance, position and motion apply to the popup style.</source>
+        <comment>settings.popups.hint</comment>
+        <translation>El aspecto, la posición y el movimiento valen para el estilo emergente.</translation>
+    </message>
+    <message>
+        <source>One-time codes</source>
+        <comment>settings.group.codes</comment>
+        <translation>Códigos de un solo uso</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <comment>settings.group.calls</comment>
+        <translation>Llamadas</translation>
+    </message>
+    <message>
+        <source>Phone apps</source>
+        <comment>settings.group.windows</comment>
+        <translation>Apps del teléfono</translation>
+    </message>
+    <message>
+        <source>Coherence mode</source>
+        <comment>settings.coherence</comment>
+        <translation>Modo coherencia</translation>
+    </message>
+    <message>
+        <source>Each phone app opens in its own window, on its own virtual display, instead of on the mirrored phone screen.</source>
+        <comment>settings.coherence.tip</comment>
+        <translation>Cada app del teléfono se abre en su propia ventana, en su propia pantalla virtual, en lugar de en la pantalla reflejada del teléfono.</translation>
+    </message>
+    <message>
+        <source>Custom default window size</source>
+        <comment>settings.size</comment>
+        <translation>Tamaño de ventana predeterminado personalizado</translation>
+    </message>
+    <message>
+        <source> px</source>
+        <comment>settings.size.px</comment>
+        <translation> px</translation>
+    </message>
+    <message>
+        <source>Width</source>
+        <comment>settings.size.width</comment>
+        <translation>Ancho</translation>
+    </message>
+    <message>
+        <source>Height</source>
+        <comment>settings.size.height</comment>
+        <translation>Alto</translation>
+    </message>
+    <message>
+        <source>Each phone can override these in the control center.</source>
+        <comment>settings.hint.per_device_short</comment>
+        <translation>Cada teléfono puede cambiarlos en el centro de control.</translation>
+    </message>
+    <message>
+        <source>...</source>
+        <comment>settings.browse</comment>
+        <translation>...</translation>
+    </message>
+    <message>
+        <source>Choose a file</source>
+        <comment>settings.browse.tip</comment>
+        <translation>Elegir un archivo</translation>
+    </message>
+    <message>
+        <source>FUP manages adb and scrcpy by itself. Turn a path on only to use your own copy.</source>
+        <comment>settings.advanced.hint</comment>
+        <translation>FUP gestiona adb y scrcpy por sí mismo. Activa una ruta solo para usar tu propia copia.</translation>
+    </message>
+    <message>
+        <source>Custom adb path</source>
+        <comment>settings.path.adb</comment>
+        <translation>Ruta personalizada de adb</translation>
+    </message>
+    <message>
+        <source>Select adb executable</source>
+        <comment>settings.path.adb.pick</comment>
+        <translation>Seleccionar el ejecutable de adb</translation>
+    </message>
+    <message>
+        <source>Custom scrcpy path</source>
+        <comment>settings.path.scrcpy</comment>
+        <translation>Ruta personalizada de scrcpy</translation>
+    </message>
+    <message>
+        <source>Select scrcpy executable</source>
+        <comment>settings.path.scrcpy.pick</comment>
+        <translation>Seleccionar el ejecutable de scrcpy</translation>
+    </message>
+    <message>
+        <source>Custom scrcpy-server path</source>
+        <comment>settings.path.server</comment>
+        <translation>Ruta personalizada de scrcpy-server</translation>
+    </message>
+    <message>
+        <source>Select scrcpy-server executable</source>
+        <comment>settings.path.server.pick</comment>
+        <translation>Seleccionar el ejecutable de scrcpy-server</translation>
+    </message>
+    <message>
+        <source>Could not change the start-up entry of FUP. Check that you can write to your login items.</source>
+        <comment>settings.autostart.failed</comment>
+        <translation>No se pudo cambiar la entrada de inicio de FUP. Comprueba que puedes escribir en tus elementos de inicio de sesión.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>

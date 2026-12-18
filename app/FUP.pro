@@ -145,7 +145,6 @@ HEADERS += \
     ws_command_server.h
 
 FORMS += \
-    configdialog.ui \
     mainwindow.ui
 
 TRANSLATIONS += \
