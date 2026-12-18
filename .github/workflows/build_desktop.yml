@@ -117,7 +117,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qtbase5-dev qt5-qmake libqt5svg5-dev libqt5websockets5-dev \
-            qtbase5-private-dev libgl1-mesa-dev libxkbcommon-dev imagemagick curl file
+            qttools5-dev-tools qtbase5-private-dev libgl1-mesa-dev libxkbcommon-dev imagemagick curl file
 
       - name: Download the companion APK
         uses: actions/download-artifact@v8
