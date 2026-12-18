@@ -104,6 +104,7 @@ object Handshake {
             PairState.PAIRED -> {
                 // attempt is not reset here: only a hello_ack on the socket does that.
                 CommandSocket.start(context, reply.wsPort)
+                CompanionUpdater.onOffer(context, reply.update)
                 MsgHelper.resendLaunchersIfDue(context)
                 FeedBack.io.execute {
                     MsgHelper.syncLaunchers(context)
@@ -147,6 +148,8 @@ object Handshake {
         return JSONObject()
             .put("contract", Defs.CONTRACT_VERSION)
             .put("appVersion", version)
+            .put("wifiId", Transport.wifiDeviceId(context))
+            .put("versionCode", CompanionUpdater.installedVersionCode(context))
             .put("sdk", Build.VERSION.SDK_INT)
             .put("capabilities", capabilities)
             .toString()

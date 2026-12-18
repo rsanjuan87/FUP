@@ -2,10 +2,12 @@
 
 #include "devicesmanager.h"
 
+#include "companion_apk.h"
 #include "pairing_auth.h"
 #include "wifi_pairing.h"
 #include <QHostInfo>
 
+#include <QFile>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -409,6 +411,12 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
     bool authenticated = false;
     if (!authorize(socket, dev, headers, &authenticated, remotePeer))
         return;
+    if (remotePeer && authenticated) {
+        bool isV4 = false;
+        const quint32 v4 = socket->peerAddress().toIPv4Address(&isV4);
+        if (isV4)
+            dev->setPeerAddress(QHostAddress(v4).toString());
+    }
 
     switch (endpoint) {
     case EndPoints::hello: {
@@ -418,6 +426,9 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
             return;
         }
         const QJsonObject hello = document.object();
+        // A Wi-Fi-only entry of this same phone (paired before it was connected with adb) is merged.
+        if (authenticated && !Defs::isValidRemoteId(dev->id()))
+            devManager->mergeRemote(hello.value("wifiId").toString().left(40), dev);
         dev->setPhoneHello(hello.value("contract").toInt(2),
                            hello.value("appVersion").toString().left(64),
                            hello.value("sdk").toInt(0),
@@ -429,7 +440,27 @@ void HttpServer::handlePost(QTcpSocket *socket, const QString &path, const QMap<
         // in "no command channel" mode.
         if (devManager->wsPort() != 0)
             reply.insert("wsPort", static_cast<int>(devManager->wsPort()));
+        // A paired phone with an older companion is offered the cached APK; over Wi-Fi it
+        // downloads it with POST /companion/apk and opens Android's installer.
+        if (authenticated) {
+            const QJsonObject offer = CompanionApk::updateOffer(
+                hello.value("versionCode").toInt(0), hello.value("sdk").toInt(0));
+            if (!offer.isEmpty())
+                reply.insert("update", offer);
+        }
         sendJson(socket, "200 OK", QJsonDocument(reply).toJson(QJsonDocument::Compact));
+        return;
+    }
+    case EndPoints::companionApk: {
+        const CompanionApk::Info &package = CompanionApk::current();
+        QFile file(package.path);
+        if (!authenticated || !package.valid || !file.open(QIODevice::ReadOnly)) {
+            sendResponse(socket, "404 Not Found", "No update available");
+            return;
+        }
+        qInfo() << "serving the companion APK to" << deviceId;
+        sendBinary(socket, file.readAll(), "application/vnd.android.package-archive",
+                   "X-FUP-Sha256: " + package.sha256.toLatin1() + "\r\n");
         return;
     }
     case EndPoints::launchers: {
@@ -551,9 +582,11 @@ void HttpServer::handleWifiPair(QTcpSocket *socket, const QString &body)
         sendJson(socket, "401 Unauthorized", "{\"error\":\"bad_code\"}");
         return;
     }
+    QString pairedId;
     const QString token = devManager->pairRemote(request.value("deviceId").toString(),
                                                  request.value("name").toString(),
-                                                 request.value("maker").toString());
+                                                 request.value("maker").toString(),
+                                                 request.value("knownId").toString().left(80), &pairedId);
     if (token.isEmpty()) {
         sendResponse(socket, "400 Bad Request", "Invalid device id");
         return;
@@ -561,6 +594,8 @@ void HttpServer::handleWifiPair(QTcpSocket *socket, const QString &body)
     QJsonObject reply;
     reply.insert("contract", 2);
     reply.insert("token", token);
+    // The id the phone uses from now on: its own adb id when it is already a device here.
+    reply.insert("deviceId", pairedId);
     reply.insert("wsPort", static_cast<int>(devManager->wsPort()));
     reply.insert("name", WifiPairing::hostName().left(64));
     sendJson(socket, "200 OK", QJsonDocument(reply).toJson(QJsonDocument::Compact));
@@ -621,6 +656,30 @@ void HttpServer::sendJson(QTcpSocket *socket, const QString &status, const QByte
 {
     sendResponseWithHeaders(socket, status, QString::fromUtf8(json), additionalHeaders,
                             "application/json");
+}
+
+void HttpServer::sendBinary(QTcpSocket *socket, const QByteArray &data, const QByteArray &contentType,
+                            const QByteArray &additionalHeaders)
+{
+    auto stateIt = clientStates.find(socket);
+    if (stateIt == clientStates.end() || stateIt->responded)
+        return;
+    stateIt->responded = true;
+    if (stateIt->timeoutTimer != nullptr)
+        stateIt->timeoutTimer->stop();
+
+    QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: " + contentType + "\r\n";
+    response += "X-FUP-Contract: 2\r\n" + additionalHeaders;
+    response += "Content-Length: " + QByteArray::number(data.size()) + "\r\n";
+    response += "Connection: close\r\n\r\n";
+    socket->write(response);
+    socket->write(data);
+    socket->disconnectFromHost();
+    // A large body over Wi-Fi needs far longer than an error message to drain.
+    QTimer::singleShot(120000, socket, [socket]() {
+        if (socket->state() != QAbstractSocket::UnconnectedState)
+            socket->abort();
+    });
 }
 
 void HttpServer::sendResponse(QTcpSocket *socket, const QString &status, const QString &body)
@@ -697,6 +756,8 @@ EndPoints HttpServer::parseEndPoint(const QString &pathString)
         return EndPoints::notification;
     if (pathString == "/hello")
         return EndPoints::hello;
+    if (pathString == "/companion/apk")
+        return EndPoints::companionApk;
     if (pathString == "/wifi/pair")
         return EndPoints::wifiPair;
     return EndPoints::unknown;

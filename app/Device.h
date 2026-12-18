@@ -41,7 +41,7 @@ public:
     QString screenDpi(QString screenId = "0");
     QSet<LauncherInfo*> launchers();
 
-    QString id();
+    QString id() const;
     /// True for a phone paired over Wi-Fi (id "wifi-..."): no adb, no scrcpy, only HTTP and WebSocket.
     bool isRemote() const { return _line.startsWith(QLatin1String("wifi-")) || !_adbPresent; }
     /// A phone first connected over adb that the Wi-Fi link keeps alive: adb may be gone while it stays
@@ -149,6 +149,18 @@ public:
     /// Stores what the phone reported in POST /hello.
     void setPhoneHello(int contract, const QString &appVersion, int sdk, const QJsonObject &capabilities);
     int phoneContract() const { return _phoneContract; }
+    int phoneSdk() const { return _phoneSdk; }
+    /// IPv4 address the phone last reached the desktop from over the network (empty over adb).
+    /// The adb serial commands are sent to: the USB serial, or `ip:port` / the mDNS name when the
+    /// phone is only reachable over adb Wi-Fi. `id()` stays the one logical id of the phone.
+    QString adbSerial() const;
+    void setAdbSerial(const QString &serial);
+    /// Other adb listings of this phone (best first); used to fail over when the current one drops.
+    void setAlternateSerials(const QStringList &serials) { _alternateSerials = serials; }
+    /// Moves a running phone to another adb transport (cable unplugged, wireless connected...).
+    void switchTransport(const QString &serial);
+    QString peerAddress() const { return _peerAddress; }
+    void setPeerAddress(const QString &address) { _peerAddress = address; }
     QJsonObject phoneCapabilities() const { return _phoneCapabilities; }
 
     // ---- Contract v2: command channel (WebSocket) ----
@@ -204,6 +216,7 @@ public:
 public slots:
 
     void connectDevice();
+    void openWifiAdbPort();
     void resumeHelper();
     void disconnectDevice();
     void requestAction(QString action, std::function<void(QProcess*)> onAdbFinished = nullptr);
@@ -258,6 +271,10 @@ private:
     qint64 lastWakeMs = -1000000;
     qint64 lastLegacyLogMs = -1000000;
     int _phoneContract = 1;
+    int _phoneSdk = 0;
+    QString _peerAddress;
+    QString _adbSerial;
+    QStringList _alternateSerials;
     QJsonObject _phoneCapabilities;
     WsCommandServer *commandServer = nullptr;
     bool _commandChannelUp = false;

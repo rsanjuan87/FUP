@@ -98,7 +98,12 @@ internal fun parsePaired(body: String?): Boolean? = try {
 }
 
 /** Answer to POST /hello: HTTP status, the WebSocket port and whether the desktop knows this phone (null = unknown). */
-data class HelloReply(val code: Int, val wsPort: Int, val paired: Boolean? = null)
+data class HelloReply(
+    val code: Int,
+    val wsPort: Int,
+    val paired: Boolean? = null,
+    val update: UpdateOffer? = null
+)
 
 object RetrofitClient {
     private const val BASE_URL = "http://localhost:44333/"
@@ -176,9 +181,20 @@ class FeedBack {
     fun postHelloBlocking(body: String): HelloReply? = try {
         val response = retro.apiService.postHello(deviceId ?: "", body).execute()
         val body = if (response.isSuccessful) response.body() else null
-        HelloReply(response.code(), if (body != null) parseWsPort(body) else Defs.DEFAULT_WS_PORT, parsePaired(body))
+        HelloReply(
+            response.code(),
+            if (body != null) parseWsPort(body) else Defs.DEFAULT_WS_PORT,
+            parsePaired(body),
+            parseUpdate(body)
+        )
     } catch (e: Exception) {
         Log.w("feedback", "hello failed: ${e.message}")
+        null
+    }
+
+    private fun parseUpdate(body: String?): UpdateOffer? = try {
+        UpdateOffer.parse(JSONObject(body.orEmpty()).optJSONObject("update"))
+    } catch (e: Exception) {
         null
     }
 

@@ -215,6 +215,7 @@ class MainActivity : ComponentActivity(), UpdaterInterface {
         FeedBack.i.postNotifStatus(JSONObject().put("notifStatus", notifEnabled.toString()).toString())
         CallMonitor.refresh(this)
         Handshake.request(this)
+        CompanionUpdater.launchIfPending(this)
         refresh()
     }
 

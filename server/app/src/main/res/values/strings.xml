@@ -28,7 +28,7 @@
     <string name="onboarding_page_count">Step %1$d of %2$d</string>
     <string name="onboarding_steps_status">%1$d of %2$d ready</string>
     <string name="onboarding_back">Back</string>
-    <string name="onboarding_skip">Skip for now</string>
+    <string name="onboarding_skip">Skip</string>
     <string name="onboarding_continue">Continue</string>
     <string name="onboarding_finish">Open FUP</string>
     <string name="onboarding_feature_notifications">Mirror notifications and replies</string>
@@ -141,4 +141,6 @@
     <string name="cd_step_done">Done</string>
     <string name="cd_step_pending">Pending</string>
     <string name="cd_open_external">Opens system settings</string>
+    <string name="update_allow_installs">Allow FUP to install updates, then come back.</string>
+    <string name="update_no_installer">This phone has no app installer available.</string>
 </resources>

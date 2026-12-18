@@ -1,5 +1,7 @@
 # Android companion app updates on device connection
 
+> **Decision 2026-12-18:** updates happen only over adb, silently, when the phone is connected. The Wi-Fi flow below (authenticated download, notification, package installer, `REQUEST_INSTALL_PACKAGES`) was built, verified and then removed at the user's request. Phones paired only over Wi-Fi are not updated until they connect with adb.
+
 ## Goal
 
 Keep the FUP Android companion app on connected phones at the newest compatible version, whether the phone connects by USB/ADB or through FUP's Wi-Fi pairing. Use the APK shipped with desktop downloads as the authoritative update source, with a private local cache on the desktop.

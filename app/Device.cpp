@@ -1,4 +1,5 @@
 #include "Defs.h"
+#include "companion_apk.h"
 #include "Device.h"
 #include "wifi_pairing.h"
 #include "popup_style.h"
@@ -153,6 +154,13 @@ void Device::init(){
     connect(&logcat, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this]{
         if (disconnecting)
             return;
+        // The transport in use dropped but the phone is still listed another way (cable <-> adb
+        // over Wi-Fi): continue there at once instead of waiting for the next poll.
+        if (!_alternateSerials.isEmpty()) {
+            const QString next = _alternateSerials.first();
+            QTimer::singleShot(0, this, [this, next]() { switchTransport(next); });
+            return;
+        }
         // adb is gone but the Wi-Fi link keeps the phone: it stays listed and reachable.
         if (_wifiLinked && config != nullptr && config->wifiAutoLink()) {
             setAdbPresent(false);
@@ -195,8 +203,37 @@ Device::~Device(){
     }
 }
 
-QString Device::id(){
+QString Device::id() const {
     return _line.split(" ").first();
+}
+
+QString Device::adbSerial() const
+{
+    return _adbSerial.isEmpty() ? id() : _adbSerial;
+}
+
+void Device::setAdbSerial(const QString &serial)
+{
+    _adbSerial = serial == id() ? QString() : serial;
+}
+
+void Device::switchTransport(const QString &serial)
+{
+    if (serial == adbSerial())
+        return;
+    setAdbSerial(serial);
+    if (nulled())
+        return;
+    // The old transport (cable, or a wireless connection) is gone or less preferred: logcat,
+    // reverse rules and the pairing broadcast must go over the new one.
+    if (logcat.state() != QProcess::NotRunning) {
+        disconnecting = true;
+        logcat.kill();
+        logcat.waitForFinished(1000);
+        disconnecting = false;
+    }
+    qInfo() << "device" << id() << "now uses adb transport" << serial;
+    connectDevice();
 }
 
 QString Device::status(){
@@ -241,7 +278,7 @@ QString Device::screenSize(QString screenId){
     if (nulled() || !digits.match(screenId).hasMatch())
         return QString();
     const BlockingResult r = runBlocking(config->adbPath(), QStringList()
-                                         << "-s" << id() << "shell" << "wm" << "size" << "-d" << screenId);
+                                         << "-s" << adbSerial() << "shell" << "wm" << "size" << "-d" << screenId);
     if (!r.ok)
         return QString();
     // The value ends up in a scrcpy argument: only "<width>x<height>" is accepted.
@@ -259,7 +296,7 @@ QString Device::screenDpi(QString screenId){
     if (nulled() || !digits.match(screenId).hasMatch())
         return QString();
     const BlockingResult r = runBlocking(config->adbPath(), QStringList()
-                                         << "-s" << id() << "shell" << "wm" << "density" << "-d" << screenId);
+                                         << "-s" << adbSerial() << "shell" << "wm" << "density" << "-d" << screenId);
     if (!r.ok)
         return QString();
     const QString dpi = parseDensity(r.output);
@@ -271,7 +308,7 @@ QString Device::screenDpi(QString screenId){
 void Device::loadDpiAsync(){
     if (nulled())
         return;
-    startAdb(QStringList() << "-s" << id() << "shell" << "wm" << "density" << "-d" << "0",
+    startAdb(QStringList() << "-s" << adbSerial() << "shell" << "wm" << "density" << "-d" << "0",
              [this](QProcess *p){
         const QString dpi = parseDensity(QString::fromUtf8(p->readAll()).remove("\r"));
         if (!dpi.isEmpty())
@@ -286,45 +323,50 @@ QSet<LauncherInfo *> Device::launchers()
     return QSet<LauncherInfo*>();
 }
 
-/// Finds the Android companion APK shipped next to the desktop app (or set in FUP_APK).
-static QString companionApkPath()
+/// versionCode of the companion installed on the phone; 0 when it is not installed.
+static int installedCompanionVersionCode(const QString &adb, const QString &serial, bool *queried)
 {
-    const QString dir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {
-        qEnvironmentVariable("FUP_APK"),
-        dir + "/../Resources/fup.apk",
-        dir + "/fup.apk",
-        dir + "/../share/fup/fup.apk",
-    };
-    for (const QString &c : candidates)
-        if (!c.isEmpty() && QFileInfo::exists(c))
-            return QFileInfo(c).absoluteFilePath();
-    return QString();
+    const BlockingResult info = runBlocking(adb, QStringList()
+        << "-s" << serial << "shell" << "dumpsys" << "package" << Defs::KEY_PACKAGE_ID);
+    *queried = info.ok && info.exitCode == 0;
+    static const QRegularExpression pattern(QStringLiteral("versionCode=(\\d+)"));
+    const QRegularExpressionMatch match = pattern.match(info.output);
+    return match.hasMatch() ? match.captured(1).toInt() : 0;
 }
 
-/// Installs the companion app when the phone does not have it. Tried once per run and device.
+/// Installs the companion app when the phone does not have it, and updates it when the shipped
+/// APK has a higher versionCode (never downgrades, never uninstalls). Tried once per run and
+/// device.
 static void ensureCompanionInstalled(const QString &adb, const QString &serial)
 {
     static QSet<QString> tried;
     if (tried.contains(serial))
         return;
-    const BlockingResult has = runBlocking(adb, QStringList()
-        << "-s" << serial << "shell" << "pm" << "list" << "packages" << Defs::KEY_PACKAGE_ID);
-    if (!has.ok || has.exitCode != 0 || has.output.contains(Defs::KEY_PACKAGE_ID))
+    bool queried = false;
+    const int installed = installedCompanionVersionCode(adb, serial, &queried);
+    if (!queried)
         return;
-    tried.insert(serial);
-    const QString apk = companionApkPath();
-    if (apk.isEmpty()) {
-        qWarning() << "companion app missing on" << serial << "and no fup.apk was found";
+    const CompanionApk::Info &package = CompanionApk::current();
+    const int shipped = package.valid ? package.versionCode : 0;
+    if (installed > 0 && (shipped == 0 || shipped <= installed))
+        return;
+    if (!package.valid) {
+        tried.insert(serial);
+        qWarning() << "companion app missing or outdated on" << serial << "and no valid fup.apk:"
+                   << package.problem;
         return;
     }
+    const QString apk = package.path;
     const BlockingResult r = runBlocking(adb, QStringList()
         << "-s" << serial << "install" << "-r" << apk, 120000);
     if (r.ok && r.output.contains("Success"))
-        qInfo() << "companion app installed on" << serial;
-    else
+        qInfo() << "companion app" << (installed > 0 ? "updated" : "installed") << "on" << serial
+                << "from versionCode" << installed << "to" << shipped;
+    else {
+        tried.insert(serial); // a failed install is not retried until the next run
         qWarning() << "companion install failed on" << serial << r.output.trimmed()
                    << "(Xiaomi: enable 'Install via USB' in developer options)";
+    }
 }
 
 void Device::connectDevice(){
@@ -336,7 +378,7 @@ void Device::connectDevice(){
         return;
     }
     disconnecting = false;
-    ensureCompanionInstalled(config->adbPath(), id());
+    ensureCompanionInstalled(config->adbPath(), adbSerial());
     _screenDpi.clear();
     loadDpiAsync();
 
@@ -344,7 +386,7 @@ void Device::connectDevice(){
     // HTTP port, and the WebSocket command channel (contract v2) next to it.
     for (const int port : {Defs::serverPort, Defs::wsPort}) {
         params.clear();
-        params << "-s" << id() << "reverse"
+        params << "-s" << adbSerial() << "reverse"
                << ("tcp:"+QString::number(port))
                << ("tcp:"+QString::number(port));
         runBlocking(config->adbPath(), params);
@@ -352,13 +394,13 @@ void Device::connectDevice(){
 
     //get remote date to connect logcat from that moment
     const BlockingResult dateResult = runBlocking(config->adbPath(), QStringList()
-        << "-s" << id() << "shell" << "date" << "+'%m-%d %H:%M:%S.000'");
+        << "-s" << adbSerial() << "shell" << "date" << "+'%m-%d %H:%M:%S.000'");
     const QString time = dateResult.output.trimmed();
     static const QRegularExpression timePattern(QRegularExpression::anchoredPattern(
         QStringLiteral("\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}")));
 
     params.clear();
-    params << "-s" << id() << "logcat" << "-s" << Defs::KEY_PACKAGE_ID << "-T"
+    params << "-s" << adbSerial() << "logcat" << "-s" << Defs::KEY_PACKAGE_ID << "-T"
            << (timePattern.match(time).hasMatch() ? time : QStringLiteral("1"));
     logcat.start(config->adbPath(), params);
 
@@ -373,8 +415,10 @@ void Device::connectDevice(){
             cmds << "pm grant " + pkg + " android.permission." + perm;
         cmds << "cmd notification allow_listener " + pkg + "/" + pkg + ".NotificationService";
         cmds << "cmd deviceidle whitelist +" + pkg;
+        // Lets the companion open Android's package installer for updates delivered over Wi-Fi.
+        cmds << "appops set " + pkg + " REQUEST_INSTALL_PACKAGES allow";
         runBlocking(config->adbPath(), QStringList()
-                    << "-s" << id() << "shell" << cmds.join("; "));
+                    << "-s" << adbSerial() << "shell" << cmds.join("; "));
     }
 
     refreshIdentity();
@@ -386,6 +430,18 @@ void Device::connectDevice(){
     requestAction(Defs::KEY_GET_LAUNCHERS);
     // "monkey" would switch the phone to automatic rotation: start the activity directly.
     runInAdb("am start -n "+Defs::KEY_PACKAGE_ID+"/.MainActivity");
+    openWifiAdbPort();
+}
+
+/// Switches the phone's adb to TCP port 5555 (once per run and USB phone), so a later
+/// `adb connect <phone>:5555` works without the cable or Wireless debugging pairing.
+void Device::openWifiAdbPort()
+{
+    static QSet<QString> done;
+    if (nulled() || adbSerial().contains(QLatin1Char(':')) || done.contains(id()) || !config->wifiAutoLink())
+        return;
+    done.insert(id());
+    startAdb(QStringList() << "-s" << adbSerial() << "tcpip" << "5555", [](QProcess *) {});
 }
 
 void Device::resumeHelper()
@@ -393,13 +449,13 @@ void Device::resumeHelper()
     if (nulled() || isRemote())
         return;
 
-    ensureCompanionInstalled(config->adbPath(), id());
+    ensureCompanionInstalled(config->adbPath(), adbSerial());
 
     // Recreate both adb reverse tunnels on every desktop open. This also repairs sessions
     // lost after adb reconnect or phone unlock while FUP stayed running.
     for (const int port : {Defs::serverPort, Defs::wsPort}) {
         runBlocking(config->adbPath(), QStringList()
-            << "-s" << id() << "reverse"
+            << "-s" << adbSerial() << "reverse"
             << (QStringLiteral("tcp:") + QString::number(port))
             << (QStringLiteral("tcp:") + QString::number(port)));
     }
@@ -423,7 +479,7 @@ void Device::refreshIdentity()
         "echo @market; getprop ro.product.marketname; "
         "echo @market2; getprop ro.product.vendor.marketname; "
         "echo @market3; getprop ro.config.marketing_name");
-    const BlockingResult r = runBlocking(config->adbPath(), QStringList() << "-s" << id() << "shell" << script);
+    const BlockingResult r = runBlocking(config->adbPath(), QStringList() << "-s" << adbSerial() << "shell" << script);
     if (!r.ok || r.exitCode != 0)
         return;
     const QSet<QString> known = {QStringLiteral("name"), QStringLiteral("manufacturer"),
@@ -492,7 +548,7 @@ void Device::ensureReverseRules(){
     if (reverseCheckTimer.isValid() && reverseCheckTimer.elapsed() < kReverseCheckIntervalMs)
         return;
     reverseCheckTimer.restart();
-    startAdb(QStringList() << "-s" << id() << "reverse" << "--list", [this](QProcess *p) {
+    startAdb(QStringList() << "-s" << adbSerial() << "reverse" << "--list", [this](QProcess *p) {
         if (disconnecting)
             return;
         const QString out = QString::fromUtf8(p->readAll());
@@ -503,7 +559,7 @@ void Device::ensureReverseRules(){
             if (out.contains(spec))
                 continue;
             qWarning() << "adb reverse rule" << spec << "is missing on" << id() << ", restoring it";
-            startAdb(QStringList() << "-s" << id() << "reverse" << spec << spec, nullptr);
+            startAdb(QStringList() << "-s" << adbSerial() << "reverse" << spec << spec, nullptr);
         }
     });
 }
@@ -567,7 +623,7 @@ void Device::requestAction(QString action, QMap<QString, QString> extras, QMap<Q
     // and keys (always constants) must be plain identifiers.
     static const QRegularExpression keyPattern(QStringLiteral("^[A-Za-z_][A-Za-z0-9_.]*$"));
     QStringList params = QStringList()
-                         << "-s" << id() <<"shell" << "am" << "broadcast" << "-a"
+                         << "-s" << adbSerial() <<"shell" << "am" << "broadcast" << "-a"
                          << "android.intent.action.VIEW" << "-n"
                          << Defs::KEY_PACKAGE_ID + "/" +
                                 Defs::KEY_PACKAGE_ID + ".BroadcastReceiver"
@@ -596,7 +652,7 @@ void Device::readLogcat(){
 }
 
 void Device::runInAdb(QString shell, std::function<void(QProcess*)> onAdbFinished){
-    startAdb(QStringList() << "-s" << id() << "shell" << shell, onAdbFinished);
+    startAdb(QStringList() << "-s" << adbSerial() << "shell" << shell, onAdbFinished);
 }
 
 void Device::parseMessages(QStringList out){
@@ -757,7 +813,7 @@ void Device::startExitWatcher(QProcess *scrcpy, const QString &pkgId, const QStr
     scrcpy->setProperty("vdWatcherStarted", true);
     scrcpy->setProperty("vdDisplayId", displayId);
     VirtualDisplayWatcher *watcher =
-        new VirtualDisplayWatcher(config->adbPath(), id(), pkgId, displayId, scrcpy);
+        new VirtualDisplayWatcher(config->adbPath(), adbSerial(), pkgId, displayId, scrcpy);
     QPointer<QProcess> guard = scrcpy;
     connect(watcher, &VirtualDisplayWatcher::appExited, this, [this, guard, pkgId](){
         if (guard.isNull() || scrcpyProcess.value(pkgId, nullptr) != guard.data())
@@ -1005,7 +1061,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
         return;
     }
     QStringList args;
-    args << "-s" << id() << "--no-cleanup";
+    args << "-s" << adbSerial() << "--no-cleanup";
     // Per-device settings; a device without its own key gets the global value.
     const QString codec = config->videoCodec(id());
     if (codec != "h264")
@@ -1230,19 +1286,19 @@ bool Device::systemHasDesktopMode()
     bool has = false;
     const QString adb = config->adbPath();
     const BlockingResult feature = runBlocking(adb, QStringList()
-        << "-s" << id() << "shell" << "pm" << "has-feature" << "android.software.freeform_window_management");
+        << "-s" << adbSerial() << "shell" << "pm" << "has-feature" << "android.software.freeform_window_management");
     has = feature.ok && feature.output.trimmed() == QLatin1String("true");
     if (!has) {
         // Android 14+/15: desktop windowing on external displays, switched on in developer options.
         const BlockingResult forced = runBlocking(adb, QStringList()
-            << "-s" << id() << "shell" << "settings" << "get" << "global" << "force_desktop_mode_on_external_displays");
+            << "-s" << adbSerial() << "shell" << "settings" << "get" << "global" << "force_desktop_mode_on_external_displays");
         has = forced.ok && forced.output.trimmed() == QLatin1String("1");
     }
     if (!has) {
         // Android 15+ builds with desktop windowing in the framework can set the windowing mode of a
         // display (freeform = 5): the command exists only there (Android 13 and older phones lack it).
         const BlockingResult help = runBlocking(adb, QStringList()
-            << "-s" << id() << "shell" << "cmd" << "window" << "help");
+            << "-s" << adbSerial() << "shell" << "cmd" << "window" << "help");
         has = help.ok && help.output.contains(QLatin1String("set-display-windowing-mode"));
     }
     _systemDesktop = has ? 1 : 0;
@@ -1276,12 +1332,12 @@ void Device::startDesktopShell(QProcess *scrcpy, const QString &line)
         return;
     if (config->desktopMode(id()) == QLatin1String("fup")) {
         // Workaround for phones without a desktop mode: allow freeform and resizable windows.
-        startAdb(QStringList() << "-s" << id() << "shell"
+        startAdb(QStringList() << "-s" << adbSerial() << "shell"
                                << "settings put global enable_freeform_support 1; "
                                   "settings put global force_resizable_activities 1", nullptr);
     }
     const QStringList args = QStringList()
-        << "-s" << id() << "shell" << "am" << "start" << "--display" << QString::number(displayId)
+        << "-s" << adbSerial() << "shell" << "am" << "start" << "--display" << QString::number(displayId)
         << "-n" << QStringLiteral("org.santech.fup/.desktop.DesktopShellActivity");
     QPointer<QProcess> guard = scrcpy;
     startAdb(args, [this, guard](QProcess *adb) {
@@ -1317,14 +1373,14 @@ QString Device::windowAction(const QString &pkg, const QString &action, int disp
     if (!isValidPackageId(pkg) || !actions.contains(action))
         return QStringLiteral("bad_request");
     if (action == QLatin1String("close")) {
-        startAdb(QStringList() << "-s" << id() << "shell" << "am" << "force-stop" << pkg, nullptr);
+        startAdb(QStringList() << "-s" << adbSerial() << "shell" << "am" << "force-stop" << pkg, nullptr);
         return QString();
     }
     const QString display = QString::number(displayId);
     const QString script = QStringLiteral("dumpsys activity activities; echo @@SIZE; wm size -d %1; echo @@DPI; wm density -d %1")
                                .arg(display);
     QPointer<Device> self(this);
-    const QString serial = id();
+    const QString serial = adbSerial();
     startAdb(QStringList() << "-s" << serial << "shell" << script,
              [self, serial, pkg, action, displayId](QProcess *adb) {
         if (self.isNull())
@@ -1412,7 +1468,7 @@ QString Device::launchOnDesktopDisplay(const QString &pkg, const QString &activi
     // Apps open as floating windows (windowing mode 5, freeform) on the desktop display. A phone
     // that does not support it answers with an error: then the same app opens normally.
     QPointer<Device> self(this);
-    const QString serial = id();
+    const QString serial = adbSerial();
     startAdb(QStringList() << "-s" << serial << "shell" << "am" << "start" << "--display"
                            << QString::number(displayId) << "--windowingMode" << "5" << "-n" << component,
              [self, serial, displayId, component](QProcess *adb) {
@@ -1603,7 +1659,7 @@ void Device::warnTray(const QString &title, const QString &text)
 void Device::setPhoneHello(int contract, const QString &appVersion, int sdk, const QJsonObject &capabilities)
 {
     Q_UNUSED(appVersion)
-    Q_UNUSED(sdk)
+    _phoneSdk = sdk;
     _phoneContract = contract;
     _phoneCapabilities = capabilities;
     emit helloReceived(contract, capabilities);

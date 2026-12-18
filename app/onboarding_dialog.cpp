@@ -314,8 +314,8 @@ QString sourceText(ToolsManager::Source s)
 ToolsPage::ToolsPage(QWidget *parent) : QWizardPage(parent)
 {
     auto *layout = new QVBoxLayout(this);
-    layout->addWidget(makeHeader(this, ArtKind::Tools, tr("Two small tools", "onboarding.tools.title2"),
-                                 tr("Download them, or use the ones you already have.", "onboarding.tools.sub2")));
+    layout->addWidget(makeHeader(this, ArtKind::Tools, tr("Tools to get started", "onboarding.tools.title2"),
+                                 tr("FUP uses supporting tools to connect to your phone and display its apps. It can download what it needs, or use tools already installed on this computer.", "onboarding.tools.sub2")));
 
     auto *grid = new QGridLayout;
     grid->setColumnStretch(1, 1);
