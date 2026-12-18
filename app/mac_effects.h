@@ -125,8 +125,10 @@ void observeAccessibility(std::function<void()> changed);
 /// Sets the Finder icon of a folder: system folder icon plus `badge` (square image) centered above
 /// the tab. A null `badge` restores the default icon. Returns false on failure.
 /// `side` is the badge width as a fraction of the folder icon; `centerY` is the badge centre as a
-/// fraction of the icon height measured from the bottom.
-bool setFolderIcon(const QString &path, const QImage &badge, qreal side = 0.5, qreal centerY = 0.44);
+/// fraction of the icon height measured from the bottom. `engraved` draws the badge as a recess in
+/// the folder face (shadow on the upper edge, light on the lower rim) instead of a flat overlay.
+bool setFolderIcon(const QString &path, const QImage &badge, qreal side = 0.5, qreal centerY = 0.44,
+                   bool engraved = false);
 
 /// Test/diagnostics helper: describes the native view tree of `window` (class names, frames,
 /// materials). Empty when unavailable.
@@ -159,7 +161,10 @@ inline QColor systemColor(const QString &) { return QColor(); }
 inline QColor accentColor() { return QColor(); }
 inline void hapticLevelChange() {}
 inline void observeAccessibility(std::function<void()>) {}
-inline bool setFolderIcon(const QString &, const QImage &, qreal = 0.5, qreal = 0.44) { return false; }
+inline bool setFolderIcon(const QString &, const QImage &, qreal = 0.5, qreal = 0.44, bool = false)
+{
+    return false;
+}
 inline QString debugDescribe(QWidget *) { return QString(); }
 
 #endif
