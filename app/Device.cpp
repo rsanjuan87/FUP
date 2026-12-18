@@ -359,9 +359,16 @@ static void ensureCompanionInstalled(const QString &adb, const QString &serial)
     const QString apk = package.path;
     const BlockingResult r = runBlocking(adb, QStringList()
         << "-s" << serial << "install" << "-r" << apk, 120000);
-    if (r.ok && r.output.contains("Success"))
+    if (r.ok && r.output.contains("Success")) {
         qInfo() << "companion app" << (installed > 0 ? "updated" : "installed") << "on" << serial
                 << "from versionCode" << installed << "to" << shipped;
+        // Replacing the package can leave the notification listener unbound: rebind it so
+        // notifications (and OTP codes) keep flowing without opening the app.
+        const QString component = Defs::KEY_PACKAGE_ID + "/" + Defs::KEY_PACKAGE_ID + ".NotificationService";
+        runBlocking(adb, QStringList() << "-s" << serial << "shell"
+                    << "cmd notification disallow_listener " + component
+                       + "; cmd notification allow_listener " + component);
+    }
     else {
         tried.insert(serial); // a failed install is not retried until the next run
         qWarning() << "companion install failed on" << serial << r.output.trimmed()
