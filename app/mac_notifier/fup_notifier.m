@@ -33,6 +33,7 @@ static const NSUInteger kMaxCategories = 32;
 @property (nonatomic, strong) NSDate *deadline;
 @property (nonatomic, assign) BOOL authChecked;
 @property (nonatomic, assign) BOOL authorized;
+@property (nonatomic, assign) BOOL deniedReported;
 @end
 
 static NSString *StringValue(id value, NSUInteger maxLength)
@@ -163,6 +164,18 @@ static NSString *CategoryIdFor(NSArray *actions)
 {
     if (!self.authorized) {
         NSLog(@"fup notifier: notifications not allowed for this app, dropping");
+        // Tell FUP once, so the user can turn the permission back on (FUP shows how).
+        if (!self.deniedReported) {
+            self.deniedReported = YES;
+            NSBundle *bundle = [NSBundle mainBundle];
+            NSString *label = [bundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+            [self deliverToFup:@{ @"kind": @"denied",
+                                  @"id": @"",
+                                  @"deviceId": StringValue(req[@"deviceId"], 256),
+                                  @"pkgId": StringValue(req[@"pkgId"], 256),
+                                  @"bundleId": bundle.bundleIdentifier ?: @"",
+                                  @"label": StringValue(label, 128) }];
+        }
         return;
     }
     NSString *identity = StringValue(req[@"id"], 512);
@@ -302,10 +315,11 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
         || ![fm moveItemAtPath:tmp toPath:path error:nil])
         return;
 
-    // A dismissal must not start FUP: it is only reported to a FUP that is already running.
+    // A dismissal (or a denied permission) must not start FUP: it is only reported to a FUP that
+    // is already running.
     BOOL fupRunning = self.fupBundleId.length > 0
         && [NSRunningApplication runningApplicationsWithBundleIdentifier:self.fupBundleId].count > 0;
-    if (!fupRunning && [message[@"kind"] isEqual:@"dismiss"])
+    if (!fupRunning && ([message[@"kind"] isEqual:@"dismiss"] || [message[@"kind"] isEqual:@"denied"]))
         return;
 
     NSTask *task = [[NSTask alloc] init];

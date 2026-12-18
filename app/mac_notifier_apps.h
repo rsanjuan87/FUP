@@ -33,11 +33,13 @@ public:
         QList<MacNotifications::Action> actions;
     };
     struct Response {
-        QString kind;       ///< "tap", "dismiss" or "act"
+        QString kind;       ///< "tap", "dismiss", "act" or "denied" (notifications turned off for that app)
         QString identity;
         QString deviceId, pkgId;
         int index = 0;
         QString reply;
+        QString bundleId;   ///< "denied": the notifier app that macOS does not let post
+        QString label;      ///< "denied": its name
     };
 
     explicit MacNotifierApps(QObject *parent = nullptr);
@@ -54,6 +56,13 @@ public:
     void remove(const QString &identity);
     /// Reads and deletes the responses the notifier apps left in the inbox.
     QList<Response> takeResponses();
+    /// Number added to the bundle ids. macOS keeps the notification permission per bundle id, so
+    /// a new generation makes every notifier app a new app that is asked about again.
+    void setGeneration(int generation) { m_generation = qMax(0, generation); }
+    int generation() const { return m_generation; }
+    /// Deletes every notifier app and forgets their state. Call setGeneration() first so the next
+    /// notification creates them again under new ids.
+    void removeAll();
 
 signals:
     /// A notifier app could not be prepared: the caller posts this notification itself.
@@ -65,6 +74,7 @@ private:
     void dispatch(const Slot &slot, const QByteArray &json);
     void bundleReady(const QString &bundleId, bool ok);
     QString m_fupBundleId;
+    int m_generation = 0;
 
     QHash<QString, Slot *> m_slots;            ///< by bundle id
     QHash<QString, QString> m_identityBundle;  ///< notification identity -> bundle id

@@ -5,6 +5,7 @@
 #include "mac_effects.h"
 
 #include <QCheckBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QMessageBox>
 #include <QLabel>
@@ -87,6 +88,21 @@ void ConfigDialog::setCoherenceMode(bool v){
     config->coherenceMode = v;
 }
 
+namespace {
+ConfigDialog::NotificationHooks g_notificationHooks;
+}
+
+void ConfigDialog::setNotificationHooks(NotificationHooks hooks){
+    g_notificationHooks = std::move(hooks);
+}
+
+void ConfigDialog::changeEvent(QEvent *event){
+    QDialog::changeEvent(event);
+    // Back from System Settings: the permission may have changed there.
+    if (event->type() == QEvent::ActivationChange && isActiveWindow() && refreshNotificationStatus)
+        refreshNotificationStatus();
+}
+
 void ConfigDialog::buildPopupSettings(){
     auto *form = new QWidget(this);
     auto *layout = new QFormLayout(form);
@@ -117,6 +133,55 @@ void ConfigDialog::buildPopupSettings(){
         mac_effects::openNotificationSettings();
     });
     layout->addRow(QString(), notificationSettingsButton);
+    if (g_notificationHooks.status) {
+        // Permission recovery: macOS asks only once per app. Once it was refused, the only way back
+        // is its settings; the phone apps (one small notifier app each) can be reset to be asked again.
+        auto *statusLabel = new QLabel(form);
+        auto *askButton = new QPushButton(tr("Ask for permission", "ui.notifications.ask"), form);
+        auto *resetButton = new QPushButton(tr("Reset phone app permissions...", "ui.notifications.reset"), form);
+        resetButton->setToolTip(tr("Each phone app notifies through its own small app and macOS keeps the permission of each one. This removes them, so macOS asks again at the next notification of each phone app.",
+                                   "ui.notifications.reset.tip"));
+        layout->addRow(tr("Permission", "ui.notifications.status"), statusLabel);
+        layout->addRow(QString(), askButton);
+        layout->addRow(QString(), resetButton);
+        QPointer<QLabel> label(statusLabel);
+        QPointer<QPushButton> ask(askButton);
+        refreshNotificationStatus = [label, ask]() {
+            g_notificationHooks.status([label, ask](int state) {
+                if (label.isNull() || ask.isNull())
+                    return;
+                if (state == 1)
+                    label->setText(tr("Notifications are allowed.", "ui.notifications.allowed"));
+                else if (state == 0)
+                    label->setText(tr("Not asked yet.", "ui.notifications.not_asked"));
+                else
+                    label->setText(tr("Turned off. Turn them on in macOS settings.",
+                                      "ui.notifications.denied"));
+                ask->setVisible(state == 0);
+            });
+        };
+        connect(askButton, &QPushButton::clicked, this, [this]() {
+            if (!g_notificationHooks.request)
+                return;
+            g_notificationHooks.request([this](bool) {
+                if (refreshNotificationStatus)
+                    refreshNotificationStatus();
+            });
+        });
+        connect(resetButton, &QPushButton::clicked, this, [this]() {
+            if (!g_notificationHooks.resetApps)
+                return;
+            QMessageBox box(QMessageBox::Question, tr("Reset phone app permissions", "ui.notifications.reset.title"),
+                            tr("Reset the notification permissions of the phone apps?", "ui.notifications.reset.text"),
+                            QMessageBox::Yes | QMessageBox::Cancel, this);
+            box.setInformativeText(tr("macOS will ask again, once per app, the next time that phone app notifies.",
+                                      "ui.notifications.reset.info"));
+            box.setDefaultButton(QMessageBox::Cancel);
+            if (box.exec() == QMessageBox::Yes)
+                g_notificationHooks.resetApps();
+        });
+        refreshNotificationStatus();
+    }
 #endif
     layout->addRow(tr("Popup position", "ui.corner.label"), cornerCombo);
     layout->addRow(tr("Reduce motion", "ui.reduced_motion"), motionCombo);

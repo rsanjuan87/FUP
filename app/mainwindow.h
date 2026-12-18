@@ -261,6 +261,10 @@ private:
     QString notificationAppLabel(Device *device, const QString &pkgId) const;
     // Last notification shown as a tray message: QSystemTrayIcon::messageClicked does not say which.
     QString lastTrayDevice, lastTrayPkg, lastTrayKey;
+    // Notifier apps macOS does not let post (permission off): told once per run, click opens their settings.
+    QSet<QString> deniedNotifierApps;
+    QString lastDeniedBundle;
+    QElapsedTimer lastDeniedAge;
     QElapsedTimer lastTrayAge;
     static QString notificationKeyFrom(const QString &deviceId, const QString &identity);
     void openNotificationContent(Device *device, const QString &pkgId, const QString &key);

@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <QHash>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QWidget>
 #include <QWindow>
 
@@ -165,9 +166,16 @@ bool isDockVisible()
 
 void openNotificationSettings()
 {
+    openNotificationSettings(QString::fromNSString([[NSBundle mainBundle] bundleIdentifier]));
+}
+
+void openNotificationSettings(const QString &bundleIdentifier)
+{
     NSString *urlString = nil;
     if (@available(macOS 13.0, *)) {
-        NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier];
+        // Only a plain reverse-DNS id goes into the URL.
+        static const QRegularExpression plainId(QStringLiteral("^[A-Za-z0-9._-]{1,300}$"));
+        NSString *bundleId = plainId.match(bundleIdentifier).hasMatch() ? bundleIdentifier.toNSString() : nil;
         urlString = bundleId.length > 0
                         ? [NSString stringWithFormat:
                               @"x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=%@", bundleId]

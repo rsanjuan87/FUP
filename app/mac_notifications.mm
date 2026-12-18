@@ -317,6 +317,20 @@ void MacNotifications::post(const QString &identity, const QString &title, const
     postDirect(identity, title, subtitle, body, threadId, postTimeMs, iconPath, actions, silent);
 }
 
+void MacNotifications::setNotifierGeneration(int generation)
+{
+    if (d != nullptr && d->apps != nullptr)
+        d->apps->setGeneration(generation);
+}
+
+void MacNotifications::resetNotifierApps(int newGeneration)
+{
+    if (d == nullptr || d->apps == nullptr)
+        return;
+    d->apps->setGeneration(newGeneration);
+    d->apps->removeAll();
+}
+
 void MacNotifications::drainNotifierInbox()
 {
     if (d == nullptr || d->apps == nullptr)
@@ -325,6 +339,8 @@ void MacNotifications::drainNotifierInbox()
     for (const MacNotifierApps::Response &r : responses) {
         if (r.kind == QLatin1String("tap"))
             emit appActivated(r.deviceId, r.pkgId, r.identity);
+        else if (r.kind == QLatin1String("denied"))
+            emit notifierDenied(r.label, r.bundleId);
         else if (r.kind == QLatin1String("dismiss"))
             emit dismissed(r.identity);
         else if (r.kind == QLatin1String("act"))
@@ -551,5 +567,7 @@ void MacNotifications::post(const QString &, const QString &, const QString &, c
 }
 void MacNotifications::remove(const QString &) {}
 void MacNotifications::drainNotifierInbox() {}
+void MacNotifications::setNotifierGeneration(int) {}
+void MacNotifications::resetNotifierApps(int) {}
 
 #endif

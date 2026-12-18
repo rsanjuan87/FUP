@@ -54,6 +54,8 @@ void setDockVisible(bool visible);
 bool isDockVisible();
 /// Opens the macOS notification-permission pane for FUP.
 void openNotificationSettings();
+/// Same, on the entry of another app (macOS 13+; older systems open the general list).
+void openNotificationSettings(const QString &bundleId);
 
 // ------------------------------------------------------------------ Materials
 
@@ -141,6 +143,7 @@ QString debugDescribe(QWidget *window);
 inline void setDockVisible(bool) {}
 inline bool isDockVisible() { return true; }
 inline void openNotificationSettings() {}
+inline void openNotificationSettings(const QString &) {}
 inline int applyMaterial(QWidget *, const QRect &, Material, Blending, int = 0) { return -1; }
 inline void updateRegion(int, const QRect &) {}
 inline void setMaterialVisible(int, bool) {}

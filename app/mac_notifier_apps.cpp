@@ -199,7 +199,10 @@ QString MacNotifierApps::bundleIdFor(const QString &deviceId, const QString &pkg
 {
     QString pkg = pkgId;
     pkg.replace(QLatin1Char('_'), QLatin1Char('-'));
-    return QStringLiteral("org.santech.fup.notifier.") + deviceHash(deviceId) + QLatin1Char('.') + pkg;
+    QString id = QStringLiteral("org.santech.fup.notifier.") + deviceHash(deviceId) + QLatin1Char('.') + pkg;
+    if (m_generation > 0)
+        id += QStringLiteral(".g") + QString::number(m_generation);
+    return id;
 }
 
 static QByteArray postJson(const MacNotifierApps::Origin &origin, const MacNotifierApps::Message &m)
@@ -238,7 +241,9 @@ bool MacNotifierApps::post(const Origin &origin, const Message &message)
         slot = new Slot;
         slot->bundleId = bundleId;
         slot->bundlePath = appsDir() + QLatin1Char('/') + deviceHash(origin.deviceId) + QLatin1Char('/')
-                           + origin.pkgId + QStringLiteral(".app");
+                           + origin.pkgId
+                           + (m_generation > 0 ? QStringLiteral(".g") + QString::number(m_generation) : QString())
+                           + QStringLiteral(".app");
         slot->spoolDir = rootDir() + QStringLiteral("spool/") + bundleId;
         m_slots.insert(bundleId, slot);
     }
@@ -339,6 +344,32 @@ void MacNotifierApps::remove(const QString &identity)
     dispatch(*slot, QJsonDocument(o).toJson(QJsonDocument::Compact));
 }
 
+void MacNotifierApps::removeAll()
+{
+    qDeleteAll(m_slots);
+    m_slots.clear();
+    m_identityBundle.clear();
+    // Move the folders away at once (new bundles are written to fresh ones), then forget the old
+    // bundles in LaunchServices and delete them off the UI thread.
+    const QString stamp = QString::number(QDateTime::currentMSecsSinceEpoch());
+    const QString oldApps = rootDir() + QStringLiteral("removed-apps-") + stamp;
+    const bool moved = QDir().rename(appsDir(), oldApps);
+    QDir(rootDir() + QStringLiteral("spool")).removeRecursively();
+    if (!moved)
+        return;
+    QThreadPool::globalInstance()->start(QRunnable::create([oldApps]() {
+        QString ignored;
+        const QDir apps(oldApps);
+        for (const QString &group : apps.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+            const QDir inner(apps.filePath(group));
+            for (const QString &name : inner.entryList({QStringLiteral("*.app")}, QDir::Dirs | QDir::NoSymLinks))
+                MacIcns::runTool(QString::fromLatin1(kLsRegister),
+                                 {QStringLiteral("-u"), inner.filePath(name)}, &ignored);
+        }
+        QDir(oldApps).removeRecursively();
+    }));
+}
+
 QList<MacNotifierApps::Response> MacNotifierApps::takeResponses()
 {
     QList<Response> out;
@@ -367,6 +398,15 @@ QList<MacNotifierApps::Response> MacNotifierApps::takeResponses()
         r.pkgId = o.value(QStringLiteral("pkgId")).toString();
         r.index = o.value(QStringLiteral("index")).toInt();
         r.reply = o.value(QStringLiteral("reply")).toString();
+        r.bundleId = o.value(QStringLiteral("bundleId")).toString();
+        r.label = plainText(o.value(QStringLiteral("label")).toString(), 128);
+        if (r.kind == QLatin1String("denied")) {
+            // Only the bundle id of one of our own notifier apps is accepted.
+            if (!r.bundleId.startsWith(QLatin1String("org.santech.fup.notifier.")) || r.bundleId.size() > 300)
+                continue;
+            out.append(r);
+            continue;
+        }
         if ((r.kind != QLatin1String("tap") && r.kind != QLatin1String("dismiss")
              && r.kind != QLatin1String("act")) || r.identity.isEmpty() || r.identity.size() > 512
             || r.deviceId.size() > 256 || r.pkgId.size() > 256)
