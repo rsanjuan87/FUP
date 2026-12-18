@@ -1,3 +1,4 @@
 [submodule "app/scrcpy"]
 	path = app/scrcpy
 	url = https://github.com/rsanjuan87/scrcpy
+	branch = main

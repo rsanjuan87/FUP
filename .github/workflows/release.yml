@@ -1,0 +1,259 @@
+name: Release
+
+# Builds the FUP release and publishes it as a GitHub release:
+#   fup.apk              Android companion, signed with the release key
+#   FUP-macos.zip        desktop app for macOS (Apple silicon), Developer ID signed when the
+#                        certificate secrets exist, ad-hoc signed otherwise
+#   FUP-macos.dmg        the same app in a disk image
+#   otp_rules.json       OTP detection rules (installed apps download it from releases/latest)
+#   SHA256SUMS
+#
+# - Push a tag `vX.Y.Z`: build everything and publish the release.
+# - workflow_dispatch: build everything and keep it as workflow artifacts; set `publish` to also
+#   create the release (it creates the tag on the chosen ref).
+#
+# Secrets and the release steps are described in docs/ci.md.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, vX.Y.Z (required to publish)'
+        required: false
+      publish:
+        description: 'Create the GitHub release from this run'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  PUBLISH: ${{ github.event_name == 'push' || github.event.inputs.publish == 'true' }}
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - name: Check the release is coherent
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            if [[ "$PUBLISH" == true ]]; then
+              echo "Invalid release tag: $RELEASE_TAG (expected vX.Y.Z)" >&2; exit 1
+            fi
+            echo "Not a release tag ($RELEASE_TAG): building only"
+          fi
+          version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' server/app/build.gradle.kts | head -1)
+          qmake_v=$(sed -n 's/^VERSION *= *\(.*\)/\1/p' app/FUP.pro | head -1)
+          echo "gradle=$version qmake=$qmake_v tag=$RELEASE_TAG"
+          [[ -n "$version" && "$version" == "$qmake_v" ]] || { echo "Android ($version) and desktop ($qmake_v) versions differ" >&2; exit 1; }
+          if [[ "$PUBLISH" == true && "${RELEASE_TAG%%-*}" != "v$version" ]]; then
+            echo "Tag $RELEASE_TAG does not match the app version $version" >&2; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          # The tools release named in app/tools_manifest.json must exist in the fork, or the
+          # first-run download of adb/scrcpy would fail for every user.
+          tools=$(python3 -c "import json; print(json.load(open('app/tools_manifest.json'))['release'])")
+          if gh release view "$tools" --repo rsanjuan87/scrcpy >/dev/null 2>&1; then
+            echo "tools release $tools exists"
+          elif [[ "$PUBLISH" == true ]]; then
+            echo "tools release $tools does not exist in rsanjuan87/scrcpy: publish it first (docs/tools_release.md)" >&2; exit 1
+          else
+            echo "::warning::tools release $tools does not exist in rsanjuan87/scrcpy yet"
+          fi
+
+          # The pinned scrcpy must be on the fork's main.
+          pin=$(git -C app/scrcpy rev-parse HEAD)
+          status=$(gh api "repos/rsanjuan87/scrcpy/compare/main...$pin" --jq .status)
+          echo "app/scrcpy = $pin ($status)"
+          [[ "$status" == identical || "$status" == behind ]] || { echo "app/scrcpy is not on the fork's main" >&2; exit 1; }
+
+  otp-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Qt
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq qtbase5-dev qt5-qmake
+
+      - name: Check the OTP rules
+        run: |
+          mkdir -p "$RUNNER_TEMP/orc" && cd "$RUNNER_TEMP/orc"
+          qmake "$GITHUB_WORKSPACE/tools/otp_rules_check/otp_rules_check.pro"
+          make -j"$(nproc)"
+          ./otp_rules_check "$GITHUB_WORKSPACE/app/otp_rules.json"
+
+  android:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests
+        working-directory: server
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Build the APK
+        id: build
+        working-directory: server
+        env:
+          KEYSTORE_B64: ${{ secrets.FUP_KEYSTORE_BASE64 }}
+          FUP_KEYSTORE_PASSWORD: ${{ secrets.FUP_KEYSTORE_PASSWORD }}
+          FUP_KEY_ALIAS: ${{ secrets.FUP_KEY_ALIAS }}
+          FUP_KEY_PASSWORD: ${{ secrets.FUP_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" && -n "$FUP_KEYSTORE_PASSWORD" && -n "$FUP_KEY_ALIAS" && -n "$FUP_KEY_PASSWORD" ]]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/fup.jks"
+            export FUP_KEYSTORE="$RUNNER_TEMP/fup.jks"
+            ./gradlew --no-daemon assembleRelease
+            apk=app/build/outputs/apk/release/app-release.apk
+            echo "signing=release" >> "$GITHUB_OUTPUT"
+          else
+            if [[ "$PUBLISH" == true ]]; then
+              echo "Release signing secrets are missing: a published release needs the release key (docs/ci.md)" >&2; exit 1
+            fi
+            echo "::warning::no release key: building a debug-signed APK (not for distribution)"
+            ./gradlew --no-daemon assembleDebug
+            apk=app/build/outputs/apk/debug/app-debug.apk
+            echo "signing=debug" >> "$GITHUB_OUTPUT"
+          fi
+          cp "$apk" "$GITHUB_WORKSPACE/fup.apk"
+          rm -f "$RUNNER_TEMP/fup.jks"
+
+      - name: Check the APK
+        run: |
+          sdk=$(ls "$ANDROID_HOME"/build-tools | sort -V | tail -1)
+          "$ANDROID_HOME/build-tools/$sdk/apksigner" verify --print-certs fup.apk | head -3
+          "$ANDROID_HOME/build-tools/$sdk/aapt2" dump badging fup.apk | head -1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fup-apk
+          path: fup.apk
+
+  macos:
+    needs: [meta, android]
+    runs-on: macos-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Qt 5
+        run: brew install qt@5 webp
+
+      - name: Download the companion APK
+        uses: actions/download-artifact@v8
+        with:
+          name: fup-apk
+          path: apk
+
+      - name: Import the Developer ID certificate
+        id: cert
+        env:
+          CERT_B64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+        run: |
+          if [[ -z "$CERT_B64" || -z "$CERT_PASSWORD" || -z "$SIGN_IDENTITY" ]]; then
+            if [[ "$PUBLISH" == true ]]; then
+              echo "::warning::no Developer ID certificate: the app is ad-hoc signed and macOS will warn on first launch"
+            fi
+            echo "identity=-" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/fup.keychain-db"
+          kpass=$(uuidgen)
+          echo "$CERT_B64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kpass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$kpass" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kpass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "identity=$SIGN_IDENTITY" >> "$GITHUB_OUTPUT"
+
+      - name: Build and bundle FUP.app
+        env:
+          FUP_APK: ${{ github.workspace }}/apk/fup.apk
+          FUP_MAKE_DMG: '1'
+          FUP_SIGN_IDENTITY: ${{ steps.cert.outputs.identity }}
+        run: tools/package_macos.sh "$RUNNER_TEMP/out"
+
+      - name: Package
+        run: |
+          mkdir -p assets
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/out/FUP.app" assets/FUP-macos.zip
+          cp "$RUNNER_TEMP/out/FUP.dmg" assets/FUP-macos.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fup-macos
+          path: assets/*
+
+  publish:
+    needs: [meta, otp-rules, android, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Download the assets
+        uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Collect
+        run: |
+          cp app/otp_rules.json assets/otp_rules.json
+          cd assets
+          ls -la
+          shasum -a 256 fup.apk FUP-macos.zip FUP-macos.dmg otp_rules.json > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Keep the assets of a dry run
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: fup-release-assets
+          path: assets/*
+
+      - name: Publish the release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          [[ "$RELEASE_TAG" == *-* ]] && flags+=(--prerelease)
+          gh release create "$RELEASE_TAG" assets/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "FUP ${RELEASE_TAG#v}" \
+            --generate-notes "${flags[@]}"

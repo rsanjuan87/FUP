@@ -1,5 +1,8 @@
 # Herramientas descargables: cómo publicar un release
 
+> El fork está en este repo como submódulo `app/scrcpy` y los pipelines de ambos repos están
+> descritos en `docs/ci.md`.
+
 FUP no lleva adb ni scrcpy dentro de `FUP.app`. En el primer arranque descarga:
 
 | Herramienta | Origen | Qué es |

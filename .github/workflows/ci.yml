@@ -1,0 +1,118 @@
+name: CI
+
+# Builds and checks everything on each push to main and on pull requests:
+# - OTP rules file (schema, regexes, its own cases and the built-in ones), on Ubuntu, fast.
+# - Android companion: unit tests and debug APK.
+# - macOS desktop app: full build and bundle (ad-hoc signed), using the debug APK.
+# - The app/scrcpy submodule points to a commit that is on the fork's main.
+# Releases are built by release.yml. See docs/ci.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  otp-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Qt
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq qtbase5-dev qt5-qmake
+
+      - name: Check the OTP rules
+        run: |
+          mkdir -p "$RUNNER_TEMP/orc" && cd "$RUNNER_TEMP/orc"
+          qmake "$GITHUB_WORKSPACE/tools/otp_rules_check/otp_rules_check.pro"
+          make -j"$(nproc)"
+          ./otp_rules_check
+          ./otp_rules_check "$GITHUB_WORKSPACE/app/otp_rules.json"
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests and debug APK
+        working-directory: server
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: fup-companion-debug
+          path: server/app/build/outputs/apk/debug/app-debug.apk
+
+  desktop-macos:
+    needs: android
+    runs-on: macos-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      # Homebrew's qt@5 is deprecated (disabled on 2027-05-19): move the desktop to Qt 6 before then
+      # (see docs/qt6_evaluation.md).
+      - name: Install Qt 5
+        run: brew install qt@5 webp
+
+      - name: Download the companion APK
+        uses: actions/download-artifact@v8
+        with:
+          name: fup-companion-debug
+          path: apk
+
+      - name: Build and bundle FUP.app
+        env:
+          FUP_APK: ${{ github.workspace }}/apk/app-debug.apk
+          FUP_MAKE_DMG: '1'
+        run: tools/package_macos.sh "$RUNNER_TEMP/out"
+
+      - name: Upload FUP.app
+        run: |
+          cd "$RUNNER_TEMP/out"
+          ditto -c -k --sequesterRsrc --keepParent FUP.app "$GITHUB_WORKSPACE/FUP-macos.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fup-macos-adhoc
+          path: FUP-macos.zip
+
+  scrcpy-submodule:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - name: The pinned scrcpy commit is on the fork's main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pin=$(git -C app/scrcpy rev-parse HEAD)
+          status=$(gh api "repos/rsanjuan87/scrcpy/compare/main...$pin" --jq .status)
+          echo "app/scrcpy = $pin ($status against rsanjuan87/scrcpy main)"
+          case "$status" in
+            identical|behind) ;;
+            *) echo "app/scrcpy points to a commit that is not on the fork's main" >&2; exit 1 ;;
+          esac

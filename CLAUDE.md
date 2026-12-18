@@ -61,6 +61,8 @@ FUP/
 │   ├── native_launcher_*.{h,cpp} # Native launchers (mac verified; linux, win not)
 │   ├── config.{h,cpp}      # QSettings configuration
 │   ├── Defs.{h,cpp}        # Constants
+│   ├── scrcpy/             # git submodule: our scrcpy fork (rsanjuan87/scrcpy), pins the tools release source
+│   ├── otp_rules.json      # OTP detection rules, compiled in and published with each release
 │   ├── FUP.pro             # qmake project file (Qt 5.15, VERSION 1.1.0, websockets)
 │   ├── fup_en_US.ts, fup_es.ts # Translations
 │   ├── info_mac.plist      # Info.plist template (fup:// scheme)
@@ -84,7 +86,8 @@ FUP/
 │   ├── app/src/release/    # DebugTools stub (no debug behavior)
 │   ├── build.gradle.kts    # Root Gradle (AGP 8.2.0, Kotlin 1.9.0)
 │   └── app/build.gradle.kts # App module (compileSdk 34, minSdk 24, versionName 1.1.0)
-├── tools/                  # package_macos.sh (bundle, sign ad hoc, check)
+├── .github/workflows/      # ci.yml (checks on every push) and release.yml (tag vX.Y.Z), see docs/ci.md
+├── tools/                  # package_macos.sh (bundle, sign, check), otp_rules_check/ (OTP rules verifier)
 ├── docs/                   # Documentation (manual, contract, architecture, build guide)
 ├── key/                    # Signing keys (never use; see docs/build-guide.md)
 └── CLAUDE.md               # This file
