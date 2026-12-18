@@ -320,6 +320,11 @@ MainWindow::~MainWindow()
 
 void MainWindow::init(){
     profiles = new DeviceProfiles(this);
+    // Cards of older builds that listed one phone under its network adb serial (ip:port, mDNS name).
+    for (const QString &known : profiles->knownDeviceIds()) {
+        if (DevicesManager::isNetworkSerial(known))
+            profiles->forget(known);
+    }
     brandLogos = new BrandLogos(this);
     connect(brandLogos, &BrandLogos::logoChanged, this, [this](const QString &) {
         if (centerList != nullptr)

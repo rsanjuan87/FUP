@@ -36,6 +36,8 @@ public:
     void setLanEnabled(bool enabled);
     /// Registers a phone that proved the pairing code. Returns the new token, or an empty
     /// string when the id is not acceptable. A second pairing of the same id rotates the token.
+    /// `ip:port` (adb over Wi-Fi) or the mDNS name of Wireless debugging; a cable serial has neither.
+    static bool isNetworkSerial(const QString &key);
     QString pairRemote(const QString &deviceId, const QString &name, const QString &maker,
                        const QString &knownId = QString(), QString *pairedId = nullptr);
     void mergeRemote(const QString &remoteId, Device *keep);
@@ -61,7 +63,6 @@ protected:
     /// Hardware serial of each network adb listing (`ro.serialno`), to tell phones apart.
     QHash<QString, QStringList> serialCache;
     QHash<QString, qint64> serialRetryAt;
-    static bool isNetworkSerial(const QString &key);
     QString logicalIdFor(const QString &key, const QStringList &usbKeys);
     QStringList hardwareSerials(const QString &adbKey);
 

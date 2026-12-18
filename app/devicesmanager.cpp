@@ -416,7 +416,15 @@ void DevicesManager::loadRemoteDevices()
     const QStringList saved = config->uiSetting(QStringLiteral("wifi/devices")).toStringList();
     // Phones first connected over adb that the Wi-Fi link keeps: they come back without adb.
     if (config->wifiAutoLink()) {
-        const QStringList linked = config->uiSetting(QStringLiteral("wifi/linked")).toStringList();
+        QStringList linked = config->uiSetting(QStringLiteral("wifi/linked")).toStringList();
+        // Older builds saved a phone under its network adb listing (ip:port, mDNS name): those are
+        // the same phone as its cable serial now, so the stale entries go.
+        const int before = linked.size();
+        linked.erase(std::remove_if(linked.begin(), linked.end(), [](const QString &entry) {
+            return isNetworkSerial(entry.section(QLatin1Char('\t'), 0, 0));
+        }), linked.end());
+        if (linked.size() != before)
+            config->setUiSetting(QStringLiteral("wifi/linked"), linked);
         for (const QString &entry : linked) {
             const QStringList parts = entry.split(QLatin1Char('\t'));
             if (parts.size() < 2 || parts.at(0).isEmpty() || parts.at(0).contains(QLatin1Char(' '))
