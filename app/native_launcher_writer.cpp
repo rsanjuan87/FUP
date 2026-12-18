@@ -57,6 +57,10 @@ NativeLauncherResult NativeLauncherWriter::migrateLegacyLaunchers(const QString 
     return NativeLauncherResult();
 }
 
+void NativeLauncherWriter::updateFolderIcons(const QString &, const QImage &)
+{
+}
+
 NativeLauncherResult NativeLauncherWriter::createHomeLauncher(const QString &, const QString &,
                                                               const QString &)
 {

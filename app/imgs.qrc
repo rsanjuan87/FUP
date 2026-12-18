@@ -24,6 +24,7 @@
         <file>imgs/status/sideload.png</file>
         <file>imgs/status/unauthorized.png</file>
         <file alias="phone">imgs/phone.png</file>
+        <file alias="folder_glyph">imgs/folder_glyph.png</file>
         <file alias="computer">imgs/desktop.png</file>
         <file>imgs/audio-off.svg</file>
         <file>imgs/audio-on.svg</file>
