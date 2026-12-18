@@ -126,11 +126,7 @@ if [ -f "$APK" ]; then
   cp "$APK" "$APP/Contents/Resources/fup.apk"
   # Metadata next to the APK: the desktop validates the sha256 and updates phones whose
   # companion has a lower versionCode (see app/companion_apk.cpp).
-  GRADLE="$REPO/server/app/build.gradle.kts"
-  gradle_value() { sed -n "s/^[[:space:]]*$1 = \"\{0,1\}\([^\"]*\)\"\{0,1\}[[:space:]]*\$/\1/p" "$GRADLE" | head -1; }
-  printf '{"package":"org.santech.fup","versionCode":%s,"versionName":"%s","minSdk":%s,"sha256":"%s"}\n' \
-    "$(gradle_value versionCode)" "$(gradle_value versionName)" "$(gradle_value minSdk)" \
-    "$(shasum -a 256 "$APK" | cut -d' ' -f1)" > "$APP/Contents/Resources/fup.apk.json"
+  "$REPO/tools/write_apk_metadata.sh" "$APK" "$APP/Contents/Resources/fup.apk.json"
 else
   echo "warning: no APK at $APK; build it or set FUP_APK (auto-install will not work)" >&2
 fi

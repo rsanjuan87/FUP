@@ -1,0 +1,181 @@
+name: Build desktop
+
+# Reusable: builds the FUP desktop app for every supported platform and uploads one artifact per
+# platform (fup-desktop-<platform>). Called by ci.yml and release.yml.
+#
+#   macos-arm64    FUP-macos-arm64.zip / .dmg      (Developer ID signed when the secrets exist)
+#   macos-x64      FUP-macos-x64.zip / .dmg
+#   linux-x86_64   FUP-linux-x86_64.AppImage
+#   linux-aarch64  FUP-linux-aarch64.AppImage
+#   windows-x64    FUP-windows-x64.zip
+#
+# Not built: Windows arm64 (Qt 5.15 has no Windows arm64 build; needs the Qt 6 port, see
+# docs/qt6_evaluation.md). Every build ships the companion APK from the `apk-artifact` input.
+
+on:
+  workflow_call:
+    inputs:
+      apk-artifact:
+        description: 'Name of the artifact that holds fup.apk'
+        required: true
+        type: string
+      require-signing:
+        description: 'Warn when the macOS certificate secrets are missing'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            os: macos-latest
+          - platform: macos-x64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      # Homebrew's qt@5 is deprecated (disabled on 2027-05-19): move the desktop to Qt 6 before then.
+      - name: Install Qt 5
+        run: brew install qt@5 webp
+
+      - name: Download the companion APK
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.apk-artifact }}
+          path: apk
+
+      - name: Import the Developer ID certificate
+        id: cert
+        env:
+          CERT_B64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          REQUIRE: ${{ inputs.require-signing }}
+        run: |
+          if [[ -z "$CERT_B64" || -z "$CERT_PASSWORD" || -z "$SIGN_IDENTITY" ]]; then
+            [[ "$REQUIRE" == true ]] && echo "::warning::no Developer ID certificate: the macOS app is ad-hoc signed and macOS will warn on first launch"
+            echo "identity=-" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/fup.keychain-db"
+          kpass=$(uuidgen)
+          echo "$CERT_B64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kpass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$kpass" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kpass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "identity=$SIGN_IDENTITY" >> "$GITHUB_OUTPUT"
+
+      - name: Build and bundle FUP.app
+        env:
+          FUP_APK: ${{ github.workspace }}/apk/fup.apk
+          FUP_MAKE_DMG: '1'
+          FUP_SIGN_IDENTITY: ${{ steps.cert.outputs.identity }}
+        run: |
+          export QT_PREFIX="$(brew --prefix qt@5)"
+          tools/package_macos.sh "$RUNNER_TEMP/out"
+
+      - name: Package
+        run: |
+          mkdir -p assets
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/out/FUP.app" "assets/FUP-${{ matrix.platform }}.zip"
+          cp "$RUNNER_TEMP/out/FUP.dmg" "assets/FUP-${{ matrix.platform }}.dmg"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fup-desktop-${{ matrix.platform }}
+          path: assets/*
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-22.04
+          - platform: linux-aarch64
+            os: ubuntu-22.04-arm
+    # Built on 22.04 so the AppImage runs on distributions from that glibc on.
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qtbase5-dev qt5-qmake libqt5svg5-dev libqt5websockets5-dev \
+            qtbase5-private-dev libgl1-mesa-dev libxkbcommon-dev imagemagick curl file
+
+      - name: Download the companion APK
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.apk-artifact }}
+          path: apk
+
+      - name: Build the AppImage
+        env:
+          FUP_APK: ${{ github.workspace }}/apk/fup.apk
+        run: tools/package_linux.sh "$RUNNER_TEMP/out"
+
+      - name: Package
+        run: mkdir -p assets && cp "$RUNNER_TEMP"/out/FUP-*.AppImage assets/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fup-desktop-${{ matrix.platform }}
+          path: assets/*
+
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Qt 5.15
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          host: windows
+          target: desktop
+          arch: win64_msvc2019_64
+          cache: true
+
+      - name: Visual Studio developer shell
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Download the companion APK
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.apk-artifact }}
+          path: apk
+
+      - name: Build and zip
+        env:
+          FUP_APK: ${{ github.workspace }}/apk/fup.apk
+        run: tools/package_windows.sh "$RUNNER_TEMP/out"
+
+      - name: Package
+        run: mkdir -p assets && cp "$RUNNER_TEMP"/out/FUP-windows-x64.zip assets/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fup-desktop-windows-x64
+          path: assets/*

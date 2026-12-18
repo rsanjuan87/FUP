@@ -3,7 +3,8 @@ name: CI
 # Builds and checks everything on each push to main and on pull requests:
 # - OTP rules file (schema, regexes, its own cases and the built-in ones), on Ubuntu, fast.
 # - Android companion: unit tests and debug APK.
-# - macOS desktop app: full build and bundle (ad-hoc signed), using the debug APK.
+# - Desktop app for macOS (arm64, x64), Linux AppImage (x86_64, aarch64) and Windows x64 (build_desktop.yml),
+#   using the debug APK.
 # - The app/scrcpy submodule points to a commit that is on the fork's main.
 # Releases are built by release.yml. See docs/ci.md.
 
@@ -58,44 +59,18 @@ jobs:
         run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
       - name: Upload APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: fup-companion-debug
-          path: server/app/build/outputs/apk/debug/app-debug.apk
-
-  desktop-macos:
-    needs: android
-    runs-on: macos-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      # Homebrew's qt@5 is deprecated (disabled on 2027-05-19): move the desktop to Qt 6 before then
-      # (see docs/qt6_evaluation.md).
-      - name: Install Qt 5
-        run: brew install qt@5 webp
-
-      - name: Download the companion APK
-        uses: actions/download-artifact@v8
-        with:
-          name: fup-companion-debug
-          path: apk
-
-      - name: Build and bundle FUP.app
-        env:
-          FUP_APK: ${{ github.workspace }}/apk/app-debug.apk
-          FUP_MAKE_DMG: '1'
-        run: tools/package_macos.sh "$RUNNER_TEMP/out"
-
-      - name: Upload FUP.app
-        run: |
-          cd "$RUNNER_TEMP/out"
-          ditto -c -k --sequesterRsrc --keepParent FUP.app "$GITHUB_WORKSPACE/FUP-macos.zip"
+        run: cp server/app/build/outputs/apk/debug/app-debug.apk fup.apk
 
       - uses: actions/upload-artifact@v7
         with:
-          name: fup-macos-adhoc
-          path: FUP-macos.zip
+          name: fup-companion-debug
+          path: fup.apk
+
+  desktop:
+    needs: android
+    uses: ./.github/workflows/build_desktop.yml
+    with:
+      apk-artifact: fup-companion-debug
 
   scrcpy-submodule:
     runs-on: ubuntu-latest

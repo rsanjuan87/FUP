@@ -1,10 +1,12 @@
 name: Release
 
 # Builds the FUP release and publishes it as a GitHub release:
-#   fup.apk              Android companion, signed with the release key
-#   FUP-macos.zip        desktop app for macOS (Apple silicon), Developer ID signed when the
-#                        certificate secrets exist, ad-hoc signed otherwise
-#   FUP-macos.dmg        the same app in a disk image
+#   fup.apk                      Android companion, signed with the release key
+#   FUP-macos-arm64.zip / .dmg   desktop app for macOS (Apple silicon), Developer ID signed when the
+#   FUP-macos-x64.zip / .dmg     certificate secrets exist, ad-hoc signed otherwise (Intel)
+#   FUP-linux-x86_64.AppImage    Linux
+#   FUP-linux-aarch64.AppImage
+#   FUP-windows-x64.zip          Windows (portable)
 #   otp_rules.json       OTP detection rules (installed apps download it from releases/latest)
 #   SHA256SUMS
 #
@@ -157,68 +159,16 @@ jobs:
           name: fup-apk
           path: fup.apk
 
-  macos:
+  desktop:
     needs: [meta, android]
-    runs-on: macos-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Install Qt 5
-        run: brew install qt@5 webp
-
-      - name: Download the companion APK
-        uses: actions/download-artifact@v8
-        with:
-          name: fup-apk
-          path: apk
-
-      - name: Import the Developer ID certificate
-        id: cert
-        env:
-          CERT_B64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
-          CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-          SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
-        run: |
-          if [[ -z "$CERT_B64" || -z "$CERT_PASSWORD" || -z "$SIGN_IDENTITY" ]]; then
-            if [[ "$PUBLISH" == true ]]; then
-              echo "::warning::no Developer ID certificate: the app is ad-hoc signed and macOS will warn on first launch"
-            fi
-            echo "identity=-" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          keychain="$RUNNER_TEMP/fup.keychain-db"
-          kpass=$(uuidgen)
-          echo "$CERT_B64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security create-keychain -p "$kpass" "$keychain"
-          security set-keychain-settings -lut 3600 "$keychain"
-          security unlock-keychain -p "$kpass" "$keychain"
-          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$kpass" "$keychain" >/dev/null
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          rm -f "$RUNNER_TEMP/cert.p12"
-          echo "identity=$SIGN_IDENTITY" >> "$GITHUB_OUTPUT"
-
-      - name: Build and bundle FUP.app
-        env:
-          FUP_APK: ${{ github.workspace }}/apk/fup.apk
-          FUP_MAKE_DMG: '1'
-          FUP_SIGN_IDENTITY: ${{ steps.cert.outputs.identity }}
-        run: tools/package_macos.sh "$RUNNER_TEMP/out"
-
-      - name: Package
-        run: |
-          mkdir -p assets
-          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/out/FUP.app" assets/FUP-macos.zip
-          cp "$RUNNER_TEMP/out/FUP.dmg" assets/FUP-macos.dmg
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: fup-macos
-          path: assets/*
+    uses: ./.github/workflows/build_desktop.yml
+    secrets: inherit
+    with:
+      apk-artifact: fup-apk
+      require-signing: ${{ github.event_name == 'push' || github.event.inputs.publish == 'true' }}
 
   publish:
-    needs: [meta, otp-rules, android, macos]
+    needs: [meta, otp-rules, android, desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -237,7 +187,7 @@ jobs:
           cp app/otp_rules.json assets/otp_rules.json
           cd assets
           ls -la
-          shasum -a 256 fup.apk FUP-macos.zip FUP-macos.dmg otp_rules.json > SHA256SUMS
+          shasum -a 256 $(ls | grep -v '^SHA256SUMS$' | sort) > SHA256SUMS
           cat SHA256SUMS
 
       - name: Keep the assets of a dry run
