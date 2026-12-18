@@ -120,7 +120,7 @@ class BroadcastReceiver : BroadcastReceiver() {
         val name = intent.getStringExtra("n")?.take(64)
         if (hosts.isEmpty()) return
         val host = Transport.pickOnLocalSubnet(hosts)
-        Transport.setWifi(host, port, ws, name)
+        Transport.setWifi(host, port, ws, name, fromAdb = true)
         Handshake.cancel()
         Handshake.request(context, force = true)
     }

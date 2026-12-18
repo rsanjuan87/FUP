@@ -76,12 +76,23 @@ private class ContractInterceptor : Interceptor {
         val original = chain.request()
         val request = original.newBuilder()
             .header("X-FUP-Contract", Defs.CONTRACT_VERSION.toString())
-        // Paired over Wi-Fi: the same requests go to the desktop's address on the network.
+        // Paired over Wi-Fi: the same requests go to the desktop's address on the network
+        // (or, with adb also present, over the localhost tunnel while it answers).
         if (Transport.isWifi) {
             request.url(original.url.newBuilder().host(Transport.host()).port(Transport.port()).build())
         }
         Pairing.token()?.let { request.header("X-FUP-Token", it) }
-        val response = chain.proceed(request.build())
+        val response = try {
+            chain.proceed(request.build())
+        } catch (e: java.io.IOException) {
+            if (!Transport.usingLocal()) throw e
+            // The tunnel accepted the connection but nobody answered: try the network address.
+            Transport.localFailed()
+            val retry = original.newBuilder().header("X-FUP-Contract", Defs.CONTRACT_VERSION.toString())
+            retry.url(original.url.newBuilder().host(Transport.host()).port(Transport.port()).build())
+            Pairing.token()?.let { retry.header("X-FUP-Token", it) }
+            chain.proceed(retry.build())
+        }
         val peerVersion = response.header("X-FUP-Contract")?.toIntOrNull() ?: 0
         val path = chain.request().url.encodedPath
         val helloPaired = if (path == "/hello" && response.isSuccessful) parsePaired(response.peekBody(4096).string()) else null
