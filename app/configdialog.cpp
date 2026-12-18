@@ -120,7 +120,11 @@ void ConfigDialog::buildPopupSettings(){
 #endif
     layout->addRow(tr("Popup position", "ui.corner.label"), cornerCombo);
     layout->addRow(tr("Reduce motion", "ui.reduced_motion"), motionCombo);
+    otpCheck = new QCheckBox(tr("Automatically copy OTP codes", "otp.auto_copy"), form);
+    otpCheck->setToolTip(tr("When a notification contains a one-time code, copy only the code to the clipboard.",
+                            "otp.auto_copy.tip"));
     layout->addRow(QString(), listenCheck);
+    layout->addRow(QString(), otpCheck);
 
     auto select = [](QComboBox *combo, const QString &value) {
         const int index = combo->findData(value);
@@ -130,6 +134,7 @@ void ConfigDialog::buildPopupSettings(){
     select(cornerCombo, config->uiSetting("ui/popupCorner", "auto").toString());
     select(motionCombo, config->uiSetting("ui/reducedMotion", "auto").toString());
     listenCheck->setChecked(config->uiSetting("calls/listenExperimental", true).toBool());
+    otpCheck->setChecked(config->otpAutoCopy());
 
     ui->gridLayout->removeWidget(ui->buttonBox);
     ui->gridLayout->addWidget(form, 1, 0, 1, 1);
@@ -160,6 +165,7 @@ void ConfigDialog::accept(){
     config->setUiSetting("ui/popupCorner", cornerCombo->currentData().toString());
     config->setUiSetting("ui/reducedMotion", motionCombo->currentData().toString());
     config->setUiSetting("calls/listenExperimental", listenCheck->isChecked());
+    config->setOtpAutoCopy(otpCheck->isChecked());
     config->save();
     QDialog::accept();
 }

@@ -461,6 +461,16 @@ Use it only if you need a sharper picture in big windows.</translation>
         <source>Select scrcpy-server executable</source>
         <translation>Select scrcpy-server executable</translation>
     </message>
+    <message>
+        <source>Automatically copy OTP codes</source>
+        <comment>otp.auto_copy</comment>
+        <translation>Automatically copy OTP codes</translation>
+    </message>
+    <message>
+        <source>When a notification contains a one-time code, copy only the code to the clipboard.</source>
+        <comment>otp.auto_copy.tip</comment>
+        <translation>When a notification contains a one-time code, copy only the code to the clipboard.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>
@@ -1242,6 +1252,26 @@ Use it only if you need a sharper picture in big windows.</translation>
         <source>Cancel</source>
         <comment>cc.icon.cancel</comment>
         <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Use global</source>
+        <comment>otp.use_global</comment>
+        <translation>Use global</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <comment>otp.on</comment>
+        <translation>On</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <comment>otp.off</comment>
+        <translation>Off</translation>
+    </message>
+    <message>
+        <source>Copy OTP codes automatically</source>
+        <comment>otp.device.label</comment>
+        <translation>Copy OTP codes automatically</translation>
     </message>
 </context>
 <context>
@@ -2617,6 +2647,11 @@ You can check the tools again any time from Settings or the tray menu.</translat
         <comment>empty.search.btn</comment>
         <translation>Clear search</translation>
     </message>
+    <message>
+        <source>Copy</source>
+        <comment>otp.copy</comment>
+        <translation>Copy</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>
@@ -2745,6 +2780,26 @@ You can check the tools again any time from Settings or the tray menu.</translat
         <source>Cleared on the phone</source>
         <comment>notif.removed</comment>
         <translation>Cleared on the phone</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <comment>otp.copy</comment>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <comment>otp.copy.accessible</comment>
+        <translation>Copy code</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <comment>otp.copied</comment>
+        <translation>Copied</translation>
+    </message>
+    <message>
+        <source>Could not copy</source>
+        <comment>otp.copy_failed</comment>
+        <translation>Could not copy</translation>
     </message>
 </context>
 <context>

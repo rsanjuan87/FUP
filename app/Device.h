@@ -170,7 +170,7 @@ public:
     /// Forgets the pairing token and closes the command channel of this device.
     void unpair();
     Config *settings() const { return config; }
-    NotificationHelper::Route notificationRoute();
+    NotificationHelper::Route notificationRoute(bool hasOtp = false);
     /// Experimental: call audio on this computer through an audio-only scrcpy process.
     bool callListenRunning() const;
     void startCallListen();

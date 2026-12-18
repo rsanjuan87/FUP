@@ -361,6 +361,23 @@ bool Config::autoReconnect(const QString &devId) {
     return deviceSetting(devId, "autoReconnect", true).toBool();
 }
 
+bool Config::otpAutoCopy() {
+    return uiSetting(QStringLiteral("ui/otpAutoCopy"), true).toBool();
+}
+
+void Config::setOtpAutoCopy(bool enabled) {
+    setUiSetting(QStringLiteral("ui/otpAutoCopy"), enabled);
+}
+
+bool Config::otpAutoCopy(const QString &devId) {
+    const QString mode = deviceSetting(devId, "otpAutoCopy").toString();
+    if (mode == QLatin1String("on"))
+        return true;
+    if (mode == QLatin1String("off"))
+        return false;
+    return otpAutoCopy();
+}
+
 int Config::displayDpi(const QString &devId, const QString &mode) {
     const int dpi = deviceSetting(devId, "dpi." + mode, 0).toInt();
     return (dpi >= 72 && dpi <= 640) ? dpi : 0;

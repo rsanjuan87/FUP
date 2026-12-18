@@ -69,11 +69,12 @@ class MsgHelper {
             // Summaries are never shown by the desktop: do not even upload the icon.
             if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
             val actions = NotificationActions.describe(notification)
-            var text = try {
+            val tickerText = try {
                 notification.tickerText?.toString() ?: ""
             } catch (e: Exception) {
                 ""
             }
+            var text = tickerText
             if (text.isBlank())
                 text = notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
             if (status == "posted" && text.isBlank() && actions.length() == 0) return
@@ -122,6 +123,17 @@ class MsgHelper {
             var title = notification.extras.getString(Notification.EXTRA_TITLE)
             if (title.isNullOrBlank())
                 title = getPkgName(context, pkg) ?: pkg
+            val notificationExtras = notification.extras
+            val otpContext = NotificationOtpContext.build(
+                title = title,
+                tickerText = tickerText,
+                text = notificationExtras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+                bigText = notificationExtras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+                textLines = notificationExtras
+                    .getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                    ?.map { it.toString() }
+                    ?: emptyList(),
+            )
             val channelId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 notification.channelId ?: ""
             } else {
@@ -155,6 +167,7 @@ class MsgHelper {
                     || pkg.contains("keyboard")
                     || pkg.contains("ime"))
                 .put("actions", actions)
+                .put("otpContext", otpContext)
                 .toString()
             FeedBack.i.postNotificationBlocking("[$body]")
         }

@@ -9,6 +9,8 @@
 #include <QSystemTrayIcon>
 #include <functional>
 
+#include "otp_detector.h"
+
 class QJsonObject;
 
 /// Parses the notification batches pushed by the phone (POST /notification) and keeps the
@@ -20,6 +22,9 @@ class NotificationHelper : public QObject
 {
     Q_OBJECT
 public:
+    /// Action index of the local "Copy code" button (Android action indexes stay below 1000).
+    static constexpr int kOtpCopyActionIndex = 100000;
+
     struct Action {
         int index = 0;
         QString title;
@@ -33,6 +38,8 @@ public:
         QString pkgId;
         QString pkgName;
         QString msg;
+        QString otpContext;
+        OtpResult otp;      ///< Local detection result; the code lives only in memory.
         QString category;
         QString channel;
         QString icon;       ///< Icon file name sent by the phone (not a path).
@@ -48,7 +55,7 @@ public:
 
     /// Where a new notification goes. Decided by the device when the notification arrives.
     enum class Route { Popup, Tray, Native, Silent };
-    using Router = std::function<Route()>;
+    using Router = std::function<Route(bool hasOtp)>;
     void setRouter(Router value) { router = std::move(value); }
 
     NotificationHelper(QString devId, QSystemTrayIcon *t, QObject *parent = nullptr);

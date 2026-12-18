@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <QAccessible>
 #include <QApplication>
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -226,14 +227,36 @@ void NotificationCard::rebuildActions()
     moreButton = nullptr;
 
     const int count = entry.actions.size();
-    buttonRow->setVisible(count > 0);
-    if (count == 0)
+    const bool hasOtp = entry.otp.confidence != OtpConfidence::Low && !entry.otp.code.isEmpty();
+    buttonRow->setVisible(count > 0 || hasOtp);
+    if (count == 0 && !hasOtp)
         return;
 
-    const int inline_ = qMin(count, 3);
-    const bool overflow = count > 3;
-    const int available = kColumnWidth - (overflow ? 28 + kButtonSpacing : 0)
-                          - kButtonSpacing * (inline_ - 1);
+    // A local Copy button (detected one-time code) takes the first slot of the row.
+    int copyWidth = 0;
+    if (hasOtp) {
+        copyWidth = 72;
+        auto *copy = new QPushButton(tr("Copy", "otp.copy"), buttonRow);
+        copy->setFocusPolicy(Qt::NoFocus);
+        copy->setFixedHeight(popup_style::kButtonHeight);
+        copy->setFixedWidth(copyWidth);
+        copy->setAccessibleName(tr("Copy code", "otp.copy.accessible"));
+        connect(copy, &QPushButton::clicked, this, [this]() {
+            QGuiApplication::clipboard()->setText(entry.otp.code);
+            const bool ok = QGuiApplication::clipboard()->text() == entry.otp.code;
+            showMessage(ok ? tr("Copied", "otp.copied") : tr("Could not copy", "otp.copy_failed"),
+                        !ok, 1500);
+        });
+        layout->addWidget(copy);
+        copy->show();
+        copyWidth += kButtonSpacing;
+    }
+
+    const int maxInline = hasOtp ? 2 : 3;
+    const int inline_ = qMin(count, maxInline);
+    const bool overflow = count > maxInline;
+    const int available = kColumnWidth - copyWidth - (overflow ? 28 + kButtonSpacing : 0)
+                          - kButtonSpacing * qMax(0, inline_ - 1);
     // Natural widths (text + padding, at least 72). When they do not fit, the longest buttons
     // give up space first (water filling) and their text is elided in the middle.
     const QFontMetrics fontMetrics(QPushButton().font());

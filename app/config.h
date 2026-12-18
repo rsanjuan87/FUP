@@ -181,6 +181,11 @@ public:
     bool notificationsEnabled(const QString &devId);
     bool callsEnabled(const QString &devId);
     bool autoReconnect(const QString &devId);
+    /// Copy detected OTP codes automatically. Global default on (ui/otpAutoCopy); a device can
+    /// force "on" or "off" with the deviceSetting "otpAutoCopy" (missing = use global).
+    bool otpAutoCopy();
+    void setOtpAutoCopy(bool enabled);
+    bool otpAutoCopy(const QString &devId);
     /// 0 = automatic. `mode` is "default", "main" (phone screen) or "desktop".
     int displayDpi(const QString &devId, const QString &mode = QStringLiteral("default"));
 

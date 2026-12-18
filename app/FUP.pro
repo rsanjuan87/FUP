@@ -59,6 +59,7 @@ SOURCES += \
     native_launcher_format.cpp \
     native_launcher_writer.cpp \
     notificationhelper.cpp \
+    otp_detector.cpp \
     pairing_auth.cpp \
     onboarding_dialog.cpp \
     server.cpp \
@@ -121,6 +122,7 @@ HEADERS += \
     native_launcher_format.h \
     native_launcher_writer.h \
     notificationhelper.h \
+    otp_detector.h \
     pairing_auth.h \
     onboarding_dialog.h \
     server.h \

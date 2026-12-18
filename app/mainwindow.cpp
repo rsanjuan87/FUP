@@ -332,6 +332,13 @@ void MainWindow::init(){
                 return;
             QPointer<Device> dev = it->device;
             const NotificationHelper::Entry entry = it->entry;
+            if (index == NotificationHelper::kOtpCopyActionIndex) {
+                // Local action: only the code goes to the clipboard; the phone is not involved.
+                QGuiApplication::clipboard()->setText(entry.otp.code);
+                macNotifications->remove(identity);
+                nativeEntries.remove(identity);
+                return;
+            }
             if (dev.isNull())
                 return;
             for (const NotificationHelper::Action &a : entry.actions) {
@@ -1451,7 +1458,8 @@ void MainWindow::hookDevice(Device *dev)
     const QString id = dev->id();
 
     connect(dev, &Device::notificationPosted, this,
-            [this, dev](const NotificationHelper::Entry &entry, bool) {
+            [this, dev](const NotificationHelper::Entry &entry, bool isUpdate) {
+        autoCopyOtp(dev, entry, isUpdate);
         if (macNotifications != nullptr
                 && config.notificationStyle() == QLatin1String("system")) {
             if (entry.native) {
@@ -1472,6 +1480,7 @@ void MainWindow::hookDevice(Device *dev)
         if (macNotifications != nullptr)
             macNotifications->remove(identity);
         nativeEntries.remove(identity);
+        otpCopied.remove(identity);
     });
     connect(dev, &Device::wallpaperChanged, this, [this, id]() {
         refreshCenterDevice(id);
@@ -1593,6 +1602,25 @@ QString MainWindow::notificationAppLabel(Device *device, const QString &pkgId) c
     return pkgId;
 }
 
+void MainWindow::autoCopyOtp(Device *dev, const NotificationHelper::Entry &entry, bool isUpdate)
+{
+    Q_UNUSED(isUpdate)
+    constexpr qint64 kFreshMs = 2 * 60 * 1000;
+    if (dev == nullptr || entry.otp.confidence != OtpConfidence::High || entry.otp.code.isEmpty()
+            || entry.ongoing || !config.otpAutoCopy(dev->id()))
+        return;
+    // Only a notification that has just been posted: replays after a reconnect are not copied.
+    if (entry.postTime <= 0 || QDateTime::currentMSecsSinceEpoch() - entry.postTime > kFreshMs)
+        return;
+    // The same code in an updated notification is copied once. Kept in memory only.
+    if (otpCopied.value(entry.identity) == entry.otp.code)
+        return;
+    otpCopied.insert(entry.identity, entry.otp.code);
+    if (otpCopied.size() > 256)
+        otpCopied.remove(otpCopied.begin().key());
+    QGuiApplication::clipboard()->setText(entry.otp.code);
+}
+
 void MainWindow::deliverNative(Device *device, const NotificationHelper::Entry &entry)
 {
     if (macNotifications == nullptr || device == nullptr)
@@ -1617,6 +1645,8 @@ void MainWindow::deliverNative(Device *device, const NotificationHelper::Entry &
     if (iconPath.isEmpty())
         iconPath = QStringLiteral(":/imgs/tray/tray_dark");
     QList<MacNotifications::Action> actions;
+    if (entry.otp.confidence != OtpConfidence::Low && !entry.otp.code.isEmpty())
+        actions.append({NotificationHelper::kOtpCopyActionIndex, tr("Copy", "otp.copy"), false});
     for (const NotificationHelper::Action &a : entry.actions)
         actions.append({a.index, a.title, a.hasReply});
     macNotifications->post(entry.identity, title, subtitle, entry.msg,

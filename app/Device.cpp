@@ -137,7 +137,7 @@ Device::Device(QString line, Config *conf, QSystemTrayIcon *t, QObject *parent)
             this, &Device::notificationPosted);
     connect(notifHelper.get(), &NotificationHelper::notificationRemoved,
             this, &Device::notificationRemoved);
-    notifHelper->setRouter([this]() { return notificationRoute(); });
+    notifHelper->setRouter([this](bool hasOtp) { return notificationRoute(hasOtp); });
     init();
 }
 
@@ -1629,7 +1629,7 @@ void Device::unpair()
     refreshPairing();
 }
 
-NotificationHelper::Route Device::notificationRoute()
+NotificationHelper::Route Device::notificationRoute(bool hasOtp)
 {
     if (nulled())
         return NotificationHelper::Route::Tray;
@@ -1643,7 +1643,9 @@ NotificationHelper::Route Device::notificationRoute()
 #ifdef Q_OS_MACOS
         return NotificationHelper::Route::Native;
 #else
-        return NotificationHelper::Route::Tray;
+        // Tray messages have no buttons: an OTP notification goes to the FUP popup, which has Copy.
+        if (!hasOtp)
+            return NotificationHelper::Route::Tray;
 #endif
     }
     if (pairingState() == PairingState::Paired && _commandChannelUp

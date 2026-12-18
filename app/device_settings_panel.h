@@ -82,6 +82,7 @@ private:
     QPushButton *appAdd, *appRemove;
     QLabel *sizeError, *audioHint, *homeSummary;
     QCheckBox *notifCheck, *callsCheck, *reconnectCheck;
+    QComboBox *otpCombo = nullptr;
     QPushButton *homeButton, *reconnectNow, *resetButton, *forgetButton;
 };
 

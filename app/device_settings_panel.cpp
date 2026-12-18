@@ -260,6 +260,14 @@ QWidget *DeviceSettingsPanel::buildAlertsPage()
     callsCheck = new QCheckBox(tr("Show incoming calls on the computer", "cc.set.calls"), box);
     layout->addWidget(notifCheck);
     layout->addWidget(callsCheck);
+    auto *otpForm = new QFormLayout;
+    otpCombo = new QComboBox(box);
+    otpCombo->addItem(tr("Use global", "otp.use_global"), QString());
+    otpCombo->addItem(tr("On", "otp.on"), QStringLiteral("on"));
+    otpCombo->addItem(tr("Off", "otp.off"), QStringLiteral("off"));
+    otpForm->addRow(tr("Copy OTP codes automatically", "otp.device.label"), otpCombo);
+    layout->addLayout(otpForm);
+    bindOverrideCombo(otpCombo, "otpAutoCopy");
     layout->addWidget(hint(tr("Popup style, position and motion are in the global Settings.", "cc.set.alerts.hint"), box));
     connect(notifCheck, &QCheckBox::toggled, this, [this](bool on) {
         if (loading) return;
@@ -389,6 +397,7 @@ void DeviceSettingsPanel::reload()
     const QVariant flex = raw("flexDisplay");
     setCombo(flexCombo, flex.isValid() ? (flex.toBool() ? "true" : "false") : QString());
     setCombo(audioCombo, raw("audio").toString());
+    setCombo(otpCombo, raw("otpAutoCopy").toString());
     audioHint->setText(config->coherenceMode
                            ? tr("Global setting: the app windows are silent.", "cc.set.audio.global_off")
                            : tr("Global setting: the app windows play sound.", "cc.set.audio.global_on"));

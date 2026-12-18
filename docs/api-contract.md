@@ -303,6 +303,10 @@ v2 element (additive fields in the second block):
 
 Field rules (v2):
 
+- `otpContext` (optional string, at most 8 KiB): title, ticker, text, big text and text lines of the
+  notification joined by newlines. The desktop uses it only locally to detect one-time codes; it is never
+  displayed, logged or stored.
+
 | Field | Type | Rule |
 |-------|------|------|
 | `key` | string | `StatusBarNotification.getKey()`. **The only identity field.** Unique per user/package/id/tag. Opaque to the desktop (it contains `|`, never parse it). The desktop shows an interactive popup only when it is present. |

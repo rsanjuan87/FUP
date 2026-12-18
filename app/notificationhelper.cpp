@@ -13,6 +13,7 @@ constexpr int kMaxActiveNotifications = 512;
 constexpr int kMaxActions = 5;
 constexpr int kMaxKeyLength = 1024;
 constexpr int kMaxTextLength = 2000;
+constexpr int kMaxOtpContextLength = 8192;
 constexpr int kMaxTitleLength = 64;
 
 /// The payload is tolerant: a number or a bool where a string is expected still works.
@@ -28,6 +29,24 @@ QString asString(const QJsonValue &value)
     default:
         return QString();
     }
+}
+
+QString sanitizeOtpContext(const QString &text)
+{
+    QString sanitized;
+    sanitized.reserve(qMin(text.size(), kMaxOtpContextLength));
+    for (const QChar character : text.left(kMaxOtpContextLength)) {
+        const ushort codePoint = character.unicode();
+        const bool control = codePoint < 0x20 || codePoint == 0x7f
+                             || (codePoint >= 0x80 && codePoint < 0xa0);
+        if (character == QLatin1Char('\n'))
+            sanitized.append(character);
+        else if (character == QLatin1Char('\t') || character == QLatin1Char('\r'))
+            sanitized.append(QLatin1Char(' '));
+        else if (!control)
+            sanitized.append(character);
+    }
+    return sanitized;
 }
 
 bool asBool(const QJsonValue &value)
@@ -119,6 +138,9 @@ void NotificationHelper::handleElement(const QJsonObject &object, const QString 
     Entry entry;
     entry.actions = parseActions(object.value("actions"));
     entry.msg = asString(object.value("MSG")).left(kMaxTextLength);
+    entry.otpContext = sanitizeOtpContext(asString(object.value("otpContext")));
+    entry.pkgName = asString(object.value("PKGNAME")).left(kMaxTitleLength * 4);
+    entry.otp = OtpDetector::detect(entry.pkgName, entry.msg + QLatin1Char('\n') + entry.otpContext);
     // The phone posts empty placeholders (NID 0, MSG "") that carry nothing to show.
     if (entry.msg.isEmpty() && entry.actions.isEmpty())
         return;
@@ -147,7 +169,8 @@ void NotificationHelper::handleElement(const QJsonObject &object, const QString 
     entry.seq = isUpdate ? previous->seq : nextSeq++;
 
     // A popup card needs the raw phone key (the actions are addressed with it).
-    Route route = router ? router() : Route::Tray;
+    const bool hasOtp = entry.otp.confidence != OtpConfidence::Low && !entry.otp.code.isEmpty();
+    Route route = router ? router(hasOtp) : Route::Tray;
     if (route == Route::Popup && key.isEmpty())
         route = Route::Tray;
     entry.popup = showToast && route == Route::Popup;

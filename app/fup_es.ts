@@ -461,6 +461,16 @@ Use it only if you need a sharper picture in big windows.</source>
         <source>Select scrcpy-server executable</source>
         <translation>Selecciona el ejecutable de scrcpy-server</translation>
     </message>
+    <message>
+        <source>Automatically copy OTP codes</source>
+        <comment>otp.auto_copy</comment>
+        <translation>Copiar códigos OTP automáticamente</translation>
+    </message>
+    <message>
+        <source>When a notification contains a one-time code, copy only the code to the clipboard.</source>
+        <comment>otp.auto_copy.tip</comment>
+        <translation>Cuando una notificación contenga un código de un solo uso, copia solo el código al portapapeles.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>
@@ -1242,6 +1252,26 @@ Use it only if you need a sharper picture in big windows.</source>
         <source>Cancel</source>
         <comment>cc.icon.cancel</comment>
         <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Use global</source>
+        <comment>otp.use_global</comment>
+        <translation>Usar global</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <comment>otp.on</comment>
+        <translation>Activado</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <comment>otp.off</comment>
+        <translation>Desactivado</translation>
+    </message>
+    <message>
+        <source>Copy OTP codes automatically</source>
+        <comment>otp.device.label</comment>
+        <translation>Copiar códigos OTP automáticamente</translation>
     </message>
 </context>
 <context>
@@ -2617,6 +2647,11 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <comment>empty.search.btn</comment>
         <translation>Borrar búsqueda</translation>
     </message>
+    <message>
+        <source>Copy</source>
+        <comment>otp.copy</comment>
+        <translation>Copiar</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>
@@ -2745,6 +2780,26 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <source>Cleared on the phone</source>
         <comment>notif.removed</comment>
         <translation>Eliminada en el teléfono</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <comment>otp.copy</comment>
+        <translation>Copiar</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <comment>otp.copy.accessible</comment>
+        <translation>Copiar código</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <comment>otp.copied</comment>
+        <translation>Copiado</translation>
+    </message>
+    <message>
+        <source>Could not copy</source>
+        <comment>otp.copy_failed</comment>
+        <translation>No se pudo copiar</translation>
     </message>
 </context>
 <context>

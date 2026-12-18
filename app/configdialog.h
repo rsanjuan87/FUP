@@ -47,6 +47,7 @@ private:
     QComboBox *cornerCombo = nullptr;
     QComboBox *motionCombo = nullptr;
     QCheckBox *listenCheck = nullptr;
+    QCheckBox *otpCheck = nullptr;
     QCheckBox *updatesCheck = nullptr;
     void buildPopupSettings();
     void buildToolsSettings();

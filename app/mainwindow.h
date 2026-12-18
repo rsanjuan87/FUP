@@ -243,6 +243,9 @@ private:
     QHash<QString, NativeEntry> nativeEntries;
     QString notificationAppLabel(Device *device, const QString &pkgId) const;
     void deliverNative(Device *device, const NotificationHelper::Entry &entry);
+    /// Copies a fresh, unambiguous OTP code when the effective setting allows it.
+    void autoCopyOtp(Device *dev, const NotificationHelper::Entry &entry, bool isUpdate);
+    QHash<QString, QString> otpCopied;  ///< identity -> last auto-copied code (memory only)
     QPointer<DeviceCenter> deviceCenter;
     QHash<QString, QPointer<LaunchpadWindow>> launchpads;
     QSet<QString> migratedDevices;    ///< devices whose legacy launchers were already migrated this session
