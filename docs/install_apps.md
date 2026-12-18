@@ -1,0 +1,51 @@
+# Install .apk and .aab files
+
+FUP installs `.apk` and `.aab` files on a connected phone from the right-click menu of the file manager, with
+"Open With", from the command line, or by dropping the file on the FUP icon.
+
+## Flow
+
+1. Entry point: a second launch of FUP with the file paths as arguments (the right-click entries run exactly
+   that), a macOS open-file event, or `FUP <file.apk> ...`. A running FUP receives them through the
+   single-instance layer (`Application::installMessage`, `installRequested`); a cold start installs after the
+   phones had time to be listed. Only existing `.apk` / `.aab` paths go on (at most 50, message under 64 KB).
+2. `MainWindow::installFiles()` collects the phones adb can reach (`Device::online()`, with adb, not a
+   Wi-Fi-only phone):
+   - none: a message says to connect one;
+   - one: installs at once, or asks "Install X on Y?" (Settings > General > "With one phone connected");
+   - several: `device_picker` opens at the pointer and asks which one (Settings > "Phone menu": list or icons).
+3. The files are queued and installed one at a time (`ApkInstaller`), with a tray / status message at the start
+   and at the end. A failure opens a dialog with the reason in plain words and the raw `INSTALL_FAILED_*` code as
+   detail (signature mismatch, downgrade, storage, "Install via USB" on Xiaomi, wrong ABI...).
+
+## ApkInstaller
+
+- `.apk`: `adb -s <serial> install -r -t <file>` (keeps the app's data; allows debug builds).
+- `.aab`: `bundletool build-apks --mode=universal`, then `bundletool install-apks --device-id=<serial>`. It needs
+  `bundletool` (found on the PATH or in the usual folders, for example `brew install bundletool`) and Java. The
+  universal set is signed with `~/.android/debug.keystore` when it exists. Without bundletool the dialog says so.
+- A temporary folder holds the generated `.apks` and goes away afterwards. Each install has a 10 minute limit.
+
+## Phone picker
+
+`app/device_picker.{h,cpp}`: a plain menu ("list") or a popup with a grid of device icons ("icons"), both showing
+the name and how the phone is connected (USB or Wi-Fi). The setting is `install/pickerMode`; the one-phone
+behavior is `install/singleDevice` (`install` or `ask`). `FUP_PICKER_PREVIEW=list|icons` shows a sample.
+
+## Right-click entries (`app/file_integration.{h,cpp}`)
+
+Settings > General > "Add 'Install on Android with FUP' to the right-click menu". Every entry runs the current FUP
+executable with the selected files; nothing needs administrator rights. They are rewritten on every OK while the
+option is on, so they follow the app when it moves.
+
+| System | Entry |
+| --- | --- |
+| macOS | Quick Action `~/Library/Services/Install on Android with FUP.workflow` (Finder, right-click, Quick Actions). The type list comes from the system (`UTTypeCreatePreferredIdentifierForTag`) plus FUP's exported types `org.santech.fup.apk` / `.aab` (`info_mac.plist`). FUP also declares both as document types, so "Open With > FUP" works. |
+| Windows | shell verb `FUPInstall` under `HKCU\Software\Classes\SystemFileAssociations\.apk` and `.aab`, written with `reg.exe`; one launch for all selected files (Windows 11: "Show more options") |
+| Linux | "Open With" desktop entry and a MIME type for `.aab`; KDE Plasma service menu (Plasma 5 and 6 folders); Nemo action limited to the two extensions; Nautilus script under Scripts (GNOME Files has no per-type entries) |
+
+## What is verified
+
+macOS: the Quick Action files are valid property lists and the system lists the service; the install path was run
+end to end through a second launch. Windows and Linux entries are written by code that was not run on those
+systems.

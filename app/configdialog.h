@@ -86,6 +86,8 @@ private:
     QCheckBox *hiddenCheck = nullptr;
     bool autostartWas = false;
     bool hiddenWas = false;
+    QCheckBox *fileMenuCheck = nullptr;
+    bool fileMenuWas = false;
     QComboBox *pickerModeCombo = nullptr;
     QComboBox *singleDeviceCombo = nullptr;
     QCheckBox *wifiLinkCheck = nullptr;
