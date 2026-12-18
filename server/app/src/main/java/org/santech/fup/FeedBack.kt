@@ -156,6 +156,12 @@ class FeedBack {
         /** Single worker: keeps launchers -> icons -> notifications in order and off the main thread. */
         val io: ExecutorService = Executors.newSingleThreadExecutor()
 
+        /**
+         * Notifications have their own worker: a full icon/launcher upload (after an update or a
+         * reconnect) must never delay an OTP. Each notification still uploads its own icon first.
+         */
+        val notifyIo: ExecutorService = Executors.newSingleThreadExecutor()
+
         /** Icons the desktop already has for the current device (key: deviceId/name). */
         private val uploadedIcons: MutableSet<String> = ConcurrentHashMap.newKeySet()
 

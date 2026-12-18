@@ -43,13 +43,13 @@ class MsgHelper {
         }
 
         /**
-         * Queues the notification on the single FeedBack worker so the listener callback
-         * returns at once and the icon always reaches the desktop before the notification.
+         * Queues the notification on its own worker so the listener callback returns at once, the
+         * icon of this notification reaches the desktop before it, and bulk uploads never delay it.
          */
         fun printNotif(context: Context, status: String, sbn: StatusBarNotification) {
             val appContext = context.applicationContext
             FeedBack.init(appContext)
-            FeedBack.io.execute {
+            FeedBack.notifyIo.execute {
                 try {
                     postNotif(appContext, status, sbn)
                 } catch (e: Exception) {
