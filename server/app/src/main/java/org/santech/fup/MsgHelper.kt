@@ -77,6 +77,12 @@ class MsgHelper {
             var text = tickerText
             if (text.isBlank())
                 text = notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+            // Big-text / inbox styles (many SMS and OTP apps) keep the message only in these extras.
+            if (text.isBlank())
+                text = notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
+            if (text.isBlank())
+                text = notification.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                    ?.joinToString("\n") { it.toString() } ?: ""
             if (status == "posted" && text.isBlank() && actions.length() == 0) return
 
             var iconName = safeName(pkg)
