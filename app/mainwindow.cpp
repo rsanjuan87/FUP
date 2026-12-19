@@ -1161,6 +1161,7 @@ void MainWindow::refreshMaintenanceActions()
     const bool usable = deviceVerified(dev) && dev->adbPresent() && !dev->isRemote();
     actionClearCache->setEnabled(usable);
     actionClearTmp->setEnabled(usable);
+    actionReboot->setEnabled(usable);
     const bool emulator = usable && DeviceMaintenance::isEmulatorSerial(dev->adbSerial());
     actionWipe->setEnabled(emulator);
     actionWipe->setToolTip(emulator ? tr("Erase all the data of this emulator (emulators only)", "maint.wipe.tip")
@@ -1194,6 +1195,7 @@ void MainWindow::runMaintenance(DeviceMaintenance::Action action)
         }
         showTrayInfo(action == DeviceMaintenance::Action::ClearCache ? tr("Clearing caches on %1...", "maint.cache.running").arg(name)
                      : action == DeviceMaintenance::Action::ClearTmp ? tr("Emptying the temporary folder on %1...", "maint.tmp.running").arg(name)
+                     : action == DeviceMaintenance::Action::Reboot ? tr("Restarting %1...", "maint.reboot.running").arg(name)
                                                                       : tr("Wiping %1...", "maint.wipe.running").arg(name));
         maintenance->run(config.adbPath(), guard->adbSerial(), action);
     };
@@ -1202,14 +1204,21 @@ void MainWindow::runMaintenance(DeviceMaintenance::Action action)
         return;
     }
     const bool wipe = action == DeviceMaintenance::Action::WipeEmulator;
+    const bool restart = action == DeviceMaintenance::Action::Reboot;
     QMessageBox box(QMessageBox::Warning,
-                    wipe ? tr("Wipe emulator", "maint.wipe.title") : tr("Clear temporary folder", "maint.tmp"),
-                    wipe ? tr("Wipe %1?", "maint.wipe.text").arg(name) : tr("Empty the temporary folder of %1?", "maint.tmp.text").arg(name),
+                    wipe ? tr("Wipe emulator", "maint.wipe.title")
+                         : restart ? tr("Restart device", "maint.reboot") : tr("Clear temporary folder", "maint.tmp"),
+                    wipe ? tr("Wipe %1?", "maint.wipe.text").arg(name)
+                         : restart ? tr("Restart %1?", "maint.reboot.text").arg(name)
+                                   : tr("Empty the temporary folder of %1?", "maint.tmp.text").arg(name),
                     QMessageBox::NoButton, this);
     box.setTextFormat(Qt::PlainText);
     box.setInformativeText(wipe ? tr("The emulator is closed and started again with all its apps, accounts and files erased. This cannot be undone.", "maint.wipe.info")
-                                : tr("Files that adb and FUP left in /data/local/tmp are removed. Open FUP windows of this device may need to be opened again.", "maint.tmp.info"));
-    QPushButton *go = box.addButton(wipe ? tr("Wipe", "maint.wipe.button") : tr("Empty", "maint.tmp.button"), QMessageBox::DestructiveRole);
+                           : restart ? tr("The device restarts now. Open apps are closed and FUP windows of this device stop until it is back.", "maint.reboot.info")
+                                     : tr("Files that adb and FUP left in /data/local/tmp are removed. Open FUP windows of this device may need to be opened again.", "maint.tmp.info"));
+    QPushButton *go = box.addButton(wipe ? tr("Wipe", "maint.wipe.button")
+                                         : restart ? tr("Restart", "maint.reboot.button") : tr("Empty", "maint.tmp.button"),
+                                    wipe ? QMessageBox::DestructiveRole : QMessageBox::AcceptRole);
     QPushButton *cancel = box.addButton(tr("Cancel", "quit.cancel"), QMessageBox::RejectRole);
     box.setDefaultButton(cancel);
     box.setEscapeButton(cancel);
@@ -3283,11 +3292,17 @@ void MainWindow::buildActions()
     actionWipe = new QAction(tr("Wipe emulator...", "maint.wipe"), this);
     actionWipe->setToolTip(tr("Erase all the data of this emulator (emulators only)", "maint.wipe.tip"));
     actionWipe->setMenuRole(QAction::NoRole);
-    actionWipe->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+    actionWipe->setIcon(style()->standardIcon(QStyle::SP_MessageBoxCritical));
+    actionReboot = new QAction(tr("Restart device", "maint.reboot"), this);
+    actionReboot->setToolTip(tr("Restart this device", "maint.reboot.tip"));
+    actionReboot->setMenuRole(QAction::NoRole);
+    actionReboot->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+    connect(actionReboot, &QAction::triggered, this, [this]() { runMaintenance(DeviceMaintenance::Action::Reboot); });
     connect(actionWipe, &QAction::triggered, this, [this]() { runMaintenance(DeviceMaintenance::Action::WipeEmulator); });
     ui->menuDevice->addSeparator();
     ui->menuDevice->addAction(actionClearCache);
     ui->menuDevice->addAction(actionClearTmp);
+    ui->menuDevice->addAction(actionReboot);
     ui->menuDevice->addAction(actionWipe);
     refreshMaintenanceActions();
 
@@ -3305,14 +3320,15 @@ void MainWindow::buildActions()
     spacer->setMinimumWidth(0);
     ui->toolBar->addWidget(spacer);
 
+    ui->toolBar->addAction(actionHome);
     ui->toolBar->addAction(ui->actionCast_main_screen);
     ui->toolBar->addAction(ui->actionCast_virtual_desktop_size_screen);
     ui->toolBar->addAction(ui->actionSound);
     ui->toolBar->addAction(ui->actionNotifications);
     ui->toolBar->addAction(actionClearCache);
     ui->toolBar->addAction(actionClearTmp);
+    ui->toolBar->addAction(actionReboot);
     ui->toolBar->addAction(actionWipe);
-    ui->toolBar->addAction(actionHome);
     ui->toolBar->addAction(ui->actionDevice_settings);
     for (QAction *action : ui->toolBar->actions()) {
         if (QWidget *button = ui->toolBar->widgetForAction(action))
@@ -4095,6 +4111,7 @@ QList<mac_effects::ToolbarItem> MainWindow::macToolbarItems() const
     using Kind = mac_effects::ToolbarItem::Kind;
     button(QStringLiteral("reload"), ui->actionReload_list, QStringLiteral("arrow.clockwise"), QString());
     space(Kind::FlexibleSpace);
+    button(QStringLiteral("home"), actionHome, QStringLiteral("square.grid.2x2"), QString());
     button(QStringLiteral("cast_main"), ui->actionCast_main_screen, QStringLiteral("iphone"), QString());
     button(QStringLiteral("cast_virtual"), ui->actionCast_virtual_desktop_size_screen,
            QStringLiteral("display"), QString());
@@ -4112,9 +4129,10 @@ QList<mac_effects::ToolbarItem> MainWindow::macToolbarItems() const
     space(Kind::Space);
     button(QStringLiteral("clear_cache"), actionClearCache, QStringLiteral("paintbrush"), QString());
     button(QStringLiteral("clear_tmp"), actionClearTmp, QStringLiteral("folder.badge.minus"), QString());
-    button(QStringLiteral("wipe"), actionWipe, QStringLiteral("arrow.counterclockwise"), QString());
+    button(QStringLiteral("reboot"), actionReboot, QStringLiteral("arrow.counterclockwise"), QString());
+    button(QStringLiteral("wipe"), actionWipe, QStringLiteral("trash"), QString());
+    items.last().destructive = true;
     space(Kind::Space);
-    button(QStringLiteral("home"), actionHome, QStringLiteral("square.grid.2x2"), QString());
     button(QStringLiteral("device_settings"), ui->actionDevice_settings,
            QStringLiteral("slider.horizontal.3"), QString());
 #endif
@@ -4137,6 +4155,7 @@ void MainWindow::setupMacChrome()
     macToolbarActions.insert(QStringLiteral("notifications"), ui->actionNotifications);
     macToolbarActions.insert(QStringLiteral("clear_cache"), actionClearCache);
     macToolbarActions.insert(QStringLiteral("clear_tmp"), actionClearTmp);
+    macToolbarActions.insert(QStringLiteral("reboot"), actionReboot);
     macToolbarActions.insert(QStringLiteral("wipe"), actionWipe);
     macToolbarActions.insert(QStringLiteral("home"), actionHome);
     macToolbarActions.insert(QStringLiteral("device_settings"), ui->actionDevice_settings);

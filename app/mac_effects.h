@@ -44,6 +44,8 @@ struct ToolbarItem
     bool checkable = false;
     bool checked = false;
     bool enabled = true;
+    /// Drawn in the system red (the symbol is still a template, tinted): for actions that erase data.
+    bool destructive = false;
 };
 
 #ifdef Q_OS_MACOS

@@ -438,6 +438,19 @@ NSImage *toolbarImage(const mac_effects::ToolbarItem &item)
             image.accessibilityDescription = item.label.toNSString();
         }
     }
+    if (item.destructive && image) {
+        // Painted red by hand: the symbol is the mask, so the toolbar has no template to recolor.
+        NSImage *mask = image;
+        NSSize size = mask.size;
+        NSImage *red = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect rect) {
+            [mask drawInRect:rect];
+            [[NSColor systemRedColor] set];
+            NSRectFillUsingOperation(rect, NSCompositingOperationSourceIn);
+            return YES;
+        }];
+        [red setTemplate:NO];
+        return red;
+    }
     [image setTemplate:YES];
     return image;
 }
@@ -452,6 +465,8 @@ void applyButtonState(NSButton *button, const mac_effects::ToolbarItem &item)
     if (item.checkable)
         button.accessibilityValue = item.checked ? @"1" : @"0";
     button.state = item.checked ? NSControlStateValueOn : NSControlStateValueOff;
+    if (@available(macOS 10.14, *))
+        button.contentTintColor = item.destructive ? [NSColor systemRedColor] : nil;
 }
 
 struct ToolbarEntry

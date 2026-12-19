@@ -142,3 +142,6 @@ audio, notifications, Home, settings, clear cache/tmp, wipe) are disabled while 
 
 Device actions start disabled and are enabled only after a check of the selected device (`adb -s <id> get-state` =
 `device`, `MainWindow::deviceVerified`); selecting another device, or one that went offline and came back, repeats it.
+
+Toolbar order of the device actions: Home (launchpad) first, then casting, audio, notifications, clear cache,
+clear tmp, **Restart** (`adb reboot`, confirmation) and **Wipe** (red trash symbol, emulators only).
