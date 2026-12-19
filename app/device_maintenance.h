@@ -15,7 +15,7 @@ class DeviceMaintenance : public QObject
 {
     Q_OBJECT
 public:
-    enum class Action { ClearCache, ClearTmp, WipeEmulator };
+    enum class Action { ClearCache, ClearTmp, WipeEmulator, Reboot };
 
     struct Result {
         bool ok = false;
@@ -42,6 +42,7 @@ private:
     void clearCache(const QString &adb, const QString &serial);
     void clearTmp(const QString &adb, const QString &serial);
     void wipeEmulator(const QString &adb, const QString &serial);
+    void reboot(const QString &adb, const QString &serial);
 };
 
 Q_DECLARE_METATYPE(DeviceMaintenance::Result)

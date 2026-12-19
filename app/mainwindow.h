@@ -205,7 +205,7 @@ private:
     // int currentDeviceIndex = -1;
     QString currentDeviceId;
     WrapLayout* appsLayout;
-    DevicesManager* devicesManager;
+    DevicesManager* devicesManager = nullptr;
     HttpServer *server;
     std::unique_ptr<NativeLauncherWriter> nativeLaunchers;
 
@@ -447,6 +447,7 @@ private:
     QAction *actionClearCache = nullptr;
     QAction *actionClearTmp = nullptr;
     QAction *actionWipe = nullptr;
+    QAction *actionReboot = nullptr;
     DeviceMaintenance *maintenance = nullptr;
     void runMaintenance(DeviceMaintenance::Action action);
     void refreshMaintenanceActions();

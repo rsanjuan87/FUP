@@ -3360,6 +3360,36 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <comment>maint.tmp.button</comment>
         <translation>Vaciar</translation>
     </message>
+    <message>
+        <source>Restart device</source>
+        <comment>maint.reboot</comment>
+        <translation>Reiniciar dispositivo</translation>
+    </message>
+    <message>
+        <source>Restart this device</source>
+        <comment>maint.reboot.tip</comment>
+        <translation>Reiniciar este dispositivo</translation>
+    </message>
+    <message>
+        <source>Restarting %1...</source>
+        <comment>maint.reboot.running</comment>
+        <translation>Reiniciando %1...</translation>
+    </message>
+    <message>
+        <source>Restart %1?</source>
+        <comment>maint.reboot.text</comment>
+        <translation>¿Reiniciar %1?</translation>
+    </message>
+    <message>
+        <source>The device restarts now. Open apps are closed and FUP windows of this device stop until it is back.</source>
+        <comment>maint.reboot.info</comment>
+        <translation>El dispositivo se reinicia ahora. Las apps abiertas se cierran y las ventanas de FUP de este dispositivo se detienen hasta que vuelva.</translation>
+    </message>
+    <message>
+        <source>Restart</source>
+        <comment>maint.reboot.button</comment>
+        <translation>Reiniciar</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>
@@ -4543,6 +4573,16 @@ Solo toma un minuto.</translation>
         <source>The phone took too long and the action was stopped.</source>
         <comment>app.err.timeout</comment>
         <translation>El teléfono tardó demasiado y se detuvo la acción.</translation>
+    </message>
+    <message>
+        <source>The device is restarting.</source>
+        <comment>maint.reboot.done</comment>
+        <translation>El dispositivo se está reiniciando.</translation>
+    </message>
+    <message>
+        <source>Could not restart the device.</source>
+        <comment>maint.err.reboot</comment>
+        <translation>No se pudo reiniciar el dispositivo.</translation>
     </message>
 </context>
 </TS>

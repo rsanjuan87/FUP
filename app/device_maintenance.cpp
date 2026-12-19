@@ -80,6 +80,7 @@ void DeviceMaintenance::run(const QString &adbPath, const QString &serial, Actio
         case Action::ClearCache: self->clearCache(adbPath, serial); break;
         case Action::ClearTmp: self->clearTmp(adbPath, serial); break;
         case Action::WipeEmulator: self->wipeEmulator(adbPath, serial); break;
+        case Action::Reboot: self->reboot(adbPath, serial); break;
         }
     });
 }
@@ -149,6 +150,19 @@ void DeviceMaintenance::clearTmp(const QString &adb, const QString &serial)
     } else {
         r.message = tr("Temporary folder emptied.", "maint.tmp.done_plain");
     }
+    emit finished(r);
+}
+
+void DeviceMaintenance::reboot(const QString &adb, const QString &serial)
+{
+    Result r;
+    r.action = Action::Reboot;
+    const Output out = adbCall(adb, {QStringLiteral("-s"), serial, QStringLiteral("reboot")}, 15000);
+    r.detail = out.text;
+    r.ok = out.ok;
+    r.message = out.ok ? tr("The device is restarting.", "maint.reboot.done") : tr("Could not restart the device.", "maint.err.reboot");
+    if (!out.ok)
+        r.errorCode = QStringLiteral("reboot");
     emit finished(r);
 }
 

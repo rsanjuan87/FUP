@@ -3360,6 +3360,36 @@ You can check the tools again any time from Settings or the tray menu.</translat
         <comment>maint.tmp.button</comment>
         <translation>Empty</translation>
     </message>
+    <message>
+        <source>Restart device</source>
+        <comment>maint.reboot</comment>
+        <translation>Restart device</translation>
+    </message>
+    <message>
+        <source>Restart this device</source>
+        <comment>maint.reboot.tip</comment>
+        <translation>Restart this device</translation>
+    </message>
+    <message>
+        <source>Restarting %1...</source>
+        <comment>maint.reboot.running</comment>
+        <translation>Restarting %1...</translation>
+    </message>
+    <message>
+        <source>Restart %1?</source>
+        <comment>maint.reboot.text</comment>
+        <translation>Restart %1?</translation>
+    </message>
+    <message>
+        <source>The device restarts now. Open apps are closed and FUP windows of this device stop until it is back.</source>
+        <comment>maint.reboot.info</comment>
+        <translation>The device restarts now. Open apps are closed and FUP windows of this device stop until it is back.</translation>
+    </message>
+    <message>
+        <source>Restart</source>
+        <comment>maint.reboot.button</comment>
+        <translation>Restart</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>
@@ -4543,6 +4573,16 @@ This takes about a minute.</translation>
         <source>The phone took too long and the action was stopped.</source>
         <comment>app.err.timeout</comment>
         <translation>The phone took too long and the action was stopped.</translation>
+    </message>
+    <message>
+        <source>The device is restarting.</source>
+        <comment>maint.reboot.done</comment>
+        <translation>The device is restarting.</translation>
+    </message>
+    <message>
+        <source>Could not restart the device.</source>
+        <comment>maint.err.reboot</comment>
+        <translation>Could not restart the device.</translation>
     </message>
 </context>
 </TS>
