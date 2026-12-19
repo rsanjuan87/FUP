@@ -139,3 +139,6 @@ strong confirmation). Code: `app/device_maintenance.{h,cpp}`, `MainWindow::runMa
 A launch that carries .apk/.aab files (cold start, second launch, Finder "Open With") never shows the control center
 or the splash: only the install dialogs appear (`Application::installInProgress`). Device toolbar actions (casting,
 audio, notifications, Home, settings, clear cache/tmp, wipe) are disabled while the selected device is disconnected.
+
+Device actions start disabled and are enabled only after a check of the selected device (`adb -s <id> get-state` =
+`device`, `MainWindow::deviceVerified`); selecting another device, or one that went offline and came back, repeats it.

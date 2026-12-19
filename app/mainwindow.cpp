@@ -783,6 +783,8 @@ void MainWindow::on_devices_currentIndexChanged(int index)
     //     }
     // }
     QString id = ui->devices->itemData(index).toString();
+    if (currentDeviceId != id)
+        verifiedDeviceId.clear();   // device actions wait for the check of the newly selected phone
     currentDeviceId = id;
     restartAppsWait();
     scheduleStateRefresh();
@@ -1111,12 +1113,52 @@ void MainWindow::phoneAppAction(const QString &deviceId, const QString &pkgId, c
 }
 
 // The buttons work on the phone the control center shows, and only when adb can reach it.
+bool MainWindow::deviceVerified(Device *dev)
+{
+    if (dev == nullptr || !dev->online()) {
+        if (dev == nullptr || verifiedDeviceId == dev->id())
+            verifiedDeviceId.clear();   // it has to be checked again when it comes back
+        return false;
+    }
+    if (verifiedDeviceId == dev->id())
+        return true;
+    if (verifyingDeviceId == dev->id())
+        return false;
+    verifyingDeviceId = dev->id();
+    const QString id = dev->id();
+    QPointer<MainWindow> self(this);
+    auto finish = [self, id](bool ok) {
+        if (self.isNull())
+            return;
+        if (self->verifyingDeviceId == id)
+            self->verifyingDeviceId.clear();
+        if (ok)
+            self->verifiedDeviceId = id;
+        self->scheduleStateRefresh();
+        self->refreshMaintenanceActions();
+    };
+    if (!dev->adbPresent() || dev->isRemote()) {
+        // No adb to ask: the phone reaching the desktop is the check; give the link a moment.
+        QTimer::singleShot(800, this, [finish]() { finish(true); });
+        return false;
+    }
+    auto *p = new QProcess(this);
+    connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [p, finish](int code, QProcess::ExitStatus) {
+        finish(code == 0 && QString::fromUtf8(p->readAllStandardOutput()).trimmed() == QLatin1String("device"));
+        p->deleteLater();
+    });
+    connect(p, &QProcess::errorOccurred, this, [p, finish](QProcess::ProcessError) { finish(false); p->deleteLater(); });
+    QTimer::singleShot(8000, p, [p]() { if (p->state() != QProcess::NotRunning) p->kill(); });
+    p->start(config.adbPath(), {QStringLiteral("-s"), dev->adbSerial(), QStringLiteral("get-state")});
+    return false;
+}
+
 void MainWindow::refreshMaintenanceActions()
 {
     if (actionClearCache == nullptr)
         return;
     Device *dev = devicesManager != nullptr ? devicesManager->get(boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId) : nullptr;
-    const bool usable = dev != nullptr && dev->online() && dev->adbPresent() && !dev->isRemote();
+    const bool usable = deviceVerified(dev) && dev->adbPresent() && !dev->isRemote();
     actionClearCache->setEnabled(usable);
     actionClearTmp->setEnabled(usable);
     const bool emulator = usable && DeviceMaintenance::isEmulatorSerial(dev->adbSerial());
@@ -3891,6 +3933,8 @@ void MainWindow::enterDevice(const QString &deviceId)
             ui->devices->setCurrentIndex(index);  // triggers on_devices_currentIndexChanged
     } else {
         // Known device that is not connected right now.
+        if (currentDeviceId != deviceId)
+            verifiedDeviceId.clear();
         currentDeviceId = deviceId;
         launchersClearredSlot(deviceId);
         refreshStatusStrip();
@@ -4307,7 +4351,7 @@ void MainWindow::updateMainState()
     // The status strip lives hidden: the device header carries the connection state now.
     searchEdit->setVisible(state == MainState::Grid || state == MainState::NoResults);
     // A device that is listed but disconnected cannot do anything either.
-    const bool deviceUsable = dev != nullptr && dev->online();
+    const bool deviceUsable = deviceVerified(dev);
     actionHome->setEnabled(deviceUsable);
     // Everything that talks to a phone is disabled, with the reason as tooltip, while none is selected.
     const QString offlineTip = tr("Connect the device to use this", "cc.tip.offline");

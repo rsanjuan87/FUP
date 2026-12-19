@@ -450,6 +450,10 @@ private:
     DeviceMaintenance *maintenance = nullptr;
     void runMaintenance(DeviceMaintenance::Action action);
     void refreshMaintenanceActions();
+    /// Device actions stay disabled until the phone answered a check after it was selected (or came back).
+    bool deviceVerified(Device *dev);
+    QString verifiedDeviceId;
+    QString verifyingDeviceId;
     QAction *actionCheckTools = nullptr;
     QAction *actionSetupPhone = nullptr;
     QAction *trayShowAction = nullptr;
