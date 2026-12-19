@@ -426,6 +426,7 @@ private:
     QList<Device *> installTargets() const;
     void enqueueInstall(Device *device, const QStringList &files);
     void startNextInstall();
+    void notifyInstall(const QString &title, const QString &body, bool error);
     void onInstallFinished(const ApkInstaller::Result &result);
     bool toolsMismatch = false;
     bool appMenuOpen = false;

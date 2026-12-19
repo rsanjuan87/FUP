@@ -1,5 +1,6 @@
 #include "install_progress_dialog.h"
 
+#include "mac_effects.h"
 #include "popup_style.h"
 
 #include <QHBoxLayout>
@@ -25,7 +26,6 @@ InstallProgressDialog::InstallProgressDialog(QWidget *parent) : QDialog(parent)
     setWindowTitle(tr("Install apps", "apk.progress.title"));
     // A small window that floats above FUP's others; the app keeps working behind it.
     setWindowFlag(Qt::WindowStaysOnTopHint, true);
-    setAttribute(Qt::WA_ShowWithoutActivating, true);
     setMinimumWidth(440);
 
     auto *root = new QVBoxLayout(this);
@@ -109,8 +109,7 @@ int InstallProgressDialog::addJob(const QString &fileName, const QString &device
     const int id = nextId++;
     byId.insert(id, row);
     refreshSummary();
-    show();
-    raise();
+    bringToFront();
     return id;
 }
 
@@ -149,9 +148,21 @@ void InstallProgressDialog::setFinished(int id, bool ok, const QString &error, c
     }
     it->message->setPalette(p);
     refreshSummary();
+    if (!isVisible())
+        bringToFront();
+    scheduleAutoClose();
+}
+
+void InstallProgressDialog::bringToFront()
+{
+    // The user just asked for this from a file manager, so FUP (a menu bar app, maybe hidden behind
+    // other windows) comes forward: the window must be seen without hunting for it.
     show();
     raise();
-    scheduleAutoClose();
+    activateWindow();
+#ifdef Q_OS_MAC
+    mac_effects::setPanelBehavior(this);   // also over a full-screen app, in the active Space
+#endif
 }
 
 void InstallProgressDialog::refreshSummary()

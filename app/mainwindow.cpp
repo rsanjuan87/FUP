@@ -1418,7 +1418,7 @@ void MainWindow::enqueueInstall(Device *device, const QStringList &files)
     if (apkInstaller == nullptr) {
         apkInstaller = new ApkInstaller(this);
         connect(apkInstaller, &ApkInstaller::started, this, [this](const QString &file, const QString &deviceName) {
-            showTrayInfo(tr("Installing %1 on %2...", "apk.msg.installing").arg(file, deviceName));
+            notifyInstall(tr("Installing %1 on %2...", "apk.msg.installing").arg(file, deviceName), QString(), false);
         });
         connect(apkInstaller, &ApkInstaller::finished, this, &MainWindow::onInstallFinished);
     }
@@ -1453,6 +1453,22 @@ void MainWindow::startNextInstall()
     }
 }
 
+// System notification of an install step ("avisos"): the native one when macOS allows it, else the tray.
+void MainWindow::notifyInstall(const QString &title, const QString &body, bool error)
+{
+    if (macNotifications != nullptr && macNotifications->permission() == MacNotifications::Permission::Allowed) {
+        macNotifications->post(QStringLiteral("fup.install.") + QString::number(QDateTime::currentMSecsSinceEpoch()),
+                               title, QStringLiteral("FUP"), body, QStringLiteral("fup.install"), 0,
+                               QStringLiteral(":/icon_mac"), {}, false);
+        return;
+    }
+    if (tray != nullptr)
+        tray->showMessage(title, body.isEmpty() ? QStringLiteral("FUP") : body,
+                          error ? QSystemTrayIcon::Warning : QSystemTrayIcon::Information, error ? 8000 : 5000);
+    else
+        showTrayInfo(title, error);
+}
+
 void MainWindow::onInstallFinished(const ApkInstaller::Result &result)
 {
     installRunning = false;
@@ -1461,9 +1477,9 @@ void MainWindow::onInstallFinished(const ApkInstaller::Result &result)
     if (installProgress != nullptr)
         installProgress->setFinished(installRowId, result.ok, result.error, result.errorCode);
     if (result.ok)
-        showTrayInfo(tr("%1 installed on %2.", "apk.msg.installed").arg(result.file, result.deviceName));
+        notifyInstall(tr("%1 installed on %2.", "apk.msg.installed").arg(result.file, result.deviceName), QString(), false);
     else
-        showTrayInfo(tr("Could not install %1 on %2.", "apk.msg.failed").arg(result.file, result.deviceName), true);
+        notifyInstall(tr("Could not install %1 on %2.", "apk.msg.failed").arg(result.file, result.deviceName), result.error, true);
     startNextInstall();
 }
 

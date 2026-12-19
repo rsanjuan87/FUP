@@ -28,6 +28,7 @@ public:
     void setFinished(int id, bool ok, const QString &error, const QString &detail);
 
 private:
+    void bringToFront();
     struct Row {
         QWidget *widget = nullptr;
         QLabel *state = nullptr;     ///< Glyph: waiting, installed, failed.
