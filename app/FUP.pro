@@ -63,6 +63,7 @@ SOURCES += \
     native_launcher_format.cpp \
     native_launcher_writer.cpp \
     notification_skin.cpp \
+    modal_guard.cpp \
     apk_installer.cpp \
     install_progress_dialog.cpp \
     phone_app_actions.cpp \
@@ -117,6 +118,7 @@ HEADERS += \
     brand_logos.h \
     mac_notifications.h \
     notification_skin.h \
+    modal_guard.h \
     apk_installer.h \
     install_progress_dialog.h \
     phone_app_actions.h \
@@ -196,6 +198,11 @@ macx {
     notifier_bundle.files = fup_notifier
     notifier_bundle.path = Contents/Resources
     QMAKE_BUNDLE_DATA += notifier_bundle
+
+    # Document icons of the two file types FUP installs (.apk, .aab); see tools/make_file_icons.swift.
+    file_icons.files = $$PWD/imgs/file_icons/fup_apk.icns $$PWD/imgs/file_icons/fup_aab.icns
+    file_icons.path = Contents/Resources
+    QMAKE_BUNDLE_DATA += file_icons
 }
 
 # Default rules for deployment.

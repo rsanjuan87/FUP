@@ -20,6 +20,7 @@
 #include "ui_mainwindow.h"
 #include "Defs.h"
 #include "configdialog.h"
+#include "modal_guard.h"
 #include "device_picker.h"
 #include "call_permission_dialog.h"
 #include "popup_style.h"
@@ -526,6 +527,8 @@ void MainWindow::init(){
                         [this]() { ui->actionSettings->trigger(); });
 #endif
     trayMenu->addSeparator();
+    // Rescue: a dialog hidden behind other windows blocks the rest of FUP; this menu still works.
+    trayMenu->addAction(tr("Bring dialogs to front", "tray.bring_dialogs"), this, []() { ModalGuard::raiseModal(); });
     trayMenu->addAction(tr("Quit", "tray.quit"), this, [this]() {
         if (confirmQuit())
             qApp->quit();
@@ -533,6 +536,7 @@ void MainWindow::init(){
 
     // Only an anchor for the per-phone status rows; the menu itself holds global actions.
     trayShowAction->setVisible(false);
+    connect(tray, &QSystemTrayIcon::activated, this, [](QSystemTrayIcon::ActivationReason) { ModalGuard::raiseModal(); });
     connect(tray, &QSystemTrayIcon::messageClicked, this, [this]() {
         if (appUpdateReleaseUrl.isEmpty()) {
             if (lastDeniedAge.isValid() && lastDeniedAge.elapsed() < 30000 && !lastDeniedBundle.isEmpty()) {
@@ -2656,6 +2660,10 @@ void MainWindow::ensureDeviceCenter()
 
 void MainWindow::showControlCenter()
 {
+    // A dialog that is open (and may be hidden behind other windows) comes first: the rest of FUP is
+    // blocked until it is answered.
+    if (ModalGuard::raiseModal())
+        return;
     if (isMinimized())
         setWindowState(windowState() & ~Qt::WindowMinimized);
 

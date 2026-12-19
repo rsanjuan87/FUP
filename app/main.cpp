@@ -33,6 +33,7 @@
 
 #include "mainwindow.h"
 #include "application.h"
+#include "modal_guard.h"
 #include <cstdio>
 #include "server.h"
 
@@ -218,6 +219,7 @@ int main(int argc, char *argv[]) {
     }
 
     platform_style::install(app); // Windows/Linux native look; no-op on macOS
+    ModalGuard::instance().install();   // modal dialogs always come to the front
 
     // Qt6: Many types are auto-registered, but we keep these for custom types
     qRegisterMetaType<QList<LauncherInfo*>>();

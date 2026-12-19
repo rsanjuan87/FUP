@@ -164,6 +164,22 @@ bool isDockVisible()
     return g_dockVisible;
 }
 
+void activateApplication()
+{
+    [[NSApplication sharedApplication] activateIgnoringOtherApps:YES];
+}
+
+void setFloatingLevel(QWidget *window)
+{
+    NSWindow *nswin = nativeWindow(window);
+    if (!nswin)
+        return;
+    nswin.level = NSFloatingWindowLevel;
+    nswin.collectionBehavior = nswin.collectionBehavior | NSWindowCollectionBehaviorCanJoinAllSpaces
+                               | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    [nswin orderFrontRegardless];
+}
+
 void openNotificationSettings()
 {
     openNotificationSettings(QString::fromNSString([[NSBundle mainBundle] bundleIdentifier]));

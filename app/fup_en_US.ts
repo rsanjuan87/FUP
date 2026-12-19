@@ -813,6 +813,36 @@ Use it only if you need a sharper picture in big windows.</translation>
         <comment>settings.install.file_menu.failed</comment>
         <translation>Could not change the right-click menu entries of your file manager.</translation>
     </message>
+    <message>
+        <source>Request the menu entry again</source>
+        <comment>settings.install.file_menu.request</comment>
+        <translation>Request the menu entry again</translation>
+    </message>
+    <message>
+        <source>Menu entry</source>
+        <comment>settings.install.file_menu.status</comment>
+        <translation>Menu entry</translation>
+    </message>
+    <message>
+        <source>On.</source>
+        <comment>settings.install.file_menu.on</comment>
+        <translation>On.</translation>
+    </message>
+    <message>
+        <source>Off in the system. Turn it on in System Settings &gt; Extensions &gt; Finder.</source>
+        <comment>settings.install.file_menu.off</comment>
+        <translation>Off in the system. Turn it on in System Settings &gt; Extensions &gt; Finder.</translation>
+    </message>
+    <message>
+        <source>Not added.</source>
+        <comment>settings.install.file_menu.none</comment>
+        <translation>Not added.</translation>
+    </message>
+    <message>
+        <source>Open the extension settings...</source>
+        <comment>onboarding.menu.open</comment>
+        <translation>Open the extension settings...</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>
@@ -3210,6 +3240,11 @@ You can check the tools again any time from Settings or the tray menu.</translat
         <comment>app.msg.uninstall_failed</comment>
         <translation>Could not uninstall %1.</translation>
     </message>
+    <message>
+        <source>Bring dialogs to front</source>
+        <comment>tray.bring_dialogs</comment>
+        <translation>Bring dialogs to front</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>
@@ -3401,6 +3436,41 @@ You can check the tools again any time from Settings or the tray menu.</translat
         <source>Cancel</source>
         <comment>onboarding.cancel_button</comment>
         <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Install apps from your files</source>
+        <comment>onboarding.menu.title</comment>
+        <translation>Install apps from your files</translation>
+    </message>
+    <message>
+        <source>Right-click an .apk or .aab file and choose "Install on Android with FUP".</source>
+        <comment>onboarding.menu.sub</comment>
+        <translation>Right-click an .apk or .aab file and choose "Install on Android with FUP".</translation>
+    </message>
+    <message>
+        <source>Add it to the right-click menu</source>
+        <comment>onboarding.menu.allow</comment>
+        <translation>Add it to the right-click menu</translation>
+    </message>
+    <message>
+        <source>Open the extension settings...</source>
+        <comment>onboarding.menu.open</comment>
+        <translation>Open the extension settings...</translation>
+    </message>
+    <message>
+        <source>The menu entry is on. You can turn it off later in Settings.</source>
+        <comment>onboarding.menu.ok</comment>
+        <translation>The menu entry is on. You can turn it off later in Settings.</translation>
+    </message>
+    <message>
+        <source>The entry exists but the system keeps it off. Turn it on in System Settings &gt; Extensions &gt; Finder.</source>
+        <comment>onboarding.menu.disabled</comment>
+        <translation>The entry exists but the system keeps it off. Turn it on in System Settings &gt; Extensions &gt; Finder.</translation>
+    </message>
+    <message>
+        <source>Not added yet. This is optional: you can also add it later in Settings.</source>
+        <comment>onboarding.menu.none</comment>
+        <translation>Not added yet. This is optional: you can also add it later in Settings.</translation>
     </message>
 </context>
 <context>

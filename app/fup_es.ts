@@ -813,6 +813,36 @@ Use it only if you need a sharper picture in big windows.</source>
         <comment>settings.install.file_menu.failed</comment>
         <translation>No se pudieron cambiar las entradas del menú de clic derecho de tu explorador de archivos.</translation>
     </message>
+    <message>
+        <source>Request the menu entry again</source>
+        <comment>settings.install.file_menu.request</comment>
+        <translation>Solicitar de nuevo la entrada del menú</translation>
+    </message>
+    <message>
+        <source>Menu entry</source>
+        <comment>settings.install.file_menu.status</comment>
+        <translation>Entrada del menú</translation>
+    </message>
+    <message>
+        <source>On.</source>
+        <comment>settings.install.file_menu.on</comment>
+        <translation>Activa.</translation>
+    </message>
+    <message>
+        <source>Off in the system. Turn it on in System Settings &gt; Extensions &gt; Finder.</source>
+        <comment>settings.install.file_menu.off</comment>
+        <translation>Desactivada en el sistema. Actívala en Ajustes del Sistema &gt; Extensiones &gt; Finder.</translation>
+    </message>
+    <message>
+        <source>Not added.</source>
+        <comment>settings.install.file_menu.none</comment>
+        <translation>No añadida.</translation>
+    </message>
+    <message>
+        <source>Open the extension settings...</source>
+        <comment>onboarding.menu.open</comment>
+        <translation>Abrir los ajustes de extensiones...</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>
@@ -3210,6 +3240,11 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <comment>app.msg.uninstall_failed</comment>
         <translation>No se pudo desinstalar %1.</translation>
     </message>
+    <message>
+        <source>Bring dialogs to front</source>
+        <comment>tray.bring_dialogs</comment>
+        <translation>Traer los diálogos al frente</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>
@@ -3401,6 +3436,41 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <source>Cancel</source>
         <comment>onboarding.cancel_button</comment>
         <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Install apps from your files</source>
+        <comment>onboarding.menu.title</comment>
+        <translation>Instala apps desde tus archivos</translation>
+    </message>
+    <message>
+        <source>Right-click an .apk or .aab file and choose "Install on Android with FUP".</source>
+        <comment>onboarding.menu.sub</comment>
+        <translation>Haz clic derecho en un archivo .apk o .aab y elige «Install on Android with FUP».</translation>
+    </message>
+    <message>
+        <source>Add it to the right-click menu</source>
+        <comment>onboarding.menu.allow</comment>
+        <translation>Añadirlo al menú de clic derecho</translation>
+    </message>
+    <message>
+        <source>Open the extension settings...</source>
+        <comment>onboarding.menu.open</comment>
+        <translation>Abrir los ajustes de extensiones...</translation>
+    </message>
+    <message>
+        <source>The menu entry is on. You can turn it off later in Settings.</source>
+        <comment>onboarding.menu.ok</comment>
+        <translation>La entrada del menú está activa. Puedes desactivarla luego en Ajustes.</translation>
+    </message>
+    <message>
+        <source>The entry exists but the system keeps it off. Turn it on in System Settings &gt; Extensions &gt; Finder.</source>
+        <comment>onboarding.menu.disabled</comment>
+        <translation>La entrada existe pero el sistema la mantiene desactivada. Actívala en Ajustes del Sistema &gt; Extensiones &gt; Finder.</translation>
+    </message>
+    <message>
+        <source>Not added yet. This is optional: you can also add it later in Settings.</source>
+        <comment>onboarding.menu.none</comment>
+        <translation>Aún no se ha añadido. Es opcional: también puedes añadirla luego en Ajustes.</translation>
     </message>
 </context>
 <context>

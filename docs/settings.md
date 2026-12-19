@@ -47,3 +47,12 @@ needs a system tray (some GNOME setups have none; the window can still be opened
 
 `FUP_SKIN_SNAPSHOT_DIR=<absolute dir> FUP.app/Contents/MacOS/FUP` also writes `settings_1.png` to
 `settings_4.png`, one per page (see `docs/notification_skins.md`).
+
+## Dialogs never get lost (ModalGuard)
+
+FUP lives in the tray, so a modal dialog could open behind another program's window and, since it blocks the rest
+of FUP, there was no way to reach it. `ModalGuard` (`app/modal_guard.{h,cpp}`) installs an application event filter:
+every modal dialog is brought to the front and activated when shown, kept in the floating level (macOS) or topmost
+(Windows) while FUP is not the active application (the system resets it then), and raised again when the Dock icon,
+the tray icon, a second launch or the tray item "Bring dialogs to front" is used. On macOS it also joins every Space
+and shows over full-screen apps.
