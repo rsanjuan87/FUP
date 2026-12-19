@@ -256,3 +256,10 @@ generic definition.
 | Android (Kotlin) and desktop (Qt/C++) client code | `valeria` |
 | HTTP contract between desktop and Android | `lucia` |
 | Builds, signing, packaging, distribution | `pablo` |
+
+## Rules of this workspace
+
+- Work reaches `main` through a feature or fix branch (merge with `--no-ff`, no push, branches are kept).
+- After every merge to `main`, rebuild and refresh the bundle in `dist/`: `tools/package_macos.sh /Users/san/Projects/FUP/dist`
+  (it rebuilds the companion APK first if `server/` changed: `cd server && ./gradlew assembleDebug`). `dist/FUP.app`
+  must always match `main`.
