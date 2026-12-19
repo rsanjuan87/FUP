@@ -240,9 +240,9 @@ private:
     void retryPendingLaunch();
     /// Short message: in the status bar while the window is visible, else a tray balloon.
     void showTrayInfo(const QString &text, bool isError = false);
-    void checkAppForUpdates();
+    void checkAppForUpdates(bool silent = false);
     void showAppUpdateCheckResult(bool ok, const QString &latestVersion = QString(),
-                                 const QString &releaseUrl = QString());
+                                 const QString &releaseUrl = QString(), bool silent = false);
 
     // ---- Per-app native launchers and context menus ----
     void showAppContextMenu(QToolButton *btn, const QPoint &globalPos);
