@@ -59,7 +59,7 @@ QLabel *hint(const QString &text, QWidget *parent) {
 } // namespace
 
 DeviceSettingsPanel::DeviceSettingsPanel(Config *configArg, QWidget *parent)
-    : QTabWidget(parent), config(configArg)
+    : PreferencesTabWidget(parent), config(configArg)
 {
     setDocumentMode(true);
     setUsesScrollButtons(true);
@@ -68,17 +68,17 @@ DeviceSettingsPanel::DeviceSettingsPanel(Config *configArg, QWidget *parent)
     auto *holderLayout = new QVBoxLayout(generalHolder);
     holderLayout->setContentsMargins(0, 0, 0, 0);
 
-    addTab(scrolled(buildHomePage(), this), tr("Apps", "cc.tab.apps"));
-    addTab(scrolled(buildAlertsPage(), this), tr("Notifications and calls", "cc.page.alerts"));
+    addTab(scrolled(buildHomePage(), this), QStringLiteral("square.grid.2x2"), tr("Apps", "cc.tab.apps"));
+    addTab(scrolled(buildAlertsPage(), this), QStringLiteral("bell.badge"), tr("Notifications and calls", "cc.page.alerts"));
 
     auto *mediaContent = new QWidget;
     auto *mediaLayout = pageLayout(mediaContent);
     mediaLayout->addWidget(buildDisplayPage());
     mediaLayout->addWidget(buildAudioPage());
     mediaLayout->addStretch(1);
-    addTab(scrolled(mediaContent, this), tr("Display and audio", "cc.tab.display_audio"));
+    addTab(scrolled(mediaContent, this), QStringLiteral("display"), tr("Display and audio", "cc.tab.display_audio"));
 
-    addTab(scrolled(buildDevicePage(), this), tr("Device", "cc.tab.device"));
+    addTab(scrolled(buildDevicePage(), this), QStringLiteral("iphone"), tr("Device", "cc.tab.device"));
 }
 
 void DeviceSettingsPanel::setGeneralPage(QWidget *page)

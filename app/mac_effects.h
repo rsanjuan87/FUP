@@ -152,6 +152,9 @@ bool setFolderIcon(const QString &path, const QImage &badge, qreal side = 0.5, q
 /// materials). Empty when unavailable.
 QString debugDescribe(QWidget *window);
 
+/// SF Symbol drawn at `px` pixels (device pixels) in `color`; null image when the symbol is unknown.
+QImage symbolImage(const QString &name, int px, const QColor &color);
+
 #else
 
 inline void setDockVisible(bool) {}
@@ -189,6 +192,7 @@ inline bool setFolderIcon(const QString &, const QImage &, qreal = 0.5, qreal = 
     return false;
 }
 inline QString debugDescribe(QWidget *) { return QString(); }
+inline QImage symbolImage(const QString &, int, const QColor &) { return QImage(); }
 
 #endif
 

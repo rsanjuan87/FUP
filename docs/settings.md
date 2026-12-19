@@ -71,3 +71,9 @@ Settings > General > Appearance > "Dialog style" (`ui/dialogStyle`, `native` by 
 Choosing a phone in the control center saves it (`ui/lastDevice`). `MainWindow::preferredDeviceId()` decides what
 the control center shows: the phone chosen in this run, else the last one when it is still known, else the current
 one, so reopening FUP (or its window) lands on the phone the user was looking at, not always the first.
+
+# Native look of the settings windows
+
+Global settings and the device settings (control center) use `PreferencesTabWidget` (`app/preferences_tabs.{h,cpp}`):
+an icon-over-label tab bar like the macOS preferences windows (SF Symbols via `mac_effects::symbolImage`, accent on the
+selected tab) and flat groups (bold title and a divider instead of a box).

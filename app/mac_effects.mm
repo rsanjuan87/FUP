@@ -874,3 +874,39 @@ QString debugDescribe(QWidget *window)
 
 } // namespace mac_effects
 #endif
+
+// SF Symbol -> QImage (ARGB32 premultiplied), tinted with `color`.
+QImage mac_effects::symbolImage(const QString &name, int px, const QColor &color)
+{
+    if (@available(macOS 11.0, *)) {
+        NSImage *symbol = [NSImage imageWithSystemSymbolName:name.toNSString() accessibilityDescription:nil];
+        if (symbol == nil)
+            return QImage();
+        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:px * 0.8
+                                                                                           weight:NSFontWeightRegular
+                                                                                            scale:NSImageSymbolScaleMedium];
+        symbol = [symbol imageWithSymbolConfiguration:cfg];
+        QImage out(px, px, QImage::Format_ARGB32_Premultiplied);
+        out.fill(Qt::transparent);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(out.bits(), px, px, 8, out.bytesPerLine(), space,
+                                                 kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+        CGColorSpaceRelease(space);
+        if (ctx == nullptr)
+            return QImage();
+        NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext:gc];
+        const NSSize s = symbol.size;
+        const CGFloat k = MIN(px / s.width, px / s.height);
+        const NSRect target = NSMakeRect((px - s.width * k) / 2, (px - s.height * k) / 2, s.width * k, s.height * k);
+        [symbol drawInRect:target];
+        CGContextSetBlendMode(ctx, kCGBlendModeSourceIn);
+        CGContextSetRGBFillColor(ctx, color.redF(), color.greenF(), color.blueF(), color.alphaF());
+        CGContextFillRect(ctx, CGRectMake(0, 0, px, px));
+        [NSGraphicsContext restoreGraphicsState];
+        CGContextRelease(ctx);
+        return out;
+    }
+    return QImage();
+}

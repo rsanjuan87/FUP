@@ -22,6 +22,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
+#include "preferences_tabs.h"
 #include <QTabWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -74,11 +75,11 @@ ConfigDialog::ConfigDialog(QWidget *parent) : QDialog(parent){
     setMinimumWidth(560);
 
     auto *root = new QVBoxLayout(this);
-    tabs = new QTabWidget(this);
-    tabs->addTab(buildGeneralPage(), tr("General", "settings.tab.general"));
-    tabs->addTab(buildNotificationsPage(), tr("Notifications", "settings.tab.notifications"));
-    tabs->addTab(buildWindowsPage(), tr("Windows", "settings.tab.windows"));
-    tabs->addTab(buildAdvancedPage(), tr("Advanced", "settings.tab.advanced"));
+    tabs = new PreferencesTabWidget(this);
+    tabs->addTab(buildGeneralPage(), QStringLiteral("gearshape"), tr("General", "settings.tab.general"));
+    tabs->addTab(buildNotificationsPage(), QStringLiteral("bell"), tr("Notifications", "settings.tab.notifications"));
+    tabs->addTab(buildWindowsPage(), QStringLiteral("macwindow"), tr("Windows", "settings.tab.windows"));
+    tabs->addTab(buildAdvancedPage(), QStringLiteral("gearshape.2"), tr("Advanced", "settings.tab.advanced"));
     root->addWidget(tabs, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &ConfigDialog::accept);
