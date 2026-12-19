@@ -14,6 +14,8 @@
 
 namespace {
 
+QString lastLineOnly(const QString &output);
+
 constexpr qint64 kMaxFileBytes = 4LL * 1024 * 1024 * 1024;   // adb itself refuses far less than this
 constexpr int kInstallTimeoutMs = 10 * 60 * 1000;
 constexpr int kBuildTimeoutMs = 5 * 60 * 1000;
@@ -31,7 +33,55 @@ QString failureCode(const QString &output)
     return m.hasMatch() ? m.captured(1) : QString();
 }
 
+/// The line of a tool's output that says what went wrong. A Java stack trace ends in "... 13 more",
+/// which says nothing, so the first line that names a failure or an exception wins.
 QString lastLine(const QString &output)
+{
+    const QStringList all = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    QString exception, plainLine;
+    for (const QString &raw : all) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1String("at ")) || line.startsWith(QLatin1String("..."))
+            || line.startsWith(QLatin1String("Performing")))
+            continue;
+        if (line.startsWith(QLatin1String("Failure")) || line.contains(QLatin1String("INSTALL_"))
+            || line.startsWith(QLatin1String("adb: error"), Qt::CaseInsensitive) || line.startsWith(QLatin1String("error:"), Qt::CaseInsensitive))
+            return line.left(300);
+        if (exception.isEmpty() && line.contains(QLatin1String("Exception")))
+            exception = line.left(300);
+        if (plainLine.isEmpty() && !line.startsWith(QLatin1String("Caused by")))
+            plainLine = line.left(300);
+    }
+    // "Exception occurred while executing 'install':" is followed by the actual reason.
+    auto withNext = [&all](const QString &line) {
+        if (!line.endsWith(QLatin1Char(':')))
+            return line;
+        bool seen = false;
+        for (const QString &raw : all) {
+            const QString next = raw.trimmed();
+            if (seen && !next.isEmpty() && !next.startsWith(QLatin1String("at ")))
+                return (line + QLatin1Char(' ') + next).left(300);
+            if (next.startsWith(line.left(40)))
+                seen = true;
+        }
+        return line;
+    };
+    if (!exception.isEmpty())
+        return withNext(exception);
+    if (!plainLine.isEmpty())
+        return withNext(plainLine);
+    return lastLineOnly(output);
+}
+
+QString trimmedDetail(const QString &output)
+{
+    QString text = output;
+    text.remove(QLatin1Char('\r'));
+    text = text.trimmed();
+    return text.size() > 8000 ? text.left(8000) + QStringLiteral("\n...") : text;
+}
+
+QString lastLineOnly(const QString &output)
 {
     const QStringList lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     for (int i = lines.size() - 1; i >= 0; --i) {
@@ -217,6 +267,7 @@ void ApkInstaller::installApk(const QString &adbPath, const QString &serial, con
             } else {
                 r.error = describeFailure(QString(), lastLine(output));
             }
+            r.detail = trimmedDetail(output);
             finish(r);
             return;
         }
@@ -234,6 +285,7 @@ void ApkInstaller::installApk(const QString &adbPath, const QString &serial, con
             } else {
                 r.errorCode = failureCode(installOutput);
                 r.error = describeFailure(r.errorCode, lastLine(installOutput));
+                r.detail = trimmedDetail(installOutput);
             }
             install->deleteLater();
             finish(r);
@@ -310,6 +362,7 @@ void ApkInstaller::installBundle(const QString &adbPath, const QString &serial, 
         if (status != QProcess::NormalExit || code != 0 || !QFileInfo::exists(apks)) {
             Result r = base;
             r.error = describeFailure(QString(), lastLine(output));
+            r.detail = trimmedDetail(output);
             report(r);
             return;
         }
@@ -326,6 +379,7 @@ void ApkInstaller::installBundle(const QString &adbPath, const QString &serial, 
             } else {
                 r.errorCode = failureCode(installOutput);
                 r.error = describeFailure(r.errorCode, lastLine(installOutput));
+                r.detail = trimmedDetail(installOutput);
             }
             install->deleteLater();
             Q_UNUSED(tmp)   // the temporary folder lives until here

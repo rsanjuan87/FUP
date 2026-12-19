@@ -4307,6 +4307,21 @@ Solo toma un minuto.</translation>
         <comment>apk.progress.install</comment>
         <translation>Instalando en el teléfono...</translation>
     </message>
+    <message>
+        <source>View details</source>
+        <comment>apk.progress.details</comment>
+        <translation>Ver detalle</translation>
+    </message>
+    <message>
+        <source>Hide details</source>
+        <comment>apk.progress.details_hide</comment>
+        <translation>Ocultar detalle</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <comment>apk.progress.copy</comment>
+        <translation>Copiar</translation>
+    </message>
 </context>
 <context>
     <name>FileMenuPage</name>
@@ -4344,6 +4359,37 @@ Solo toma un minuto.</translation>
         <source>Not added yet. This is optional: you can also add it later in Settings.</source>
         <comment>onboarding.menu.none</comment>
         <translation>Aún no se ha añadido. Es opcional: también puedes añadirla luego en Ajustes.</translation>
+    </message>
+</context>
+<context>
+    <name>StartupSplash</name>
+    <message>
+        <source>Starting...</source>
+        <comment>splash.starting</comment>
+        <translation>Iniciando...</translation>
+    </message>
+    <message>
+        <source>Loading the window...</source>
+        <comment>splash.window</comment>
+        <translation>Cargando la ventana...</translation>
+    </message>
+    <message>
+        <source>Looking for devices...</source>
+        <comment>splash.phones</comment>
+        <translation>Buscando dispositivos...</translation>
+    </message>
+</context>
+<context>
+    <name>QObject</name>
+    <message>
+        <source>Loading the window...</source>
+        <comment>splash.window</comment>
+        <translation>Cargando la ventana...</translation>
+    </message>
+    <message>
+        <source>Looking for devices...</source>
+        <comment>splash.phones</comment>
+        <translation>Buscando dispositivos...</translation>
     </message>
 </context>
 </TS>

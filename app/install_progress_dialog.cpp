@@ -1,9 +1,18 @@
 #include "install_progress_dialog.h"
 
 #include "mac_effects.h"
+#include "mac_material.h"
+#include "native_dialogs.h"
 #include "popup_style.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QPlainTextEdit>
+#include <QIcon>
+#include <QMouseEvent>
+#include <QPainterPath>
+#include <QWindow>
 #include <QPainter>
 #include <QLabel>
 #include <QPushButton>
@@ -82,12 +91,33 @@ InstallProgressDialog::InstallProgressDialog(QWidget *parent) : QDialog(parent)
     // A small window that floats above FUP's others; the app keeps working behind it.
     setWindowFlag(Qt::WindowStaysOnTopHint, true);
     setMinimumWidth(440);
-
+#ifdef Q_OS_MAC
+    // The look of a system alert: no title bar, rounded translucent card, the app icon on top.
+    alertLook = native_dialogs::enabled();
+#endif
     auto *root = new QVBoxLayout(this);
     root->setSpacing(10);
+    if (alertLook) {
+        setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+        setAttribute(Qt::WA_TranslucentBackground);
+        setFixedWidth(460);
+        root->setContentsMargins(26, 24, 26, 22);
+        root->setSpacing(12);
+        auto *icon = new QLabel(this);
+        icon->setFixedSize(64, 64);
+        // Scaled by hand: QIcon may hand back a bigger pixmap than asked for, and the label would crop it.
+        const qreal dpr = qMax<qreal>(2.0, devicePixelRatioF());
+        QPixmap pixmap = QPixmap(QStringLiteral(":/icon_mac")).scaled(QSize(64, 64) * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        pixmap.setDevicePixelRatio(dpr);
+        icon->setPixmap(pixmap);
+        root->addWidget(icon, 0, Qt::AlignLeft);
+        material = new MacMaterial(this, mac_effects::Material::Popover, mac_effects::Blending::BehindWindow, 26);
+    }
     summary = new QLabel(this);
     QFont bold = summary->font();
     bold.setBold(true);
+    if (alertLook)
+        bold.setPixelSize(15);
     summary->setFont(bold);
     root->addWidget(summary);
 
@@ -100,14 +130,34 @@ InstallProgressDialog::InstallProgressDialog(QWidget *parent) : QDialog(parent)
     rows->setSpacing(8);
     rows->addStretch(1);
     area->setWidget(content);
-    area->setMinimumHeight(120);
+    area->setMinimumHeight(alertLook ? 200 : 120);
+    if (alertLook) {
+        // Part of the card, not a dark box on it.
+        area->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }"));
+        area->viewport()->setAutoFillBackground(false);
+        content->setAutoFillBackground(false);
+    }
     root->addWidget(area, 1);
 
     auto *buttons = new QHBoxLayout;
-    buttons->addStretch(1);
     closeButton = new QPushButton(tr("Close", "apk.progress.close"), this);
     connect(closeButton, &QPushButton::clicked, this, &QDialog::hide);
-    buttons->addWidget(closeButton);
+    if (alertLook) {
+        // Full width, rounded, like the buttons of a system alert.
+        closeButton->setFixedHeight(36);
+        closeButton->setCursor(Qt::PointingHandCursor);
+        const bool dark = popup_style::isDark(palette());
+        closeButton->setStyleSheet(QStringLiteral(
+            "QPushButton { border: none; border-radius: 18px; font-size: 14px; background: %1; color: %2; }"
+            "QPushButton:hover { background: %3; }")
+            .arg(dark ? QStringLiteral("rgba(255,255,255,0.14)") : QStringLiteral("rgba(0,0,0,0.08)"),
+                 dark ? QStringLiteral("#F2F4F7") : QStringLiteral("#14161A"),
+                 dark ? QStringLiteral("rgba(255,255,255,0.22)") : QStringLiteral("rgba(0,0,0,0.14)")));
+        buttons->addWidget(closeButton, 1);
+    } else {
+        buttons->addStretch(1);
+        buttons->addWidget(closeButton);
+    }
     root->addLayout(buttons);
 
     closeTimer = new QTimer(this);
@@ -198,7 +248,7 @@ void InstallProgressDialog::setStage(int id, const QString &stage, int percent)
     }
 }
 
-void InstallProgressDialog::setFinished(int id, bool ok, const QString &error, const QString &detail)
+void InstallProgressDialog::setFinished(int id, bool ok, const QString &error, const QString &code, const QString &details)
 {
     auto it = byId.find(id);
     if (it == byId.end())
@@ -214,16 +264,103 @@ void InstallProgressDialog::setFinished(int id, bool ok, const QString &error, c
     } else {
         it->state->setText(QStringLiteral("✗"));
         QString text = plain(error, 400);
-        if (!detail.isEmpty())
-            text += QStringLiteral("  (") + plain(detail, 80) + QLatin1Char(')');
+        if (!code.isEmpty())
+            text += QStringLiteral("  (") + plain(code, 80) + QLatin1Char(')');
         it->message->setText(text);
         p.setColor(QPalette::WindowText, QColor(0xD6, 0x3B, 0x3B));
+        // "View details": the whole output of the tool, selectable, with a copy button.
+        QString full = code.isEmpty() ? QString() : code + QStringLiteral("\n\n");
+        full += details.isEmpty() ? error : details;
+        auto *box = new QWidget(it->widget);
+        auto *boxLayout = new QVBoxLayout(box);
+        boxLayout->setContentsMargins(0, 2, 0, 0);
+        boxLayout->setSpacing(6);
+        auto *buttonRow = new QHBoxLayout;
+        buttonRow->setSpacing(10);
+        auto *toggle = new QPushButton(tr("View details", "apk.progress.details"), box);
+        toggle->setFlat(true);
+        toggle->setCursor(Qt::PointingHandCursor);
+        auto *copy = new QPushButton(tr("Copy", "apk.progress.copy"), box);
+        copy->setFlat(true);
+        copy->setCursor(Qt::PointingHandCursor);
+        QPalette linkPalette = toggle->palette();
+        linkPalette.setColor(QPalette::ButtonText, palette().color(QPalette::Active, QPalette::Highlight));
+        toggle->setPalette(linkPalette);
+        copy->setPalette(linkPalette);
+        buttonRow->addWidget(toggle);
+        buttonRow->addWidget(copy);
+        buttonRow->addStretch(1);
+        boxLayout->addLayout(buttonRow);
+        auto *text_ = new QPlainTextEdit(box);
+        text_->setReadOnly(true);
+        text_->setPlainText(popup_style::sanitizePlain(full, 9000));
+        text_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+        QFont mono(QStringLiteral("Menlo"));
+        mono.setStyleHint(QFont::Monospace);
+        mono.setPixelSize(11);
+        text_->setFont(mono);
+        text_->setFixedHeight(150);
+        text_->hide();
+        boxLayout->addWidget(text_);
+        connect(toggle, &QPushButton::clicked, this, [this, text_, toggle]() {
+            const bool show = !text_->isVisible();
+            text_->setVisible(show);
+            toggle->setText(show ? tr("Hide details", "apk.progress.details_hide") : tr("View details", "apk.progress.details"));
+            adjustSize();
+        });
+        const QString copied = full;
+        connect(copy, &QPushButton::clicked, this, [copied]() { QGuiApplication::clipboard()->setText(copied); });
+        // Under the message, in the text column of the row.
+        if (auto *rowLayout = qobject_cast<QHBoxLayout *>(it->widget->layout())) {
+            if (rowLayout->count() > 1) {
+                if (auto *column = qobject_cast<QVBoxLayout *>(rowLayout->itemAt(1)->layout()))
+                    column->addWidget(box);
+            }
+        }
+        it->detailBox = box;
     }
     it->message->setPalette(p);
     refreshSummary();
     if (!isVisible())
         bringToFront();
     scheduleAutoClose();
+}
+
+void InstallProgressDialog::paintEvent(QPaintEvent *event)
+{
+    if (!alertLook) {
+        QDialog::paintEvent(event);
+        return;
+    }
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 26, 26);
+    const bool dark = popup_style::isDark(palette());
+    QColor tint = dark ? QColor(0x2A, 0x2A, 0x2C) : QColor(0xF6, 0xF6, 0xF6);
+    // The vibrancy is the surface; a tint keeps the text readable. Without it the tint is solid.
+    tint.setAlpha(material != nullptr && material->isActive() ? (dark ? 120 : 140) : 255);
+    p.fillPath(path, tint);
+    p.setPen(QPen(dark ? QColor(255, 255, 255, 30) : QColor(0, 0, 0, 30), 1));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(path);
+}
+
+void InstallProgressDialog::showEvent(QShowEvent *event)
+{
+    QDialog::showEvent(event);
+#ifdef Q_OS_MAC
+    if (alertLook)
+        mac_effects::setSystemShadow(this, true);
+#endif
+}
+
+void InstallProgressDialog::mousePressEvent(QMouseEvent *event)
+{
+    // No title bar in the alert look: dragging the surface moves the window.
+    if (alertLook && event->button() == Qt::LeftButton && windowHandle() != nullptr)
+        windowHandle()->startSystemMove();
+    QDialog::mousePressEvent(event);
 }
 
 void InstallProgressDialog::bringToFront()
