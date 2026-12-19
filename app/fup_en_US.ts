@@ -3440,6 +3440,11 @@ You can check the tools again any time from Settings or the tray menu.</translat
         <comment>launcher.menu.settings</comment>
         <translation>Settings...</translation>
     </message>
+    <message>
+        <source>The phone has no adb connection yet. Connect it, then install again.</source>
+        <comment>apk.msg.no_adb</comment>
+        <translation>The phone has no adb connection yet. Connect it, then install again.</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>

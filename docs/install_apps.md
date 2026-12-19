@@ -151,3 +151,9 @@ clear tmp, **Restart** (`adb reboot`, confirmation) and **Wipe** (red trash symb
 FUP always shows the picker (list or icons), even with a single phone reachable over adb. Right after FUP starts, the install waits up to
 5 s for phones that are known but not yet back online (`MainWindow::installFilesWhenSettled`), so a slow-to-appear second phone
 is not skipped. Phones reachable only over FUP Wi-Fi are not install targets.
+
+# Phones without adb, and bundles
+
+The picker also lists phones linked only over FUP Wi-Fi. Choosing one sends the .apk over Wi-Fi and the phone installs it
+(see "Install over Wi-Fi" in `docs/api-contract.md`). An .aab is built for the connected phone only (`bundletool build-apks
+--connected-device`: its CPU, density, languages; not a universal APK) and needs adb.

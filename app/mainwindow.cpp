@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "app_settings_dialog.h"
+#include "package_share.h"
 #include "native_dialogs.h"
 #include "wifi_pairing.h"
 #include "qrcodegen.hpp"
@@ -1475,7 +1476,8 @@ QList<Device *> MainWindow::installTargets() const
     if (devicesManager == nullptr)
         return targets;
     for (Device *dev : devicesManager->allDevices()) {
-        if (dev != nullptr && dev->online() && dev->adbPresent() && !dev->isRemote())
+        // A phone linked only over FUP Wi-Fi is offered too: choosing it opens the adb connection help.
+        if (dev != nullptr && dev->online() && ((dev->adbPresent() && !dev->isRemote()) || dev->commandChannelUp()))
             targets.append(dev);
     }
     return targets;
@@ -1497,8 +1499,7 @@ void MainWindow::installFilesWhenSettled(const QStringList &paths, int attempt)
     int known = 0;
     if (devicesManager != nullptr) {
         for (Device *dev : devicesManager->allDevices()) {
-            // A phone only reachable over FUP Wi-Fi cannot be installed on: it never becomes a target.
-            if (dev != nullptr && !dev->nulled() && !dev->isRemote())
+            if (dev != nullptr && !dev->nulled())
                 ++known;
         }
     }
@@ -1532,8 +1533,9 @@ void MainWindow::installFiles(const QStringList &paths)
         device_picker::Entry entry;
         entry.id = dev->id();
         entry.name = deviceDisplayName(dev->id());
-        entry.detail = transportOf(dev->adbSerial()) == QLatin1String("tcp") ? tr("Wi-Fi", "apk.transport.wifi")
-                                                                      : tr("USB", "apk.transport.usb");
+        entry.detail = (dev->isRemote() || transportOf(dev->adbSerial()) == QLatin1String("tcp"))
+                           ? tr("Wi-Fi", "apk.transport.wifi")
+                           : tr("USB", "apk.transport.usb");
         entry.icon = deviceIcon(dev->id(), 56, dpr);
         entries.append(entry);
     }
@@ -1542,8 +1544,9 @@ void MainWindow::installFiles(const QStringList &paths)
     device_picker::show(this, tr("Install %1 on...", "apk.pick.title").arg(what), entries, mode, QCursor::pos(),
                         [this, files](const QString &id) {
         Device *dev = devicesManager != nullptr ? devicesManager->get(id) : nullptr;
-        if (dev != nullptr)
-            enqueueInstall(dev, files);
+        if (dev == nullptr)
+            return;
+        enqueueInstall(dev, files);   // over adb, or over Wi-Fi when the phone has no adb link
     });
 }
 
@@ -1572,6 +1575,76 @@ void MainWindow::enqueueInstall(Device *device, const QStringList &files)
     startNextInstall();
 }
 
+void MainWindow::installOverWifi(Device *device, const QString &file)
+{
+    const QString name = QFileInfo(file).fileName();
+    const QString deviceName = deviceDisplayName(device->id());
+    QPointer<Device> guard(device);
+    auto *state = new QObject(this);   // owns the connections of this one install
+    auto finish = [this, state, name, deviceName](bool ok, const QString &error, const QString &detail) {
+        ApkInstaller::Result r;
+        r.file = name;
+        r.deviceName = deviceName;
+        r.ok = ok;
+        r.error = error;
+        r.detail = detail;
+        state->deleteLater();
+        onInstallFinished(r);
+    };
+    if (file.endsWith(QLatin1String(".aab"), Qt::CaseInsensitive)) {
+        finish(false, tr("A bundle (.aab) needs an adb connection to be adapted to the phone. Connect the phone with adb or install an .apk.",
+                         "apk.err.wifi_bundle"), QString());
+        return;
+    }
+    if (installProgress != nullptr)
+        installProgress->setStage(installRowId, QStringLiteral("build"), -1);
+    PackageShare::instance().share(file, [this, guard, state, finish, name](bool ok, const PackageShare::Info &info) {
+        if (guard.isNull() || !ok) {
+            finish(false, tr("The file could not be read.", "apk.err.bad_file"), QString());
+            return;
+        }
+        const QString shareId = info.id;
+        // Progress while the phone downloads, then the state the phone reports.
+        connect(&PackageShare::instance(), &PackageShare::progress, state, [this, shareId](const QString &id, qint64 sent, qint64 total) {
+            if (id == shareId && total > 0 && installProgress != nullptr)
+                installProgress->setStage(installRowId, QStringLiteral("push"), int(sent * 100 / total));
+        });
+        connect(guard.data(), &Device::installStateChanged, state,
+                [this, shareId, finish](const QString &share, const QString &st, const QString &error) {
+            if (share != shareId)
+                return;
+            if (st == QLatin1String("done")) {
+                PackageShare::instance().unshare(shareId);
+                finish(true, QString(), QString());
+            } else if (st == QLatin1String("failed")) {
+                PackageShare::instance().unshare(shareId);
+                QString text = error == QLatin1String("needs_permission")
+                                   ? tr("Allow FUP on the phone to install apps (a notification opens that setting), then try again.", "apk.err.wifi_permission")
+                                   : error == QLatin1String("checksum")
+                                         ? tr("The file arrived damaged. Try again.", "apk.err.wifi_checksum")
+                                         : tr("The phone could not install it.", "apk.err.wifi_failed");
+                finish(false, text, error);
+            } else if (st == QLatin1String("confirm") && installProgress != nullptr) {
+                installProgress->setStage(installRowId, QStringLiteral("install"), -1);
+            }
+        });
+        QJsonObject fields;
+        fields.insert("share", info.id);
+        fields.insert("size", double(info.size));
+        fields.insert("sha256", info.sha256);
+        fields.insert("name", name.left(120));
+        guard->sendCommand(QStringLiteral("install_package"), fields, [this, shareId, finish](const Device::CommandResult &result) {
+            if (result.ok)
+                return;   // accepted: the state events follow
+            PackageShare::instance().unshare(shareId);
+            finish(false, result.error == QLatin1String("needs_permission")
+                              ? tr("Allow FUP on the phone to install apps (a notification opens that setting), then try again.", "apk.err.wifi_permission")
+                              : tr("The phone did not accept the file (%1). Update the FUP app on the phone.", "apk.err.wifi_refused").arg(result.error),
+                   result.detail);
+        }, 15000);
+    });
+}
+
 void MainWindow::startNextInstall()
 {
     if (installRunning)
@@ -1588,6 +1661,11 @@ void MainWindow::startNextInstall()
         installRowId = job.rowId;
         if (installProgress != nullptr)
             installProgress->setRunning(job.rowId);
+        // FUP_FORCE_WIFI_INSTALL=1: development aid, uses the Wi-Fi path on a phone that has adb too.
+        if (job.device->isRemote() || qEnvironmentVariableIsSet("FUP_FORCE_WIFI_INSTALL")) {
+            installOverWifi(job.device.data(), job.file);
+            return;
+        }
         apkInstaller->install(config.adbPath(), job.device->adbSerial(), deviceDisplayName(job.device->id()), job.file);
         return;
     }

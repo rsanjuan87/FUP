@@ -807,3 +807,14 @@ restarts. The desktop re-creates both on every device connect.
 - New fields should be additive; unknown fields and message types are ignored.
 - Breaking changes require coordination between desktop and Android updates
   and a new contract number.
+
+## Install over Wi-Fi (phone without adb)
+
+- Desktop → phone, WebSocket command `install_package {share, size, sha256, name}`; the phone answers `result` at once
+  (`ok`, or `needs_permission`, `bad_request`).
+- Phone → desktop, HTTP `GET /v2/package/<share>` (`share` = 32 hex chars, valid 60 min, served by `PackageShare`): the phone streams the
+  file into a PackageInstaller session and checks size and SHA-256.
+- Phone → desktop, WebSocket event `install_state {share, state, error?}` with `state` = `downloading` | `confirm` | `done` | `failed`
+  (`error`: `needs_permission`, `checksum`, or the system message). Android asks the user to confirm unless the app may install silently;
+  the "install unknown apps" permission of FUP is needed once. Only `.apk`: a `.aab` needs adb (bundletool adapts it to the phone).
+- Companion versionCode 21. `FUP_FORCE_WIFI_INSTALL=1` makes the desktop use this path for any phone (QA).

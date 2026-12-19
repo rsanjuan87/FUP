@@ -1,4 +1,4 @@
-QT += core gui svg network widgets websockets
+QT += core gui svg network widgets websockets concurrent
 
 CONFIG += c++17
 
@@ -64,6 +64,7 @@ SOURCES += \
     native_launcher_writer.cpp \
     notification_skin.cpp \
     startup_splash.cpp \
+    package_share.cpp \
     app_settings_dialog.cpp \
     preferences_tabs.cpp \
     native_dialogs.cpp \
@@ -124,6 +125,7 @@ HEADERS += \
     mac_notifications.h \
     notification_skin.h \
     startup_splash.h \
+    package_share.h \
     app_settings_dialog.h \
     preferences_tabs.h \
     native_dialogs.h \

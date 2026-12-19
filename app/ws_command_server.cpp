@@ -195,6 +195,10 @@ void WsCommandServer::handleText(QWebSocket *socket, const QString &text)
                       message.value("detail").toString().left(256));
     } else if (type == QLatin1String("call_state")) {
         device->handleCallState(message);
+    } else if (type == QLatin1String("install_state")) {
+        emit device->installStateChanged(message.value("share").toString().left(40),
+                                         message.value("state").toString().left(24),
+                                         message.value("error").toString().left(160));
     } else if (type == QLatin1String("launch_on_display")) {
         // FUP Desktop (on the virtual display) asks the desktop to start an app there:
         // the phone-side app cannot start activities on a shell-created display itself.

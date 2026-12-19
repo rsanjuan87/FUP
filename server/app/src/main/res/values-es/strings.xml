@@ -89,4 +89,6 @@
     <string name="onboarding_skip">Omitir</string>
     <string name="update_allow_installs">Permite que FUP instale actualizaciones y vuelve.</string>
     <string name="update_no_installer">Este teléfono no tiene un instalador de apps disponible.</string>
+    <string name="install_needs_permission">Permite que FUP instale apps y vuelve a enviar el archivo.</string>
+    <string name="install_tap_to_confirm">Toca para confirmar la instalación.</string>
 </resources>
