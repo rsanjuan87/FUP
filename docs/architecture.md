@@ -272,3 +272,9 @@ User opens the launcher (Launchpad, Spotlight)
 On connect/resume the desktop only sends broadcasts to `BroadcastReceiver` (`fup:start_service`, `fup:get_launchers`, pairing).
 That starts the companion's process in the background, even after a force stop; the `MainActivity` is no longer launched,
 so the phone's user is not interrupted. Opening the app screen stays a manual action on the phone.
+
+## Control center and full-screen apps (macOS)
+
+`MainWindow::showControlCenter` makes FUP a regular app first (Dock icon), then shows the window and, if the Space in view
+is another app's full-screen window, moves the window to a normal desktop Space of that display
+(`mac_effects::moveToDesktopIfFullScreen`, window-server Spaces calls) before activating, so the user is taken to the desktop.

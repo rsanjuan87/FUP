@@ -89,3 +89,9 @@ against the GitHub latest release; it is silent unless a newer version exists (t
 Control center > device settings > Display and audio > Phone apps: **Coherence mode** = Same as global settings / On / Off
 (`deviceSetting "coherence"`, `Config::coherenceEnabled(deviceId)`). Window launching, the exit watcher, notification opening
 and the audio default of a phone use that value, not the global one. "Size per app" shows a line of text while empty.
+
+# Per-app settings
+
+Right-click an app in the control center > **Settings...** (`app/app_settings_dialog.{h,cpp}`): custom window size,
+density (DPI) and "open on the mirrored phone screen instead of its own window". Stored in the device settings
+(`dpi.app.<pkg>`, `phoneScreen.<pkg>`, size via `setScreenSize4Pkg`); they apply the next time the app opens.

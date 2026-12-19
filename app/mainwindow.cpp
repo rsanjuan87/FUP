@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "app_settings_dialog.h"
 #include "native_dialogs.h"
 #include "wifi_pairing.h"
 #include "qrcodegen.hpp"
@@ -1032,6 +1033,10 @@ void MainWindow::showAppContextMenu(QToolButton *btn, const QPoint &globalPos){
                        showTrayInfo(tr("Opening %1 on the phone screen...", "msg.opening_phone").arg(label));
                        launchApp(deviceId, pkgId, label, true);
                    });
+    menu.addAction(tr("Settings...", "launcher.menu.settings"), this, [this, deviceId, pkgId, label]() {
+        AppSettingsDialog dialog(&config, deviceId, pkgId, label, this);
+        dialog.exec();
+    });
     menu.addSeparator();
     const bool pinned = isPinnedToHome(deviceId, pkgId);
     menu.addAction(pinned ? tr("Remove from Home", "home.unpin") : tr("Pin to Home", "home.pin"), this,
@@ -1329,6 +1334,8 @@ void MainWindow::launchApp(const QString &deviceId, const QString &pkgId, const 
     // Coherence mode: one scrcpy window and virtual display per app.
     // Otherwise the app opens on the mirrored main screen.
     // onPhoneScreen forces the second behaviour for this launch.
+    // An app can be set to always open on the phone screen (its settings, in the context menu).
+    onPhoneScreen = onPhoneScreen || config.deviceSetting(deviceId, AppSettingsDialog::phoneScreenKey(pkgId)).toBool();
     const bool virtualDisplay = config.coherenceEnabled(deviceId) && !onPhoneScreen;
     const QString id = virtualDisplay ? pkgId : Defs::ActionMainScreen;
     const QString label = virtualDisplay ? actyLabel : deviceDisplayName(deviceId);
@@ -2825,9 +2832,16 @@ void MainWindow::showControlCenter()
     }
 
     showListPage();
+    // Regular app first: an accessory (Dock-less) app shows its windows over whatever Space is active,
+    // even the full-screen one of another app. As a regular app macOS takes the user to its desktop.
+    mac_effects::setDockVisible(true);
+    mac_effects::keepOnDesktop(this);
     show();
+    mac_effects::moveToDesktopIfFullScreen(this);
     raise();
     activateWindow();
+    // Activate once the window exists: macOS then switches to the Space the window lives on.
+    mac_effects::activateApplication();
 }
 
 void MainWindow::openControlCenter()
