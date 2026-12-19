@@ -175,11 +175,6 @@ QWidget *ConfigDialog::buildGeneralPage(){
     pickerModeCombo->addItem(tr("Icons", "settings.install.mode.icons"), "icons");
     selectData(pickerModeCombo, config->uiSetting("install/pickerMode", "list").toString());
     installForm->addRow(tr("Phone menu", "settings.install.mode"), pickerModeCombo);
-    singleDeviceCombo = new QComboBox(install);
-    singleDeviceCombo->addItem(tr("Install right away", "settings.install.single.install"), "install");
-    singleDeviceCombo->addItem(tr("Ask first", "settings.install.single.ask"), "ask");
-    selectData(singleDeviceCombo, config->uiSetting("install/singleDevice", "install").toString());
-    installForm->addRow(tr("With one phone connected", "settings.install.single"), singleDeviceCombo);
     if (FileIntegration::isSupported()) {
         fileMenuCheck = new QCheckBox(tr("Add \"Install on Android with FUP\" to the right-click menu of .apk and .aab",
                                          "settings.install.file_menu"), install);
@@ -633,7 +628,6 @@ void ConfigDialog::accept(){
         }
     }
     config->setUiSetting("install/pickerMode", pickerModeCombo->currentData().toString());
-    config->setUiSetting("install/singleDevice", singleDeviceCombo->currentData().toString());
     config->setUiSetting("wifi/autoLink", wifiLinkCheck->isChecked());
     config->setCheckUpdates(updatesCheck->isChecked());
     config->setUiSetting("updates/appAuto", appUpdatesCheck->isChecked());

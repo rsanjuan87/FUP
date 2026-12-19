@@ -32,7 +32,7 @@ FUP installs `.apk` and `.aab` files on a connected phone from the right-click m
 
 `app/device_picker.{h,cpp}`: a plain menu ("list") or a popup with a grid of device icons ("icons"), both showing
 the name and how the phone is connected (USB or Wi-Fi). The setting is `install/pickerMode`; the one-phone
-behavior is `install/singleDevice` (`install` or `ask`). `FUP_PICKER_PREVIEW=list|icons` shows a sample.
+behavior no longer exists: FUP always asks where to install, even with a single phone. `FUP_PICKER_PREVIEW=list|icons` shows a sample.
 
 ## Right-click entries (`app/file_integration.{h,cpp}`)
 
@@ -146,8 +146,8 @@ Device actions start disabled and are enabled only after a check of the selected
 Toolbar order of the device actions: Home (launchpad) first, then casting, audio, notifications, clear cache,
 clear tmp, **Restart** (`adb reboot`, confirmation) and **Wipe** (red trash symbol, emulators only).
 
-# Several phones: always ask
+# Always ask where to install
 
-With more than one phone reachable over adb, FUP asks where to install (picker). Right after FUP starts, the install waits up to
+FUP always shows the picker (list or icons), even with a single phone reachable over adb. Right after FUP starts, the install waits up to
 5 s for phones that are known but not yet back online (`MainWindow::installFilesWhenSettled`), so a slow-to-appear second phone
 is not skipped. Phones reachable only over FUP Wi-Fi are not install targets.
