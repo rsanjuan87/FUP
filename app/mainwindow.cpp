@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "native_dialogs.h"
 #include "wifi_pairing.h"
 #include "qrcodegen.hpp"
 #include "adb_wifi_dialog.h"
@@ -1106,7 +1107,7 @@ void MainWindow::phoneAppAction(const QString &deviceId, const QString &pkgId, c
         if (result == QMessageBox::Yes && !guard.isNull())
             runPhoneAppAction(guard.data(), pkgId, label, action);
     });
-    box->open();
+    native_dialogs::open(box);
 }
 
 void MainWindow::runPhoneAppAction(Device *device, const QString &pkgId, const QString &label,
@@ -1306,7 +1307,7 @@ void MainWindow::confirmUrlLaunch(const QString &deviceId, const QString &pkgId,
         self->launchApp(deviceId, pkgId, label);
         Q_UNUSED(box)
     });
-    box->open();
+    native_dialogs::open(box);
 }
 
 bool MainWindow::confirmQuit(){
@@ -1327,7 +1328,7 @@ bool MainWindow::confirmQuit(){
     QPushButton *cancel = box.addButton(tr("Cancel", "quit.cancel"), QMessageBox::RejectRole);
     box.setDefaultButton(cancel);
     box.setEscapeButton(cancel);
-    box.exec();
+    native_dialogs::exec(&box);
     if (box.clickedButton() == terminate) {
         for (Device *dev : devs)
             dev->killScrcpy();
@@ -1387,7 +1388,7 @@ void MainWindow::installFiles(const QStringList &paths)
                 if (result == QMessageBox::Yes && !guard.isNull())
                     enqueueInstall(guard.data(), files);
             });
-            box->open();
+            native_dialogs::open(box);
             return;
         }
         enqueueInstall(only, files);
@@ -1680,7 +1681,7 @@ void MainWindow::scrcpyFailedSlot(Device *device, QString pkgid, QString output)
     box.setTextFormat(Qt::PlainText);
     box.setText(tr("scrcpy could not start on %1", "scrcpy.failed").arg(device->id()) +
                 (output.isEmpty() ? QString() : ":\n\n" + output));
-    box.exec();
+    native_dialogs::exec(&box);
 }
 
 void MainWindow::diconectDevice(QString id){
@@ -1797,7 +1798,7 @@ void MainWindow::on_actionSettings_triggered() {
 
 void MainWindow::on_actionAbout_triggered()
 {
-    QMessageBox::about(this, tr("About FUP", "about.title"),
+    native_dialogs::about(this, tr("About FUP", "about.title"),
                        tr("FUP shows your Android phone's notifications, calls and apps on this computer.",
                           "about.body") + QStringLiteral("\n\n") + tr("Version %1", "about.version")
                            .arg(QCoreApplication::applicationVersion()));
@@ -1838,9 +1839,9 @@ void MainWindow::on_actionNotifications_triggered(bool checked)
     device->notifHere = !device->notifHere;
     updateNotifStatus();
     if(!device->allowedAccessNotif() && checked &&
-        (QMessageBox::question(this, tr("Notification service", "notif.service.title"),
+        (native_dialogs::question(this, tr("Notification service", "notif.service.title"),
                                tr("To use this you need to allow notification access on your device. Open the setting now?",
-                                  "notif.service.body")) == QMessageBox::Yes)){
+                                  "notif.service.body")))){
 
         //"com.android.settings/.Settings$NotificationListenerSettingsActivity";
 
@@ -1893,6 +1894,15 @@ void MainWindow::setupPopupUi()
     if (phoneAction.size() == 3) {
         QTimer::singleShot(25000, this, [this, phoneAction]() {
             phoneAppAction(phoneAction.at(0), phoneAction.at(1), phoneAction.at(2));
+        });
+    }
+    // Development aid: FUP_ONBOARDING_PREVIEW=<page id> shows that onboarding page (not modal).
+    const QString onboardingPreview = qEnvironmentVariable("FUP_ONBOARDING_PREVIEW");
+    if (!onboardingPreview.isEmpty()) {
+        QTimer::singleShot(3000, this, [onboardingPreview]() {
+            auto *wizard = new OnboardingDialog(nullptr, OnboardingDialog::PageId(onboardingPreview.toInt()));
+            wizard->setAttribute(Qt::WA_DeleteOnClose);
+            wizard->show();
         });
     }
     // Development aid: FUP_PICKER_PREVIEW=list|icons shows the phone picker with sample phones.
@@ -2425,7 +2435,7 @@ void MainWindow::addHomeLauncher(const QString &deviceId)
         if (!r.errorText.isEmpty())
             box->setDetailedText(r.errorText);
         box->setAttribute(Qt::WA_DeleteOnClose);
-        box->open();
+        native_dialogs::open(box);
     }
     refreshHomeLauncherUi(deviceId);
 }
@@ -2526,7 +2536,7 @@ void MainWindow::showHomeLauncherCreated(const QString &deviceId, const QString 
             confirmPinToDock(location, name);
         Q_UNUSED(box)
     });
-    box->open();
+    native_dialogs::open(box);
 }
 
 void MainWindow::confirmPinToDock(const QString &bundlePath, const QString &name)
@@ -2552,7 +2562,7 @@ void MainWindow::confirmPinToDock(const QString &bundlePath, const QString &name
             showTrayInfo(tr("Could not pin the launcher to the Dock.", "home.dock.failed")
                          + (error.isEmpty() ? QString() : QStringLiteral(" ") + error), true);
     });
-    box->open();
+    native_dialogs::open(box);
 }
 
 void MainWindow::refreshHomeLauncherUi(const QString &deviceId)
@@ -3746,7 +3756,7 @@ void MainWindow::confirmForgetDevice(const QString &deviceId)
     QPushButton *cancel = box.addButton(tr("Cancel", "cc.forget.cancel"), QMessageBox::RejectRole);
     box.setDefaultButton(cancel);
     box.setEscapeButton(cancel);
-    box.exec();
+    native_dialogs::exec(&box);
     if (box.clickedButton() != forget)
         return;
     deviceNameEdit->setModified(false);

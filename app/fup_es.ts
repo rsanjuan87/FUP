@@ -843,6 +843,31 @@ Use it only if you need a sharper picture in big windows.</source>
         <comment>onboarding.menu.open</comment>
         <translation>Abrir los ajustes de extensiones...</translation>
     </message>
+    <message>
+        <source>Appearance</source>
+        <comment>settings.group.appearance</comment>
+        <translation>Apariencia</translation>
+    </message>
+    <message>
+        <source>Dialog style</source>
+        <comment>settings.dialog_style</comment>
+        <translation>Estilo de los diálogos</translation>
+    </message>
+    <message>
+        <source>System (native)</source>
+        <comment>settings.dialog_style.native</comment>
+        <translation>Sistema (nativo)</translation>
+    </message>
+    <message>
+        <source>FUP</source>
+        <comment>settings.dialog_style.fup</comment>
+        <translation>FUP</translation>
+    </message>
+    <message>
+        <source>System: message boxes drawn by your operating system (macOS alerts, Windows task dialogs). FUP: the Qt message box. Applies the next time one opens.</source>
+        <comment>settings.dialog_style.tip</comment>
+        <translation>Sistema: cuadros de mensaje dibujados por tu sistema operativo (alertas de macOS, diálogos de tareas de Windows). FUP: el cuadro de mensaje de Qt. Se aplica la próxima vez que se abra uno.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>

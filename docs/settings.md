@@ -56,3 +56,12 @@ every modal dialog is brought to the front and activated when shown, kept in the
 (Windows) while FUP is not the active application (the system resets it then), and raised again when the Dock icon,
 the tray icon, a second launch or the tray item "Bring dialogs to front" is used. On macOS it also joins every Space
 and shows over full-screen apps.
+
+## Native message boxes (`app/native_dialogs.{h,cpp}`)
+
+The call sites keep building a normal `QMessageBox`; `native_dialogs::exec()` / `open()` show it with the system's
+own box and answer the Qt box as if the user had clicked: `NSAlert` on macOS (rounded alert with the app icon,
+full-width buttons, default first, Esc on the cancel button), `TaskDialogIndirect` on Windows (comctl32 v6, looked up
+at run time; the Qt box is the fallback), and the Qt box on Linux, which the desktop's GTK/KDE platform theme draws.
+Settings > General > Appearance > "Dialog style" (`ui/dialogStyle`, `native` by default, `fup` for the Qt box).
+`FUP_DIALOG_STYLE=native|fup` overrides it for QA. The onboarding keeps its own FUP look.

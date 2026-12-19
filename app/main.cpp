@@ -34,6 +34,7 @@
 #include "mainwindow.h"
 #include "application.h"
 #include "modal_guard.h"
+#include "native_dialogs.h"
 #include <cstdio>
 #include "server.h"
 
@@ -332,7 +333,7 @@ int main(int argc, char *argv[]) {
     tools.startupCheck();
 
     if (!server.start()) {
-        QMessageBox::warning(w, "FUP",
+        native_dialogs::warning(w, "FUP",
                              "Could not listen on port " + QString::number(Defs::serverPort) +
                                  ": " + server.errorString() +
                                  "\nNotifications and apps from the phone will not arrive. "

@@ -1,4 +1,5 @@
 #include "call_popup.h"
+#include "native_dialogs.h"
 
 #include "Defs.h"
 #include "config.h"
@@ -674,7 +675,7 @@ void CallPopup::toggleListen(bool on)
         self->listenButton->setChecked(true);
         self->startListen();
     });
-    box->open();
+    native_dialogs::open(box);
 }
 
 void CallPopup::startListen()

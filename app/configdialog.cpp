@@ -1,4 +1,5 @@
 #include "configdialog.h"
+#include "native_dialogs.h"
 #include "qautostart.h"
 #include "file_integration.h"
 #include "onboarding_dialog.h"
@@ -94,6 +95,18 @@ ConfigDialog::~ConfigDialog(){
 QWidget *ConfigDialog::buildGeneralPage(){
     QVBoxLayout *page = nullptr;
     QWidget *widget = newPage(&page);
+
+    // Look of FUP's own dialogs: the system's (default) or the FUP look. Applies to dialogs opened afterwards.
+    auto *look = new QGroupBox(tr("Appearance", "settings.group.appearance"), widget);
+    auto *lookForm = new QFormLayout(look);
+    dialogStyleCombo = new QComboBox(look);
+    dialogStyleCombo->addItem(tr("System (native)", "settings.dialog_style.native"), "native");
+    dialogStyleCombo->addItem(tr("FUP", "settings.dialog_style.fup"), "fup");
+    selectData(dialogStyleCombo, config->uiSetting("ui/dialogStyle", "native").toString());
+    dialogStyleCombo->setToolTip(tr("System: message boxes drawn by your operating system (macOS alerts, Windows task dialogs). FUP: the Qt message box. Applies the next time one opens.",
+                                    "settings.dialog_style.tip"));
+    lookForm->addRow(tr("Dialog style", "settings.dialog_style"), dialogStyleCombo);
+    page->addWidget(look);
 
     // Start with the system. The entry itself (registry value, LaunchAgent or .desktop file) is the
     // source of truth; it is only written on OK.
@@ -279,7 +292,8 @@ QWidget *ConfigDialog::buildNotificationsPage(){
             box.setInformativeText(tr("macOS will ask again, once per app, the next time that phone app notifies.",
                                       "ui.notifications.reset.info"));
             box.setDefaultButton(QMessageBox::Cancel);
-            if (box.exec() == QMessageBox::Yes)
+            native_dialogs::exec(&box);
+            if (box.clickedButton() != nullptr && box.standardButton(box.clickedButton()) == QMessageBox::Yes)
                 g_notificationHooks.resetApps();
         });
         refreshNotificationStatus();
@@ -389,7 +403,8 @@ QWidget *ConfigDialog::buildWindowsPage(){
                          QMessageBox::Yes | QMessageBox::Cancel, this);
         warn.setDefaultButton(QMessageBox::Cancel);
         warn.button(QMessageBox::Yes)->setText(tr("Enable", "device.render.enable"));
-        if (warn.exec() != QMessageBox::Yes)
+        native_dialogs::exec(&warn);
+        if (warn.clickedButton() == nullptr || warn.standardButton(warn.clickedButton()) != QMessageBox::Yes)
             selectData(renderCombo, config->renderMode());
     });
     page->addWidget(apps);
@@ -545,13 +560,14 @@ void ConfigDialog::changeEvent(QEvent *event){
 
 void ConfigDialog::accept(){
     // General
+    config->setUiSetting("ui/dialogStyle", dialogStyleCombo->currentData().toString());
     if (autostartCheck != nullptr) {
         const bool enable = autostartCheck->isChecked();
         const bool hidden = enable && hiddenCheck->isChecked();
         // Written again while it is on, so the entry follows the app if it was moved.
         if (enable || autostartWas) {
             if (!QAutostart().setAutostart(enable, hidden)) {
-                QMessageBox::warning(this, tr("Settings", "settings.title"),
+                native_dialogs::warning(this, tr("Settings", "settings.title"),
                                      tr("Could not change the start-up entry of FUP. Check that you can write to your login items.",
                                         "settings.autostart.failed"));
             }
@@ -562,7 +578,7 @@ void ConfigDialog::accept(){
         // Written again while it is on, so the entries follow the app if it was moved.
         if (enable || fileMenuWas) {
             if (!FileIntegration().setInstalled(enable)) {
-                QMessageBox::warning(this, tr("Settings", "settings.title"),
+                native_dialogs::warning(this, tr("Settings", "settings.title"),
                                      tr("Could not change the right-click menu entries of your file manager.",
                                         "settings.install.file_menu.failed"));
             }
