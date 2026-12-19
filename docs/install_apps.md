@@ -72,3 +72,11 @@ reached only over Wi-Fi they are off with a tooltip.
 - After an uninstall the app list is refreshed. Errors show in plain words (protected or system app, restricted
   phone) with the raw `DELETE_FAILED_*` code kept in the log line `phone app action finished`.
 - `FUP_PHONE_ACTION="<device id>:<package>:<action>"` runs an action 25 seconds after start (development aid).
+
+# One FUP per user
+
+The single-instance key (`app/main.cpp`) does not include the path of the executable
+(`Mode::User | Mode::ExcludeAppPath`). Before, `dist/FUP.app`, a build folder or any entry that stored another
+path (right-click action, native launcher, autostart) counted as a different app and started a second FUP that
+fought the first for the ports. Now every copy forwards its files, `fup://` links or "show" request to the
+running one and exits. `FUP_INSTANCE_ID=<name>` gives a test run its own instance and settings (QA only).
