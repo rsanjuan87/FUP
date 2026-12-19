@@ -1110,6 +1110,72 @@ void MainWindow::phoneAppAction(const QString &deviceId, const QString &pkgId, c
     native_dialogs::open(box);
 }
 
+// The buttons work on the phone the control center shows, and only when adb can reach it.
+void MainWindow::refreshMaintenanceActions()
+{
+    if (actionClearCache == nullptr)
+        return;
+    Device *dev = devicesManager != nullptr ? devicesManager->get(boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId) : nullptr;
+    const bool usable = dev != nullptr && dev->online() && dev->adbPresent() && !dev->isRemote();
+    actionClearCache->setEnabled(usable);
+    actionClearTmp->setEnabled(usable);
+    const bool emulator = usable && DeviceMaintenance::isEmulatorSerial(dev->adbSerial());
+    actionWipe->setEnabled(emulator);
+    actionWipe->setToolTip(emulator ? tr("Erase all the data of this emulator (emulators only)", "maint.wipe.tip")
+                                    : tr("Only available for an emulator connected with adb", "maint.wipe.unavailable"));
+}
+
+void MainWindow::runMaintenance(DeviceMaintenance::Action action)
+{
+    Device *device = devicesManager != nullptr ? devicesManager->get(boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId) : nullptr;
+    if (device == nullptr || !device->online() || !device->adbPresent() || device->isRemote()) {
+        showTrayInfo(tr("Needs a phone connected with adb.", "launcher.menu.needs_adb"), true);
+        return;
+    }
+    const QString name = deviceDisplayName(device->id());
+    QPointer<Device> guard(device);
+    auto start = [this, guard, action, name]() {
+        if (guard.isNull())
+            return;
+        if (maintenance == nullptr) {
+            maintenance = new DeviceMaintenance(this);
+            connect(maintenance, &DeviceMaintenance::finished, this, [this](const DeviceMaintenance::Result &result) {
+                showTrayInfo(result.message, !result.ok);
+                if (!result.ok && !result.detail.isEmpty()) {
+                    QMessageBox box(QMessageBox::Warning, tr("Device maintenance", "maint.title"), result.message, QMessageBox::Ok, this);
+                    box.setTextFormat(Qt::PlainText);
+                    box.setDetailedText(result.detail);
+                    native_dialogs::exec(&box);
+                }
+                refreshMaintenanceActions();
+            });
+        }
+        showTrayInfo(action == DeviceMaintenance::Action::ClearCache ? tr("Clearing caches on %1...", "maint.cache.running").arg(name)
+                     : action == DeviceMaintenance::Action::ClearTmp ? tr("Emptying the temporary folder on %1...", "maint.tmp.running").arg(name)
+                                                                      : tr("Wiping %1...", "maint.wipe.running").arg(name));
+        maintenance->run(config.adbPath(), guard->adbSerial(), action);
+    };
+    if (action == DeviceMaintenance::Action::ClearCache) {
+        start();   // harmless: Android rebuilds caches as needed
+        return;
+    }
+    const bool wipe = action == DeviceMaintenance::Action::WipeEmulator;
+    QMessageBox box(QMessageBox::Warning,
+                    wipe ? tr("Wipe emulator", "maint.wipe.title") : tr("Clear temporary folder", "maint.tmp"),
+                    wipe ? tr("Wipe %1?", "maint.wipe.text").arg(name) : tr("Empty the temporary folder of %1?", "maint.tmp.text").arg(name),
+                    QMessageBox::NoButton, this);
+    box.setTextFormat(Qt::PlainText);
+    box.setInformativeText(wipe ? tr("The emulator is closed and started again with all its apps, accounts and files erased. This cannot be undone.", "maint.wipe.info")
+                                : tr("Files that adb and FUP left in /data/local/tmp are removed. Open FUP windows of this device may need to be opened again.", "maint.tmp.info"));
+    QPushButton *go = box.addButton(wipe ? tr("Wipe", "maint.wipe.button") : tr("Empty", "maint.tmp.button"), QMessageBox::DestructiveRole);
+    QPushButton *cancel = box.addButton(tr("Cancel", "quit.cancel"), QMessageBox::RejectRole);
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
+    native_dialogs::exec(&box);
+    if (box.clickedButton() == go)
+        start();
+}
+
 void MainWindow::runPhoneAppAction(Device *device, const QString &pkgId, const QString &label,
                                    PhoneAppActions::Action action)
 {
@@ -3161,6 +3227,28 @@ void MainWindow::buildActions()
     ui->menuHelp->insertAction(ui->actionAbout, actionSetupPhone);
     ui->menuHelp->insertSeparator(ui->actionAbout);
 
+    // Housekeeping of the whole device: caches, the temporary folder and, for an emulator, a wipe.
+    actionClearCache = new QAction(tr("Clear cache", "maint.cache"), this);
+    actionClearCache->setToolTip(tr("Clear the cache of every app on this device", "maint.cache.tip"));
+    actionClearCache->setMenuRole(QAction::NoRole);
+    actionClearCache->setIcon(style()->standardIcon(QStyle::SP_TrashIcon));
+    connect(actionClearCache, &QAction::triggered, this, [this]() { runMaintenance(DeviceMaintenance::Action::ClearCache); });
+    actionClearTmp = new QAction(tr("Clear temporary folder", "maint.tmp"), this);
+    actionClearTmp->setToolTip(tr("Empty /data/local/tmp on this device", "maint.tmp.tip"));
+    actionClearTmp->setMenuRole(QAction::NoRole);
+    actionClearTmp->setIcon(style()->standardIcon(QStyle::SP_DirIcon));
+    connect(actionClearTmp, &QAction::triggered, this, [this]() { runMaintenance(DeviceMaintenance::Action::ClearTmp); });
+    actionWipe = new QAction(tr("Wipe emulator...", "maint.wipe"), this);
+    actionWipe->setToolTip(tr("Erase all the data of this emulator (emulators only)", "maint.wipe.tip"));
+    actionWipe->setMenuRole(QAction::NoRole);
+    actionWipe->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+    connect(actionWipe, &QAction::triggered, this, [this]() { runMaintenance(DeviceMaintenance::Action::WipeEmulator); });
+    ui->menuDevice->addSeparator();
+    ui->menuDevice->addAction(actionClearCache);
+    ui->menuDevice->addAction(actionClearTmp);
+    ui->menuDevice->addAction(actionWipe);
+    refreshMaintenanceActions();
+
     // Global controls stay on the left; device-specific casting, audio, notification and
     // settings actions are grouped on the right, matching the control-center header.
     const QList<QAction *> oldToolbarActions = ui->toolBar->actions();
@@ -3179,6 +3267,9 @@ void MainWindow::buildActions()
     ui->toolBar->addAction(ui->actionCast_virtual_desktop_size_screen);
     ui->toolBar->addAction(ui->actionSound);
     ui->toolBar->addAction(ui->actionNotifications);
+    ui->toolBar->addAction(actionClearCache);
+    ui->toolBar->addAction(actionClearTmp);
+    ui->toolBar->addAction(actionWipe);
     ui->toolBar->addAction(actionHome);
     ui->toolBar->addAction(ui->actionDevice_settings);
     for (QAction *action : ui->toolBar->actions()) {
@@ -3674,6 +3765,7 @@ void MainWindow::showListPage()
 
 void MainWindow::refreshDeviceView()
 {
+    refreshMaintenanceActions();
     if (devicePage == nullptr || viewName == nullptr || profiles == nullptr)
         return;
     const QString id = boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId;
@@ -3974,6 +4066,10 @@ QList<mac_effects::ToolbarItem> MainWindow::macToolbarItems() const
                QStringLiteral("bell"));
     }
     space(Kind::Space);
+    button(QStringLiteral("clear_cache"), actionClearCache, QStringLiteral("paintbrush"), QString());
+    button(QStringLiteral("clear_tmp"), actionClearTmp, QStringLiteral("folder.badge.minus"), QString());
+    button(QStringLiteral("wipe"), actionWipe, QStringLiteral("arrow.counterclockwise"), QString());
+    space(Kind::Space);
     button(QStringLiteral("home"), actionHome, QStringLiteral("square.grid.2x2"), QString());
     button(QStringLiteral("device_settings"), ui->actionDevice_settings,
            QStringLiteral("slider.horizontal.3"), QString());
@@ -3995,6 +4091,9 @@ void MainWindow::setupMacChrome()
     macToolbarActions.insert(QStringLiteral("cast_virtual"), ui->actionCast_virtual_desktop_size_screen);
     macToolbarActions.insert(QStringLiteral("sound"), ui->actionSound);
     macToolbarActions.insert(QStringLiteral("notifications"), ui->actionNotifications);
+    macToolbarActions.insert(QStringLiteral("clear_cache"), actionClearCache);
+    macToolbarActions.insert(QStringLiteral("clear_tmp"), actionClearTmp);
+    macToolbarActions.insert(QStringLiteral("wipe"), actionWipe);
     macToolbarActions.insert(QStringLiteral("home"), actionHome);
     macToolbarActions.insert(QStringLiteral("device_settings"), ui->actionDevice_settings);
 

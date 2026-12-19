@@ -3270,6 +3270,96 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <comment>tray.bring_dialogs</comment>
         <translation>Traer los diálogos al frente</translation>
     </message>
+    <message>
+        <source>Clear cache</source>
+        <comment>maint.cache</comment>
+        <translation>Limpiar caché</translation>
+    </message>
+    <message>
+        <source>Clear the cache of every app on this device</source>
+        <comment>maint.cache.tip</comment>
+        <translation>Borrar la caché de todas las apps de este dispositivo</translation>
+    </message>
+    <message>
+        <source>Clear temporary folder</source>
+        <comment>maint.tmp</comment>
+        <translation>Limpiar carpeta tmp</translation>
+    </message>
+    <message>
+        <source>Empty /data/local/tmp on this device</source>
+        <comment>maint.tmp.tip</comment>
+        <translation>Vaciar /data/local/tmp de este dispositivo</translation>
+    </message>
+    <message>
+        <source>Wipe emulator...</source>
+        <comment>maint.wipe</comment>
+        <translation>Wipe del emulador...</translation>
+    </message>
+    <message>
+        <source>Erase all the data of this emulator (emulators only)</source>
+        <comment>maint.wipe.tip</comment>
+        <translation>Borrar todos los datos de este emulador (solo emuladores)</translation>
+    </message>
+    <message>
+        <source>Only available for an emulator connected with adb</source>
+        <comment>maint.wipe.unavailable</comment>
+        <translation>Solo disponible para un emulador conectado con adb</translation>
+    </message>
+    <message>
+        <source>Device maintenance</source>
+        <comment>maint.title</comment>
+        <translation>Mantenimiento del dispositivo</translation>
+    </message>
+    <message>
+        <source>Clearing caches on %1...</source>
+        <comment>maint.cache.running</comment>
+        <translation>Borrando cachés en %1...</translation>
+    </message>
+    <message>
+        <source>Emptying the temporary folder on %1...</source>
+        <comment>maint.tmp.running</comment>
+        <translation>Vaciando la carpeta tmp en %1...</translation>
+    </message>
+    <message>
+        <source>Wiping %1...</source>
+        <comment>maint.wipe.running</comment>
+        <translation>Borrando datos de %1...</translation>
+    </message>
+    <message>
+        <source>Wipe emulator</source>
+        <comment>maint.wipe.title</comment>
+        <translation>Wipe del emulador</translation>
+    </message>
+    <message>
+        <source>Empty the temporary folder of %1?</source>
+        <comment>maint.tmp.text</comment>
+        <translation>¿Vaciar la carpeta tmp de %1?</translation>
+    </message>
+    <message>
+        <source>Wipe %1?</source>
+        <comment>maint.wipe.text</comment>
+        <translation>¿Hacer wipe de %1?</translation>
+    </message>
+    <message>
+        <source>The emulator is closed and started again with all its apps, accounts and files erased. This cannot be undone.</source>
+        <comment>maint.wipe.info</comment>
+        <translation>El emulador se cierra y se inicia de nuevo con todas sus apps, cuentas y archivos borrados. No se puede deshacer.</translation>
+    </message>
+    <message>
+        <source>Files that adb and FUP left in /data/local/tmp are removed. Open FUP windows of this device may need to be opened again.</source>
+        <comment>maint.tmp.info</comment>
+        <translation>Se eliminan los archivos que adb y FUP dejaron en /data/local/tmp. Puede que haya que volver a abrir las ventanas de FUP de este dispositivo.</translation>
+    </message>
+    <message>
+        <source>Wipe</source>
+        <comment>maint.wipe.button</comment>
+        <translation>Hacer wipe</translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <comment>maint.tmp.button</comment>
+        <translation>Vaciar</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>
@@ -4390,6 +4480,69 @@ Solo toma un minuto.</translation>
         <source>Looking for devices...</source>
         <comment>splash.phones</comment>
         <translation>Buscando dispositivos...</translation>
+    </message>
+</context>
+<context>
+    <name>DeviceMaintenance</name>
+    <message>
+        <source>This Android version cannot clear all caches from the computer.</source>
+        <comment>maint.err.cache</comment>
+        <translation>Esta versión de Android no puede borrar todas las cachés desde el equipo.</translation>
+    </message>
+    <message>
+        <source>Caches cleared: %1 MB freed.</source>
+        <comment>maint.cache.done</comment>
+        <translation>Cachés borradas: %1 MB liberados.</translation>
+    </message>
+    <message>
+        <source>Caches cleared.</source>
+        <comment>maint.cache.done_plain</comment>
+        <translation>Cachés borradas.</translation>
+    </message>
+    <message>
+        <source>Could not empty the temporary folder.</source>
+        <comment>maint.err.tmp</comment>
+        <translation>No se pudo vaciar la carpeta tmp.</translation>
+    </message>
+    <message>
+        <source>Temporary folder emptied: %1 MB freed.</source>
+        <comment>maint.tmp.done</comment>
+        <translation>Carpeta tmp vaciada: %1 MB liberados.</translation>
+    </message>
+    <message>
+        <source>Temporary folder emptied.</source>
+        <comment>maint.tmp.done_plain</comment>
+        <translation>Carpeta tmp vaciada.</translation>
+    </message>
+    <message>
+        <source>Only an emulator can be wiped from here.</source>
+        <comment>maint.err.not_emulator</comment>
+        <translation>Solo un emulador puede borrarse desde aquí.</translation>
+    </message>
+    <message>
+        <source>The Android emulator program was not found. Set ANDROID_SDK_ROOT or install the Android SDK emulator.</source>
+        <comment>maint.err.no_emulator</comment>
+        <translation>No se encontró el programa del emulador de Android. Define ANDROID_SDK_ROOT o instala el emulador del SDK de Android.</translation>
+    </message>
+    <message>
+        <source>Could not read the name of the emulator.</source>
+        <comment>maint.err.no_avd</comment>
+        <translation>No se pudo leer el nombre del emulador.</translation>
+    </message>
+    <message>
+        <source>%1 is restarting with its data wiped.</source>
+        <comment>maint.wipe.done</comment>
+        <translation>%1 se está reiniciando con sus datos borrados.</translation>
+    </message>
+    <message>
+        <source>Could not start the emulator again.</source>
+        <comment>maint.err.start</comment>
+        <translation>No se pudo iniciar de nuevo el emulador.</translation>
+    </message>
+    <message>
+        <source>The phone took too long and the action was stopped.</source>
+        <comment>app.err.timeout</comment>
+        <translation>El teléfono tardó demasiado y se detuvo la acción.</translation>
     </message>
 </context>
 </TS>
