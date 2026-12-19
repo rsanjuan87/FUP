@@ -343,6 +343,8 @@ signals:
     void commandFinished(Device::CommandResult result);
     /// Call event from the phone. state: ringing, offhook or idle. Texts are plain text from the
     /// phone: show them as plain text only.
+    /// State of an install the phone does from a file shared over Wi-Fi: downloading, confirm, done, failed.
+    void installStateChanged(QString share, QString state, QString error);
     void callStateChanged(QString state, QString direction, QString number, QString displayName,
                           QString callId, qint64 timestamp);
 

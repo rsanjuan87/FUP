@@ -90,6 +90,8 @@ public slots:
     void installFiles(const QStringList &paths);
     /// Same, right after FUP started: waits (a few seconds at most) for phones that are known but not yet
     /// back online, so that "which phone?" is asked when there are several instead of installing on the first found.
+    /// Installs on a phone linked only over Wi-Fi (no adb): the file is offered over HTTP and the phone installs it.
+    void installOverWifi(Device *device, const QString &file);
     void installFilesWhenSettled(const QStringList &paths, int attempt = 0);
     /// Force stop, clear cache, clear data or uninstall an app of a connected phone ("force_stop",
     /// "clear_cache", "clear_data", "uninstall"). The destructive ones ask first.

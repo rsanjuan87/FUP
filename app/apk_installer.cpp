@@ -331,7 +331,8 @@ void ApkInstaller::installBundle(const QString &adbPath, const QString &serial, 
         return;
     }
     emit progress(baseName(file), QStringLiteral("build"), -1);
-    // Step 1: one universal .apks set (works on any phone), in a folder that goes away afterwards.
+    // Step 1: an .apks set made for this phone only (its CPU, screen density, languages and SDK): just the
+    // splits it needs, not a universal APK. It lives in a folder that goes away afterwards.
     auto tmp = std::make_shared<QTemporaryDir>();
     if (!tmp->isValid()) {
         Result r = base;
@@ -344,7 +345,8 @@ void ApkInstaller::installBundle(const QString &adbPath, const QString &serial, 
     auto *build = new QProcess(this);
     build->setProcessChannelMode(QProcess::MergedChannels);
     QStringList buildArgs = {QStringLiteral("build-apks"), QStringLiteral("--bundle=") + file,
-                             QStringLiteral("--output=") + apks, QStringLiteral("--mode=universal"),
+                             QStringLiteral("--output=") + apks, QStringLiteral("--connected-device"),
+                             QStringLiteral("--device-id=") + serial,
                              QStringLiteral("--adb=") + adbPath, QStringLiteral("--overwrite")};
     connect(build, &QProcess::errorOccurred, this, [this, build, base](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart)

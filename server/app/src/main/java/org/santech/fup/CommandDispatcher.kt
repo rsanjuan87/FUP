@@ -22,6 +22,7 @@ object CommandDispatcher {
             "notification_action" -> notificationAction(context, msg)
             "notification_open" -> notificationOpen(context, msg)
             "dismiss" -> dismiss(msg)
+            "install_package" -> PackageInstall.handle(context, msg)
             "call_answer" -> CallControl.answer(context, msg.optString("callId"))
             "call_reject" -> CallControl.reject(context, msg.optString("callId"))
             "call_hangup" -> CallControl.hangup(context, msg.optString("callId"))

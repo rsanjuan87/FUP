@@ -1,4 +1,5 @@
 #include "server.h"
+#include "package_share.h"
 
 #include "devicesmanager.h"
 
@@ -368,6 +369,22 @@ void HttpServer::handleGet(QTcpSocket *socket, const QString &path, const QMap<Q
 {
     Q_UNUSED(headers)
 
+    // A file shared with a Wi-Fi phone so that it can install it (see PackageShare).
+    if (path.startsWith(QLatin1String("/v2/package/"))) {
+        const QString id = path.mid(QStringLiteral("/v2/package/").size());
+        auto stateIt = clientStates.find(socket);
+        if (stateIt == clientStates.end() || !PackageShare::isValidId(id) || !PackageShare::instance().isShared(id)) {
+            sendResponse(socket, "404 Not Found", "The requested resource was not found.");
+            return;
+        }
+        // From here the connection is a long transfer: no request timeout.
+        stateIt->responded = true;
+        if (stateIt->timeoutTimer != nullptr)
+            stateIt->timeoutTimer->stop();
+        if (!PackageShare::instance().serve(socket, id))
+            socket->disconnectFromHost();
+        return;
+    }
     if (path == "/") {
         sendResponse(socket, "200 OK", "Welcome to Qt HTTP Server!");
     } else if (path == "/about") {
