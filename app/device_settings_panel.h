@@ -2,7 +2,7 @@
 #define DEVICE_SETTINGS_PANEL_H
 
 #include <QString>
-#include <QTabWidget>
+#include "preferences_tabs.h"
 
 class Config;
 class QCheckBox;
@@ -17,7 +17,7 @@ class QSpinBox;
 /// The Device tab contains the page supplied by the host plus advanced options. Every change is
 /// written to Config at once (no OK button); inherited overrides are removed from the file.
 /// Nothing here talks to adb: actions leave as signals.
-class DeviceSettingsPanel : public QTabWidget
+class DeviceSettingsPanel : public PreferencesTabWidget
 {
     Q_OBJECT
 public:

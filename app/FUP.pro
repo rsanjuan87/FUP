@@ -64,6 +64,7 @@ SOURCES += \
     native_launcher_writer.cpp \
     notification_skin.cpp \
     startup_splash.cpp \
+    preferences_tabs.cpp \
     native_dialogs.cpp \
     modal_guard.cpp \
     apk_installer.cpp \
@@ -122,6 +123,7 @@ HEADERS += \
     mac_notifications.h \
     notification_skin.h \
     startup_splash.h \
+    preferences_tabs.h \
     native_dialogs.h \
     modal_guard.h \
     apk_installer.h \

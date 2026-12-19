@@ -12,7 +12,7 @@ class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QSpinBox;
-class QTabWidget;
+class PreferencesTabWidget;
 class QVBoxLayout;
 class QWidget;
 
@@ -79,7 +79,7 @@ private:
 
     std::function<void()> refreshNotificationStatus;
     Config *config = nullptr;
-    QTabWidget *tabs = nullptr;
+    PreferencesTabWidget *tabs = nullptr;
 
     // General
     QComboBox *dialogStyleCombo = nullptr;
