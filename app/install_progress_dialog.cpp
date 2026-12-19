@@ -130,10 +130,11 @@ InstallProgressDialog::InstallProgressDialog(QWidget *parent) : QDialog(parent)
     rows->setSpacing(8);
     rows->addStretch(1);
     area->setWidget(content);
-    area->setMinimumHeight(alertLook ? 200 : 120);
+    scrollArea = area;
+    area->setMinimumHeight(0);
     if (alertLook) {
         // Part of the card, not a dark box on it.
-        area->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }"));
+        area->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; } QScrollArea > QWidget > QWidget { background: transparent; }"));
         area->viewport()->setAutoFillBackground(false);
         content->setAutoFillBackground(false);
     }
@@ -212,7 +213,9 @@ int InstallProgressDialog::addJob(const QString &fileName, const QString &device
     const int id = nextId++;
     byId.insert(id, row);
     refreshSummary();
+    QTimer::singleShot(0, this, [this]() { fitHeight(); });
     bringToFront();
+    QTimer::singleShot(0, this, [this]() { fitHeight(); });
     return id;
 }
 
@@ -226,6 +229,7 @@ void InstallProgressDialog::setRunning(int id)
     it->bar->setRange(0, 0);   // busy: adb does not report progress
     it->bar->show();
     refreshSummary();
+    fitHeight();
 }
 
 void InstallProgressDialog::setStage(int id, const QString &stage, int percent)
@@ -234,7 +238,10 @@ void InstallProgressDialog::setStage(int id, const QString &stage, int percent)
     if (it == byId.end() || it->finished)
         return;
     it->state->setText(QStringLiteral("\u25B6"));
+    const bool barWasHidden = !it->bar->isVisible();
     it->bar->show();
+    if (barWasHidden)
+        QTimer::singleShot(0, this, [this]() { fitHeight(); });
     if (stage == QLatin1String("push")) {
         it->message->setText(tr("Sending to the phone... %1%", "apk.progress.push").arg(qBound(0, percent, 100)));
         it->bar->setRange(0, 100);
@@ -306,7 +313,7 @@ void InstallProgressDialog::setFinished(int id, bool ok, const QString &error, c
             const bool show = !text_->isVisible();
             text_->setVisible(show);
             toggle->setText(show ? tr("Hide details", "apk.progress.details_hide") : tr("View details", "apk.progress.details"));
-            adjustSize();
+            QTimer::singleShot(0, this, [this]() { fitHeight(); });
         });
         const QString copied = full;
         connect(copy, &QPushButton::clicked, this, [copied]() { QGuiApplication::clipboard()->setText(copied); });
@@ -321,6 +328,7 @@ void InstallProgressDialog::setFinished(int id, bool ok, const QString &error, c
     }
     it->message->setPalette(p);
     refreshSummary();
+    QTimer::singleShot(0, this, [this]() { fitHeight(); });
     if (!isVisible())
         bringToFront();
     scheduleAutoClose();
@@ -373,6 +381,17 @@ void InstallProgressDialog::bringToFront()
 #ifdef Q_OS_MAC
     mac_effects::setPanelBehavior(this);   // also over a full-screen app, in the active Space
 #endif
+}
+
+void InstallProgressDialog::fitHeight()
+{
+    if (scrollArea == nullptr || scrollArea->widget() == nullptr)
+        return;
+    scrollArea->widget()->adjustSize();
+    constexpr int kMaxListHeight = 300;
+    const int wanted = qMin(scrollArea->widget()->sizeHint().height() + 2, kMaxListHeight);
+    scrollArea->setFixedHeight(qMax(0, wanted));
+    adjustSize();
 }
 
 void InstallProgressDialog::refreshSummary()

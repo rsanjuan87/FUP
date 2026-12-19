@@ -39,6 +39,10 @@ private:
     bool alertLook = false;    ///< macOS: the look of the system alert (rounded card, icon, full-width button)
     class MacMaterial *material = nullptr;
     void bringToFront();
+    /// Sizes the list to its rows (up to a limit, then it scrolls) and the window to the list, so there
+    /// is no empty space under a single row.
+    void fitHeight();
+    class QScrollArea *scrollArea = nullptr;
     struct Row {
         QWidget *widget = nullptr;
         QLabel *state = nullptr;     ///< Glyph: waiting, installed, failed.
