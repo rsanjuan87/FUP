@@ -1425,6 +1425,10 @@ void MainWindow::enqueueInstall(Device *device, const QStringList &files)
         connect(apkInstaller, &ApkInstaller::started, this, [this](const QString &file, const QString &deviceName) {
             notifyInstall(tr("Installing %1 on %2...", "apk.msg.installing").arg(file, deviceName), QString(), false);
         });
+        connect(apkInstaller, &ApkInstaller::progress, this, [this](const QString &, const QString &stage, int percent) {
+            if (installProgress != nullptr)
+                installProgress->setStage(installRowId, stage, percent);
+        });
         connect(apkInstaller, &ApkInstaller::finished, this, &MainWindow::onInstallFinished);
     }
     if (installProgress == nullptr)

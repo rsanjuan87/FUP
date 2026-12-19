@@ -1,6 +1,7 @@
 #include "apk_installer.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
@@ -143,52 +144,123 @@ void ApkInstaller::install(const QString &adbPath, const QString &serial, const 
         installApk(adbPath, serial, deviceName, info.absoluteFilePath());
 }
 
+// Two stages, so the progress is real: the file is sent to the phone (the percentage comes from the size
+// of the copy on the phone) and then installed from there with `pm install`.
 void ApkInstaller::installApk(const QString &adbPath, const QString &serial, const QString &deviceName,
                               const QString &file)
 {
-    auto *process = new QProcess(this);
-    process->setProcessChannelMode(QProcess::MergedChannels);
     Result base;
     base.file = baseName(file);
     base.deviceName = deviceName;
-    QPointer<ApkInstaller> self(this);
-    connect(process, &QProcess::errorOccurred, this, [this, process, base](QProcess::ProcessError error) {
+    const QString name = baseName(file);
+    const qint64 total = QFileInfo(file).size();
+    // A name of our own on the phone: nothing in the user's folders is touched, and it is removed at the end.
+    const QString remote = QStringLiteral("/data/local/tmp/fup_install_%1.apk")
+                               .arg(QString::number(QDateTime::currentMSecsSinceEpoch(), 36));
+    const QStringList adb = {QStringLiteral("-s"), serial};
+    auto done = std::make_shared<bool>(false);
+
+    auto cleanup = [adbPath, adb, remote]() {
+        // Best effort, never blocks the answer.
+        QProcess::startDetached(adbPath, QStringList(adb) << QStringLiteral("shell") << QStringLiteral("rm") << QStringLiteral("-f") << remote);
+    };
+    auto finish = [this, done, cleanup](const Result &result) {
+        if (*done)
+            return;
+        *done = true;
+        cleanup();
+        report(result);
+    };
+
+    emit progress(name, QStringLiteral("push"), 0);
+    auto *push = new QProcess(this);
+    push->setProcessChannelMode(QProcess::MergedChannels);
+    auto *poll = new QTimer(push);
+    poll->setInterval(350);
+    auto polling = std::make_shared<bool>(false);
+    connect(poll, &QTimer::timeout, this, [this, adbPath, adb, remote, name, total, polling, push]() {
+        if (*polling || push->state() == QProcess::NotRunning || total <= 0)
+            return;
+        *polling = true;
+        auto *stat = new QProcess(this);
+        connect(stat, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this, stat, name, total, polling](int code, QProcess::ExitStatus) {
+            *polling = false;
+            const qint64 size = QString::fromUtf8(stat->readAllStandardOutput()).trimmed().toLongLong();
+            stat->deleteLater();
+            if (code == 0 && size > 0)
+                emit progress(name, QStringLiteral("push"), int(qBound<qint64>(0, size * 100 / total, 99)));
+        });
+        stat->start(adbPath, QStringList(adb) << QStringLiteral("shell") << QStringLiteral("stat") << QStringLiteral("-c")
+                                              << QStringLiteral("%s") << remote);
+    });
+
+    connect(push, &QProcess::errorOccurred, this, [base, finish](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart)
             return;
         Result r = base;
         r.error = tr("adb could not start.", "apk.err.adb");
         r.errorCode = QStringLiteral("adb");
-        process->deleteLater();
-        report(r);
+        finish(r);
     });
-    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, process, base](int code, QProcess::ExitStatus status) {
-        const QString output = QString::fromUtf8(process->readAll());
-        Result r = base;
-        const bool success = status == QProcess::NormalExit && code == 0
-                             && output.contains(QLatin1String("Success"));
-        if (success) {
-            r.ok = true;
-        } else {
-            r.errorCode = failureCode(output);
-            r.error = describeFailure(r.errorCode, lastLine(output));
-        }
-        process->deleteLater();
-        report(r);
-    });
-    // -r: replace an installed copy, keeping its data. -t: allow test packages (debug builds).
-    process->start(adbPath, {QStringLiteral("-s"), serial, QStringLiteral("install"), QStringLiteral("-r"),
-                             QStringLiteral("-t"), file});
-    QTimer::singleShot(kInstallTimeoutMs, process, [this, process, base]() {
-        if (process->state() == QProcess::NotRunning)
+    connect(push, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, push, base, finish, adbPath, adb, remote, name, done](int code, QProcess::ExitStatus status) {
+        const QString output = QString::fromUtf8(push->readAll());
+        push->deleteLater();
+        if (*done)
             return;
-        process->disconnect(this);
-        process->kill();
+        if (status != QProcess::NormalExit || code != 0) {
+            Result r = base;
+            if (output.contains(QLatin1String("No space left"), Qt::CaseInsensitive)) {
+                r.errorCode = QStringLiteral("INSTALL_FAILED_INSUFFICIENT_STORAGE");
+                r.error = describeFailure(r.errorCode, QString());
+            } else {
+                r.error = describeFailure(QString(), lastLine(output));
+            }
+            finish(r);
+            return;
+        }
+        emit progress(name, QStringLiteral("push"), 100);
+        // Stage 2: the phone installs the copy it now has.
+        emit progress(name, QStringLiteral("install"), -1);
+        auto *install = new QProcess(this);
+        install->setProcessChannelMode(QProcess::MergedChannels);
+        connect(install, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [install, base, finish](int installCode, QProcess::ExitStatus installStatus) {
+            const QString installOutput = QString::fromUtf8(install->readAll());
+            Result r = base;
+            if (installStatus == QProcess::NormalExit && installCode == 0 && installOutput.contains(QLatin1String("Success"))) {
+                r.ok = true;
+            } else {
+                r.errorCode = failureCode(installOutput);
+                r.error = describeFailure(r.errorCode, lastLine(installOutput));
+            }
+            install->deleteLater();
+            finish(r);
+        });
+        // -r: replace an installed copy, keeping its data. -t: allow test packages (debug builds).
+        install->start(adbPath, QStringList(adb) << QStringLiteral("shell") << QStringLiteral("pm") << QStringLiteral("install")
+                                                 << QStringLiteral("-r") << QStringLiteral("-t") << remote);
+        QTimer::singleShot(kInstallTimeoutMs, install, [install, base, finish]() {
+            if (install->state() == QProcess::NotRunning)
+                return;
+            install->kill();
+            Result r = base;
+            r.errorCode = QStringLiteral("timeout");
+            r.error = describeFailure(r.errorCode, QString());
+            finish(r);
+        });
+    });
+    push->start(adbPath, QStringList(adb) << QStringLiteral("push") << file << remote);
+    poll->start();
+    QTimer::singleShot(kInstallTimeoutMs, push, [push, base, finish]() {
+        if (push->state() == QProcess::NotRunning)
+            return;
+        push->kill();
         Result r = base;
         r.errorCode = QStringLiteral("timeout");
         r.error = describeFailure(r.errorCode, QString());
-        process->deleteLater();
-        report(r);
+        finish(r);
     });
 }
 
@@ -206,6 +278,7 @@ void ApkInstaller::installBundle(const QString &adbPath, const QString &serial, 
         report(r);
         return;
     }
+    emit progress(baseName(file), QStringLiteral("build"), -1);
     // Step 1: one universal .apks set (works on any phone), in a folder that goes away afterwards.
     auto tmp = std::make_shared<QTemporaryDir>();
     if (!tmp->isValid()) {
@@ -241,6 +314,7 @@ void ApkInstaller::installBundle(const QString &adbPath, const QString &serial, 
             return;
         }
         // Step 2: install the set on that one phone.
+        emit progress(base.file, QStringLiteral("install"), -1);
         auto *install = new QProcess(this);
         install->setProcessChannelMode(QProcess::MergedChannels);
         connect(install, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,

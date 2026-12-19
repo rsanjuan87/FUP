@@ -104,3 +104,13 @@ running one and exits. `FUP_INSTANCE_ID=<name>` gives a test run its own instanc
   (`NSServicesStatus`): a Quick Action the user switched off in System Settings > Extensions > Finder is reported
   as off, with a button that opens that pane. Requesting again rewrites the Quick Action, switches it on and
   refreshes the system list.
+
+# Install progress in two stages
+
+`.apk` files are installed in two real stages (`ApkInstaller::progress`): the file is sent to the phone with
+`adb push` to a private name under `/data/local/tmp` (the percentage comes from polling the size of that copy, since
+`adb push` reports nothing through a pipe) and then installed with `adb shell pm install -r -t`; the copy is removed
+at the end whatever the result. The progress window shows "Sending to the phone... N %" with a determinate bar, then
+"Installing on the phone..." with a sliding bar; an `.aab` shows "Preparing the bundle..." then the install. A full
+phone is reported as such (`INSTALL_FAILED_INSUFFICIENT_STORAGE`). The bar is drawn by FUP (`ProgressStrip`) because the
+macOS style draws nothing for a bar that thin.

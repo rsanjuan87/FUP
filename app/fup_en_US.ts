@@ -4292,6 +4292,21 @@ This takes about a minute.</translation>
         <comment>apk.progress.summary.ok</comment>
         <translation>%n app(s) installed</translation>
     </message>
+    <message>
+        <source>Sending to the phone... %1%</source>
+        <comment>apk.progress.push</comment>
+        <translation>Sending to the phone... %1%</translation>
+    </message>
+    <message>
+        <source>Preparing the bundle...</source>
+        <comment>apk.progress.build</comment>
+        <translation>Preparing the bundle...</translation>
+    </message>
+    <message>
+        <source>Installing on the phone...</source>
+        <comment>apk.progress.install</comment>
+        <translation>Installing on the phone...</translation>
+    </message>
 </context>
 <context>
     <name>FileMenuPage</name>
