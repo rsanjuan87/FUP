@@ -1,4 +1,5 @@
 #include "device_settings_panel.h"
+#include "native_dialogs.h"
 
 #include "Defs.h"
 #include "config.h"
@@ -529,7 +530,7 @@ void DeviceSettingsPanel::resetDevice()
     QPushButton *no = box.addButton(tr("Cancel", "cc.icon.cancel"), QMessageBox::RejectRole);
     box.setDefaultButton(no);
     box.setEscapeButton(no);
-    box.exec();
+    native_dialogs::exec(&box);
     if (box.clickedButton() != yes)
         return;
     config->clearDeviceSettings(id);

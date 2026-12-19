@@ -6,6 +6,7 @@
 #include <QList>
 #include <QRect>
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 #include <functional>
 
@@ -52,6 +53,11 @@ struct ToolbarItem
 /// Shows or hides the FUP icon in the Dock by switching the activation policy.
 void setDockVisible(bool visible);
 bool isDockVisible();
+/// NSAlert. `style` 0 informational, 1 warning, 2 critical. `buttons` are listed default first;
+/// `cancelIndex` (or -1) answers to Esc. `checkText` empty means no checkbox. Returns the index of the
+/// pressed button.
+int showAlert(int style, const QString &headline, const QString &informative, const QStringList &buttons,
+              int cancelIndex, const QString &checkText, bool *checked);
 /// Brings FUP to the front of the other applications (it is a menu bar app and is often not the
 /// active one when it needs the user).
 void activateApplication();
@@ -149,6 +155,7 @@ QString debugDescribe(QWidget *window);
 inline void setDockVisible(bool) {}
 inline bool isDockVisible() { return true; }
 inline void activateApplication() {}
+inline int showAlert(int, const QString &, const QString &, const QStringList &, int, const QString &, bool *) { return -1; }
 inline void setFloatingLevel(QWidget *) {}
 inline void openNotificationSettings() {}
 inline void openNotificationSettings(const QString &) {}

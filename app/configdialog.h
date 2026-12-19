@@ -82,6 +82,7 @@ private:
     QTabWidget *tabs = nullptr;
 
     // General
+    QComboBox *dialogStyleCombo = nullptr;
     QCheckBox *autostartCheck = nullptr;
     QCheckBox *hiddenCheck = nullptr;
     bool autostartWas = false;

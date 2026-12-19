@@ -164,6 +164,41 @@ bool isDockVisible()
     return g_dockVisible;
 }
 
+int showAlert(int style, const QString &headline, const QString &informative, const QStringList &buttons,
+              int cancelIndex, const QString &checkText, bool *checked)
+{
+    if (buttons.isEmpty())
+        return -1;
+    @autoreleasepool {
+        [[NSApplication sharedApplication] activateIgnoringOtherApps:YES];
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.alertStyle = style == 2 ? NSAlertStyleCritical : (style == 1 ? NSAlertStyleWarning : NSAlertStyleInformational);
+        alert.messageText = headline.toNSString();
+        if (!informative.isEmpty())
+            alert.informativeText = informative.toNSString();
+        for (int i = 0; i < buttons.size(); ++i) {
+            NSButton *button = [alert addButtonWithTitle:buttons.at(i).toNSString()];
+            if (i == cancelIndex && i != 0)
+                button.keyEquivalent = @"\033";   // Esc
+        }
+        NSButton *check = nil;
+        if (!checkText.isEmpty()) {
+            check = [NSButton checkboxWithTitle:checkText.toNSString() target:nil action:nil];
+            check.state = (checked != nullptr && *checked) ? NSControlStateValueOn : NSControlStateValueOff;
+            [check sizeToFit];
+            alert.accessoryView = check;
+        }
+        const NSModalResponse response = [alert runModal];
+        if (check != nil && checked != nullptr)
+            *checked = check.state == NSControlStateValueOn;
+#if !__has_feature(objc_arc)
+        [alert release];
+#endif
+        const int index = int(response - NSAlertFirstButtonReturn);
+        return (index >= 0 && index < buttons.size()) ? index : (cancelIndex >= 0 ? cancelIndex : buttons.size() - 1);
+    }
+}
+
 void activateApplication()
 {
     [[NSApplication sharedApplication] activateIgnoringOtherApps:YES];

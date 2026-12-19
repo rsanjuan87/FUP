@@ -1,4 +1,5 @@
 #include "device_center.h"
+#include "native_dialogs.h"
 
 #include "config.h"
 #include "device_profiles.h"
@@ -1103,7 +1104,7 @@ void DeviceCenter::confirmForget()
     QPushButton *cancel = box.addButton(tr("Cancel", "cc.forget.cancel"), QMessageBox::RejectRole);
     box.setDefaultButton(cancel);
     box.setEscapeButton(cancel);
-    box.exec();
+    native_dialogs::exec(&box);
     if (box.clickedButton() != forget)
         return;
 
