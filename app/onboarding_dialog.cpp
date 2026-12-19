@@ -125,7 +125,7 @@ OnboardingDialog::OnboardingDialog(QWidget *parent, PageId start) : QWizard(pare
 #ifdef Q_OS_MAC
     alertLook = native_dialogs::enabled();
 #endif
-    setMinimumSize(alertLook ? QSize(700, 640) : QSize(700, 720));
+    setMinimumSize(alertLook ? QSize(700, 0) : QSize(700, 720));
     setWizardStyle(QWizard::ClassicStyle);
     setContentsMargins(26, 22, 26, 18);   // the layout is created on first show
     setPage(WelcomePageId, new WelcomePage);
@@ -200,6 +200,29 @@ OnboardingDialog::OnboardingDialog(QWidget *parent, PageId start) : QWizard(pare
     closeButton->raise();
 
     hideRulers();
+    if (alertLook) {
+        connect(this, &QWizard::currentIdChanged, this, [this]() { QTimer::singleShot(0, this, [this]() { fitToPage(); }); });
+    }
+}
+
+void OnboardingDialog::fitToPage()
+{
+    QWizardPage *page = currentPage();
+    if (page == nullptr || !isVisible())
+        return;
+    // The pages share one stack whose height is that of the tallest page: the others stop counting.
+    for (int pid : pageIds()) {
+        QWizardPage *other = this->page(pid);
+        other->setSizePolicy(QSizePolicy::Preferred, other == page ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+        other->updateGeometry();
+    }
+    layout()->invalidate();
+    layout()->activate();
+    // Everything around the page (margins, buttons) is what the window has beyond the page itself.
+    const int chrome = height() - page->height();
+    const int wanted = page->sizeHint().height() + chrome + 8;
+    setMinimumHeight(0);
+    resize(width(), qMax(wanted, 360));
 }
 
 void OnboardingDialog::hideRulers()
@@ -225,7 +248,7 @@ void OnboardingDialog::showEvent(QShowEvent *event)
         mac_effects::setSystemShadow(this, true);
 #endif
     hideRulers();
-    QTimer::singleShot(0, this, [this]() { hideRulers(); });
+    QTimer::singleShot(0, this, [this]() { hideRulers(); if (alertLook) fitToPage(); });
 }
 
 void OnboardingDialog::resizeEvent(QResizeEvent *event)

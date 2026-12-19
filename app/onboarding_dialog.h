@@ -46,6 +46,8 @@ protected:
 
 private:
     void hideRulers();
+    /// Alert look: the window is as tall as the page in view, with no empty space under it.
+    void fitToPage();
     bool alertLook = false;   ///< macOS + "System" dialog style: the look of a system alert
     class MacMaterial *material = nullptr;
 };
