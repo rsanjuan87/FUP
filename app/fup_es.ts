@@ -801,7 +801,7 @@ Use it only if you need a sharper picture in big windows.</source>
     <message>
         <source>Add "Install on Android with FUP" to the right-click menu of .apk and .aab files</source>
         <comment>settings.install.file_menu</comment>
-        <translation>Añadir «Install on Android with FUP» al menú de clic derecho de los archivos .apk y .aab</translation>
+        <translation>Añadir «Install on Android with FUP» al clic derecho de .apk y .aab</translation>
     </message>
     <message>
         <source>Adds an entry to the file manager's own menu (Finder, Explorer, GNOME Files, Dolphin, Nemo). Nothing needs administrator rights.</source>
