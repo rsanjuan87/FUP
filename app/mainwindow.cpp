@@ -4306,7 +4306,9 @@ void MainWindow::updateMainState()
 
     // The status strip lives hidden: the device header carries the connection state now.
     searchEdit->setVisible(state == MainState::Grid || state == MainState::NoResults);
-    actionHome->setEnabled(dev != nullptr);
+    // A device that is listed but disconnected cannot do anything either.
+    const bool deviceUsable = dev != nullptr && dev->online();
+    actionHome->setEnabled(deviceUsable);
     // Everything that talks to a phone is disabled, with the reason as tooltip, while none is selected.
     const QString offlineTip = tr("Connect the device to use this", "cc.tip.offline");
     struct DeviceAction { QAction *action; QString tip; };
@@ -4323,12 +4325,12 @@ void MainWindow::updateMainState()
         {ui->actionClear_cache, tr("Clear cache", "act.clear_cache")},
     };
     for (const DeviceAction &entry : deviceActions) {
-        entry.action->setEnabled(dev != nullptr);
+        entry.action->setEnabled(deviceUsable);
         // Toolbar buttons are icon-only: show the shortcut in the tooltip when the action has one.
         QString tip = entry.tip;
         if (!entry.action->shortcut().isEmpty())
             tip += QStringLiteral(" (%1)").arg(entry.action->shortcut().toString(QKeySequence::NativeText));
-        entry.action->setToolTip(dev != nullptr ? tip : tip + QStringLiteral(" - ") + offlineTip);
+        entry.action->setToolTip(deviceUsable ? tip : tip + QStringLiteral(" - ") + offlineTip);
     }
 
     if (total > 0)
@@ -4340,6 +4342,7 @@ void MainWindow::updateMainState()
     if (!currentApp || !currentApp->filterMatch)
         setCurrentAppButton(visible.isEmpty() ? nullptr : visible.first(), false);
 
+    refreshMaintenanceActions();
     lastState = state;
     if (state == MainState::Grid) {
         pages->setCurrentIndex(0);
