@@ -23,6 +23,7 @@ public:
         QString deviceName;
         QString error;        ///< Plain-text reason, already worded for the user. Empty on success.
         QString errorCode;    ///< INSTALL_FAILED_* from adb, or a FUP code ("no_bundletool", "bad_file").
+        QString detail;       ///< Full output of the tool that failed (trimmed), for "View details".
     };
 
     explicit ApkInstaller(QObject *parent = nullptr);

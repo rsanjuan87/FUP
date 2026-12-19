@@ -4307,6 +4307,21 @@ This takes about a minute.</translation>
         <comment>apk.progress.install</comment>
         <translation>Installing on the phone...</translation>
     </message>
+    <message>
+        <source>View details</source>
+        <comment>apk.progress.details</comment>
+        <translation>View details</translation>
+    </message>
+    <message>
+        <source>Hide details</source>
+        <comment>apk.progress.details_hide</comment>
+        <translation>Hide details</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <comment>apk.progress.copy</comment>
+        <translation>Copy</translation>
+    </message>
 </context>
 <context>
     <name>FileMenuPage</name>
@@ -4344,6 +4359,37 @@ This takes about a minute.</translation>
         <source>Not added yet. This is optional: you can also add it later in Settings.</source>
         <comment>onboarding.menu.none</comment>
         <translation>Not added yet. This is optional: you can also add it later in Settings.</translation>
+    </message>
+</context>
+<context>
+    <name>StartupSplash</name>
+    <message>
+        <source>Starting...</source>
+        <comment>splash.starting</comment>
+        <translation>Starting...</translation>
+    </message>
+    <message>
+        <source>Loading the window...</source>
+        <comment>splash.window</comment>
+        <translation>Loading the window...</translation>
+    </message>
+    <message>
+        <source>Looking for devices...</source>
+        <comment>splash.phones</comment>
+        <translation>Looking for devices...</translation>
+    </message>
+</context>
+<context>
+    <name>QObject</name>
+    <message>
+        <source>Loading the window...</source>
+        <comment>splash.window</comment>
+        <translation>Loading the window...</translation>
+    </message>
+    <message>
+        <source>Looking for devices...</source>
+        <comment>splash.phones</comment>
+        <translation>Looking for devices...</translation>
     </message>
 </context>
 </TS>

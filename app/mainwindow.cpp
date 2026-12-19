@@ -1484,7 +1484,7 @@ void MainWindow::onInstallFinished(const ApkInstaller::Result &result)
     // The progress window is the main feedback (it opens by itself, also when FUP's window is
     // hidden); the tray message stays as a second channel.
     if (installProgress != nullptr)
-        installProgress->setFinished(installRowId, result.ok, result.error, result.errorCode);
+        installProgress->setFinished(installRowId, result.ok, result.error, result.errorCode, result.detail);
     if (result.ok)
         notifyInstall(tr("%1 installed on %2.", "apk.msg.installed").arg(result.file, result.deviceName), QString(), false);
     else

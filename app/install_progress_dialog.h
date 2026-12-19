@@ -26,10 +26,18 @@ public:
     void setRunning(int id);
     /// "push" with a percentage (determinate bar), "build" or "install" (busy bar).
     void setStage(int id, const QString &stage, int percent);
-    /// `error` is the reason in plain words and `detail` the raw code (both shown when not ok).
-    void setFinished(int id, bool ok, const QString &error, const QString &detail);
+    /// `error` is the reason in plain words, `code` the raw code, and `details` the full output of the
+    /// tool (shown under "View details"). All of them are only used when not ok.
+    void setFinished(int id, bool ok, const QString &error, const QString &code, const QString &details = QString());
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
 
 private:
+    bool alertLook = false;    ///< macOS: the look of the system alert (rounded card, icon, full-width button)
+    class MacMaterial *material = nullptr;
     void bringToFront();
     struct Row {
         QWidget *widget = nullptr;
@@ -37,6 +45,7 @@ private:
         QLabel *title = nullptr;
         QLabel *message = nullptr;
         ProgressStrip *bar = nullptr;
+        QWidget *detailBox = nullptr;     ///< "View details" button, text and "Copy" (failures only)
         bool failed = false;
         bool finished = false;
     };

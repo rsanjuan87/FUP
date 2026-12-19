@@ -34,6 +34,7 @@
 #include "mainwindow.h"
 #include "application.h"
 #include "modal_guard.h"
+#include "startup_splash.h"
 #include "native_dialogs.h"
 #include <cstdio>
 #include "server.h"
@@ -246,6 +247,13 @@ int main(int argc, char *argv[]) {
     if (translator.load(QLocale(), QStringLiteral("fup"), QStringLiteral("_"), QStringLiteral(":/i18n")))
         app.installTranslator(&translator);
 
+    // Cold start: a small card tells the user FUP is on its way (the window and the phone list take a
+    // few seconds). Not for a hidden start (autostart, --background): that must stay invisible.
+    StartupSplash *splash = nullptr;
+    if (!backgroundStart && qEnvironmentVariableIsEmpty("FUP_NO_SPLASH")) {
+        splash = new StartupSplash;
+        splash->present();
+    }
     QSystemTrayIcon tray;
     tray.setIcon(QIcon(":tray_light"));
     tray.show();
@@ -257,7 +265,11 @@ int main(int argc, char *argv[]) {
 
     QMenu menu;
     tray.setContextMenu(&menu);
+    if (splash != nullptr)
+        splash->setStatus(QObject::tr("Loading the window...", "splash.window"));
     w = new MainWindow (&tray, &menu, &server);
+    if (splash != nullptr)
+        splash->setStatus(QObject::tr("Looking for devices...", "splash.phones"));
     app.setQuitOnLastWindowClosed(false);
 
     QTimer::singleShot(5000, []{
@@ -331,6 +343,9 @@ int main(int argc, char *argv[]) {
                          QSystemTrayIcon::Information, 10000);
     });
     tools.startupCheck();
+    // The splash goes once the window (or the tray) is up and the phones had a moment to be listed.
+    if (splash != nullptr)
+        splash->finishSoon(1800);
 
     if (!server.start()) {
         native_dialogs::warning(w, "FUP",

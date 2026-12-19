@@ -114,3 +114,16 @@ at the end whatever the result. The progress window shows "Sending to the phone.
 "Installing on the phone..." with a sliding bar; an `.aab` shows "Preparing the bundle..." then the install. A full
 phone is reported as such (`INSTALL_FAILED_INSUFFICIENT_STORAGE`). The bar is drawn by FUP (`ProgressStrip`) because the
 macOS style draws nothing for a bar that thin.
+
+# Failures: readable reason and "View details"
+
+A failed install shows the line of the tool's output that names the problem (a Java stack trace ends in
+"... 13 more", which says nothing, so `Failure [...]`, `INSTALL_*` and the first `...Exception` line win, with the line
+after a trailing ":" appended). Every failed row has **View details** (the full output, selectable, monospace) and
+**Copy** (code + output) so it can be pasted into a report. `ApkInstaller::Result::detail` carries the output.
+
+On macOS the progress window uses the look of a system alert: no title bar, rounded translucent card with the FUP
+icon, bold headline and a full-width "Close" button (Settings > Appearance > Dialog style "System"). Windows and Linux
+keep the native window frame. The start-up splash (`app/startup_splash.{h,cpp}`) shows "Starting... / Loading the
+window... / Looking for devices..." on a cold start only (never with `--background`, never in a second launch;
+`FUP_NO_SPLASH=1` turns it off).
