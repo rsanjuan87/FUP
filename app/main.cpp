@@ -250,7 +250,7 @@ int main(int argc, char *argv[]) {
     // Cold start: a small card tells the user FUP is on its way (the window and the phone list take a
     // few seconds). Not for a hidden start (autostart, --background): that must stay invisible.
     StartupSplash *splash = nullptr;
-    if (!backgroundStart && qEnvironmentVariableIsEmpty("FUP_NO_SPLASH")) {
+    if (!backgroundStart && installFiles.isEmpty() && qEnvironmentVariableIsEmpty("FUP_NO_SPLASH")) {
         splash = new StartupSplash;
         splash->present();
     }
@@ -285,7 +285,16 @@ int main(int argc, char *argv[]) {
     });
 
     app.quitGuard = []() { return w == nullptr || w->confirmQuit(); };
-    QObject::connect(&app, SIGNAL(instanceStarted()), w, SLOT(showControlCenter()));
+    // A second launch (or the activation Finder causes with "Open With") shows the control center, except
+    // when it carries files to install: then only the dialogs of the install appear. The message arrives
+    // just after the signal, hence the short wait.
+    const auto showUnlessInstalling = [&app]() {
+        QTimer::singleShot(600, w, [&app]() {
+            if (w != nullptr && !app.installInProgress())
+                w->showControlCenter();
+        });
+    };
+    QObject::connect(&app, &SingleApplication::instanceStarted, w, showUnlessInstalling);
     QObject::connect(&app, &Application::launchRequested, w, &MainWindow::handleLaunchRequest);
     QObject::connect(&app, &Application::homeRequested, w, &MainWindow::openHome);
     QObject::connect(&app, &Application::installRequested, w, &MainWindow::installFiles);
@@ -298,7 +307,7 @@ int main(int argc, char *argv[]) {
     QObject::connect(&app, SIGNAL(receivedMessage(quint32, QByteArray)), w, SLOT(parceReceivedMessage(quint32, QByteArray)));
 
 #ifdef Q_OS_MACOS
-    QObject::connect(&app, SIGNAL(clickedOnDock()), w, SLOT(showControlCenter()));
+    QObject::connect(&app, &Application::clickedOnDock, w, showUnlessInstalling);
 #endif
     // Cold start shows the control center (device list) unless FUP was started in the background
     // or a fup:// launcher URL asked for an app / Home: those must never show the control center.
@@ -317,8 +326,10 @@ int main(int argc, char *argv[]) {
         coldShow.start();
     }
     // Cold start with .apk / .aab arguments: install once the phones had time to be listed.
-    if (!installFiles.isEmpty())
+    if (!installFiles.isEmpty()) {
+        app.noteInstallRequest();
         QTimer::singleShot(6000, w, [installFiles]() { if (w != nullptr) w->installFiles(installFiles); });
+    }
     // Cold start through a fup:// URL: the main window keeps the request until the device and
     // its launcher list are known (see MainWindow::handleLaunchRequest).
     for (const QByteArray &url : qAsConst(launchUrls))

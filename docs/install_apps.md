@@ -133,3 +133,9 @@ window... / Looking for devices..." on a cold start only (never with `--backgrou
 Toolbar and Device menu: **Clear cache** (`pm trim-caches`, reports MB freed), **Clear temporary folder** (empties
 `/data/local/tmp`, asks first) and **Wipe emulator** (emulators only: `adb emu kill` then `emulator -avd <name> -wipe-data`,
 strong confirmation). Code: `app/device_maintenance.{h,cpp}`, `MainWindow::runMaintenance`.
+
+# Install launches show only dialogs
+
+A launch that carries .apk/.aab files (cold start, second launch, Finder "Open With") never shows the control center
+or the splash: only the install dialogs appear (`Application::installInProgress`). Device toolbar actions (casting,
+audio, notifications, Home, settings, clear cache/tmp, wipe) are disabled while the selected device is disconnected.

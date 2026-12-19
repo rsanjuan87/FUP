@@ -46,6 +46,14 @@ public:
     std::function<bool()> quitGuard;
 
 private:
+public:
+    /// True while an install request is being handled (or arrived a moment ago): the main window must
+    /// stay hidden then, only the dialogs of the install show.
+    bool installInProgress() const;
+    /// A request (argument, message, Open With) just arrived; used to ignore the activation it causes.
+    void noteInstallRequest();
+private:
+    QElapsedTimer lastInstallRequest;
     bool installReady = false;
     QStringList earlyInstalls;
     void deliverInstall(const QStringList &paths);

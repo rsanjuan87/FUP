@@ -90,10 +90,21 @@ bool Application::handleLaunchUrl(const QUrl &url)
     return true;
 }
 
+bool Application::installInProgress() const
+{
+    return lastInstallRequest.isValid() && lastInstallRequest.elapsed() < 20000;
+}
+
+void Application::noteInstallRequest()
+{
+    lastInstallRequest.restart();
+}
+
 void Application::deliverInstall(const QStringList &paths)
 {
     if (paths.isEmpty())
         return;
+    noteInstallRequest();
     if (!installReady) {
         for (const QString &path : paths) {
             if (!earlyInstalls.contains(path))
