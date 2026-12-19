@@ -52,6 +52,12 @@ struct ToolbarItem
 /// Shows or hides the FUP icon in the Dock by switching the activation policy.
 void setDockVisible(bool visible);
 bool isDockVisible();
+/// Brings FUP to the front of the other applications (it is a menu bar app and is often not the
+/// active one when it needs the user).
+void activateApplication();
+/// Keeps the window above ordinary windows (floating level) and visible in every Space and over
+/// full-screen apps: a dialog must never end up behind another application.
+void setFloatingLevel(QWidget *window);
 /// Opens the macOS notification-permission pane for FUP.
 void openNotificationSettings();
 /// Same, on the entry of another app (macOS 13+; older systems open the general list).
@@ -142,6 +148,8 @@ QString debugDescribe(QWidget *window);
 
 inline void setDockVisible(bool) {}
 inline bool isDockVisible() { return true; }
+inline void activateApplication() {}
+inline void setFloatingLevel(QWidget *) {}
 inline void openNotificationSettings() {}
 inline void openNotificationSettings(const QString &) {}
 inline int applyMaterial(QWidget *, const QRect &, Material, Blending, int = 0) { return -1; }
