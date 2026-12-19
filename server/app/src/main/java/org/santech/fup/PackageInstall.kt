@@ -83,7 +83,7 @@ object PackageInstall {
                     event(share, "failed", "checksum")
                     return
                 }
-                val result = Intent(ACTION_RESULT).setPackage(context.packageName).putExtra("share", share).putExtra("name", name)
+                val result = Intent(context, ResultReceiver::class.java).setAction(ACTION_RESULT).putExtra("share", share).putExtra("name", name)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                     (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                 session.commit(PendingIntent.getBroadcast(context, sessionId, result, flags).intentSender)

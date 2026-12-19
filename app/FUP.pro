@@ -1,4 +1,4 @@
-QT += core gui svg network widgets websockets concurrent
+QT += core gui svg network widgets websockets
 
 CONFIG += c++17
 

@@ -3,11 +3,11 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
-#include <QFutureWatcher>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QTcpSocket>
-#include <QtConcurrent>
+#include <QPointer>
+#include <thread>
 
 namespace {
 constexpr int kLifetimeMinutes = 60;
@@ -34,37 +34,40 @@ void PackageShare::share(const QString &file, std::function<void(bool, const Inf
         ready(false, Info());
         return;
     }
-    auto *watcher = new QFutureWatcher<QString>(this);
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, file, info, ready]() {
-        const QString sha = watcher->result();
-        watcher->deleteLater();
-        if (sha.isEmpty()) {
-            ready(false, Info());
-            return;
-        }
-        QString id;
-        for (int i = 0; i < 4; ++i)
-            id += QStringLiteral("%1").arg(QRandomGenerator::system()->generate(), 8, 16, QLatin1Char('0'));
-        Entry entry;
-        entry.path = file;
-        entry.size = info.size();
-        entry.expires = QDateTime::currentDateTime().addSecs(kLifetimeMinutes * 60);
-        entries.insert(id, entry);
-        Info out;
-        out.id = id;
-        out.size = entry.size;
-        out.sha256 = sha;
-        ready(true, out);
-    });
-    watcher->setFuture(QtConcurrent::run([file]() -> QString {
+    // Hashing a big file takes a while: a worker thread, the answer comes back on the GUI thread.
+    QPointer<PackageShare> self(this);
+    std::thread([self, file, info, ready]() {
+        QString sha;
         QFile f(file);
-        if (!f.open(QIODevice::ReadOnly))
-            return QString();
-        QCryptographicHash hash(QCryptographicHash::Sha256);
-        if (!hash.addData(&f))
-            return QString();
-        return QString::fromLatin1(hash.result().toHex());
-    }));
+        if (f.open(QIODevice::ReadOnly)) {
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            if (hash.addData(&f))
+                sha = QString::fromLatin1(hash.result().toHex());
+        }
+        if (self.isNull())
+            return;
+        QMetaObject::invokeMethod(self.data(), [self, file, info, ready, sha]() {
+            if (self.isNull())
+                return;
+            if (sha.isEmpty()) {
+                ready(false, Info());
+                return;
+            }
+            QString id;
+            for (int i = 0; i < 4; ++i)
+                id += QStringLiteral("%1").arg(QRandomGenerator::system()->generate(), 8, 16, QLatin1Char('0'));
+            Entry entry;
+            entry.path = file;
+            entry.size = info.size();
+            entry.expires = QDateTime::currentDateTime().addSecs(kLifetimeMinutes * 60);
+            self->entries.insert(id, entry);
+            Info out;
+            out.id = id;
+            out.size = entry.size;
+            out.sha256 = sha;
+            ready(true, out);
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void PackageShare::unshare(const QString &id)
