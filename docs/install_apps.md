@@ -82,3 +82,13 @@ The single-instance key (`app/main.cpp`) does not include the path of the execut
 path (right-click action, native launcher, autostart) counted as a different app and started a second FUP that
 fought the first for the ports. Now every copy forwards its files, `fup://` links or "show" request to the
 running one and exits. `FUP_INSTANCE_ID=<name>` gives a test run its own instance and settings (QA only).
+
+# "Open With" and a single FUP.app
+
+- A file opened with FUP before its window exists (Finder "Open With" starting FUP cold) is kept by
+  `Application` and delivered by `setInstallReady()` after 6 seconds, once the phones have been listed. Before,
+  the event arrived with nobody connected to it and the install was lost.
+- Only one `FUP.app` may be registered with LaunchServices, or "Open With", `fup://` links and the Quick Action
+  can start another copy. `tools/package_macos.sh` forgets every other copy with FUP's bundle id (and the old
+  `com.yourcompany.FUP` test bundles) and deletes its own scratch build, so `dist/FUP.app` is the only one.
+  Do not open `~/build/fup/FUP.app`: it is a development build and is not registered.

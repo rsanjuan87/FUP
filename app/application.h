@@ -32,6 +32,9 @@ public:
     // True for fup://notify (no parameters): the notifier apps use it to tell the running FUP
     // that responses are waiting in the inbox folder. Nothing in the URL is trusted or read.
     static bool isNotifyUrl(const QUrl &url);
+    // Called once the window can take install requests: files opened before that (Finder "Open With"
+    // starting FUP cold) are delivered now, after the phones had time to be listed.
+    void setInstallReady();
     // Message a second launch sends to the running instance: "show the main window".
     static QByteArray showMessage() { return QByteArrayLiteral("show"); }
     // Message that asks the running instance to install files: "install\n<path>\n<path>...".
@@ -43,6 +46,9 @@ public:
     std::function<bool()> quitGuard;
 
 private:
+    bool installReady = false;
+    QStringList earlyInstalls;
+    void deliverInstall(const QStringList &paths);
     QElapsedTimer lastLaunchRequest;
     QElapsedTimer lastHomeRequest;
 

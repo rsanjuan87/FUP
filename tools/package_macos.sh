@@ -320,8 +320,27 @@ fi
 # The stable path is what macOS Notification Center, LaunchServices and the fup:// handler remember.
 # Never open a scratch build directory from the script.
 if [ "$OUT" = "/Users/san/Projects/FUP/dist" ] || [ "$OUT" = "/Users/san/Projects/FUP/dist/" ]; then
+  LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  # One FUP.app only: every other copy with this bundle id (build folders, old test bundles) is
+  # forgotten by LaunchServices, or "Open With", fup:// links and the Quick Action may start the wrong one.
+  echo "== single FUP.app (forget every other copy)"
+  STABLE="$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")"
+  { mdfind "kMDItemCFBundleIdentifier == '$BID'" 2>/dev/null
+    "$LSREG" -dump 2>/dev/null | sed -n 's/^path: *\(.*FUP[A-Za-z0-9 _-]*\.app\) (0x[0-9a-f]*)$/\1/p'
+  } | sort -u | while IFS= read -r other; do
+    [ -n "$other" ] || continue
+    [ "$other" = "$STABLE" ] && continue
+    # Only bundles of FUP itself; the per-app launchers FUP writes live under ~/Applications and stay.
+    case "$other" in "$HOME"/Applications/*) continue;; esac
+    ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$other/Contents/Info.plist" 2>/dev/null || true)"
+    if [ -z "$ID" ] || [ "$ID" = "$BID" ] || [ "$ID" = "com.yourcompany.FUP" ]; then
+      "$LSREG" -u "$other" >/dev/null 2>&1 || true
+      # The scratch build of this run is deleted; other existing copies are only forgotten.
+      [ "$other" = "$BUILD/FUP.app" ] && rm -rf "$other"
+    fi
+  done
   echo "== register stable bundle"
-  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" >/dev/null 2>&1 || true
+  "$LSREG" -f "$APP" >/dev/null 2>&1 || true
   if [ "${FUP_LAUNCH:-1}" = 1 ]; then
     echo "== launch stable bundle"
     pkill -f '/FUP.app/Contents/MacOS/FUP' 2>/dev/null || true
