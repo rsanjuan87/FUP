@@ -2045,6 +2045,16 @@ void MainWindow::setupPopupUi()
     const QString previewSkin = qEnvironmentVariable("FUP_SKIN_PREVIEW");
     if (!previewSkin.isEmpty())
         QTimer::singleShot(3000, this, [this, previewSkin]() { stack->showPreview(previewSkin); });
+    ConfigDialog::setUpdateHook([this]() { checkAppForUpdates(false); });
+    // Once a day, quietly, a while after start (the phones and the window come first).
+    QTimer::singleShot(30000, this, [this]() {
+        if (!config.uiSetting("updates/appAuto", true).toBool())
+            return;
+        const qint64 last = config.uiSetting("updates/appLastCheck", 0).toLongLong();
+        if (QDateTime::currentSecsSinceEpoch() - last < 24 * 3600)
+            return;
+        checkAppForUpdates(true);
+    });
     ConfigDialog::setPreviewHook([this](const QString &skin) { stack->showPreview(skin); });
     connect(stack, &NotificationStack::openRequested, this,
             [this](const QString &deviceId, const QString &pkgId, const QString &key) {
@@ -2997,7 +3007,7 @@ void MainWindow::openUpdatesCheck()
     OnboardingDialog::runToolsCheck(this);
 }
 
-void MainWindow::checkAppForUpdates()
+void MainWindow::checkAppForUpdates(bool silent)
 {
     if (appUpdateCheckRunning)
         return;
@@ -3015,21 +3025,21 @@ void MainWindow::checkAppForUpdates()
     request.setTransferTimeout(15000);
 
     QNetworkReply *reply = appUpdateNetwork->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, silent]() {
         const bool networkOk = reply->error() == QNetworkReply::NoError;
         const QByteArray body = reply->readAll();
         reply->deleteLater();
         appUpdateCheckRunning = false;
 
         if (!networkOk) {
-            showAppUpdateCheckResult(false);
+            showAppUpdateCheckResult(false, QString(), QString(), silent);
             return;
         }
 
         QJsonParseError parseError;
         const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
         if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-            showAppUpdateCheckResult(false);
+            showAppUpdateCheckResult(false, QString(), QString(), silent);
             return;
         }
 
@@ -3037,24 +3047,27 @@ void MainWindow::checkAppForUpdates()
         const QString version = release.value(QStringLiteral("tag_name")).toString().trimmed();
         QUrl releaseUrl(release.value(QStringLiteral("html_url")).toString());
         if (version.isEmpty()) {
-            showAppUpdateCheckResult(false);
+            showAppUpdateCheckResult(false, QString(), QString(), silent);
             return;
         }
         if (releaseUrl.scheme() != QLatin1String("https")
                 || releaseUrl.host() != QLatin1String("github.com")) {
             releaseUrl = QUrl(QStringLiteral("https://github.com/rsanjuan87/FUP/releases/latest"));
         }
-        showAppUpdateCheckResult(true, version, releaseUrl.toString());
+        config.setUiSetting("updates/appLastCheck", QDateTime::currentSecsSinceEpoch());
+        showAppUpdateCheckResult(true, version, releaseUrl.toString(), silent);
     });
 }
 
 void MainWindow::showAppUpdateCheckResult(bool ok, const QString &latestVersion,
-                                          const QString &releaseUrl)
+                                          const QString &releaseUrl, bool silent)
 {
     if (tray == nullptr)
         return;
 
     if (!ok) {
+        if (silent)
+            return;
         tray->showMessage(tr("FUP update check", "tray.update_title"),
                           tr("Could not check for FUP updates.", "tray.update_failed"),
                           QSystemTrayIcon::Warning, 10000);
@@ -3076,6 +3089,8 @@ void MainWindow::showAppUpdateCheckResult(bool ok, const QString &latestVersion,
         return;
     }
 
+    if (silent)
+        return;
     tray->showMessage(tr("FUP update check", "tray.update_title"),
                       tr("FUP is up to date (version %1).", "tray.up_to_date").arg(currentVersion),
                       QSystemTrayIcon::Information, 10000);

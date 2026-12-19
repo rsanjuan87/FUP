@@ -77,3 +77,9 @@ one, so reopening FUP (or its window) lands on the phone the user was looking at
 Global settings and the device settings (control center) use `PreferencesTabWidget` (`app/preferences_tabs.{h,cpp}`):
 an icon-over-label tab bar like the macOS preferences windows (SF Symbols via `mac_effects::symbolImage`, accent on the
 selected tab) and flat groups (bold title and a divider instead of a box).
+
+# FUP updates
+
+Settings > General > Updates: **Check for FUP updates automatically** (`updates/appAuto`, on by default) and a
+**Check for updates** button. The automatic check runs about 30 s after start, at most once a day (`updates/appLastCheck`),
+against the GitHub latest release; it is silent unless a newer version exists (then a tray notification opens the release page).

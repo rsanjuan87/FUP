@@ -30,6 +30,7 @@
 namespace {
 ConfigDialog::NotificationHooks g_notificationHooks;
 std::function<void(const QString &)> g_previewHook;
+std::function<void()> g_updateHook;
 
 constexpr int kDefaultWidth = 1080;
 constexpr int kDefaultHeight = 2400;
@@ -43,6 +44,10 @@ void selectData(QComboBox *combo, const QString &value)
 
 void ConfigDialog::setNotificationHooks(NotificationHooks hooks){
     g_notificationHooks = std::move(hooks);
+}
+
+void ConfigDialog::setUpdateHook(std::function<void()> hook){
+    g_updateHook = std::move(hook);
 }
 
 void ConfigDialog::setPreviewHook(std::function<void(const QString &)> hook){
@@ -187,6 +192,21 @@ QWidget *ConfigDialog::buildGeneralPage(){
     wifiLinkCheck->setChecked(config->wifiAutoLink());
     phonesLayout->addWidget(wifiLinkCheck);
     page->addWidget(phones);
+
+    // FUP's own updates: a daily silent check (a notification only when a newer version exists).
+    auto *updates = new QGroupBox(tr("Updates", "settings.group.updates"), widget);
+    auto *updatesLayout = new QVBoxLayout(updates);
+    appUpdatesCheck = new QCheckBox(tr("Check for FUP updates automatically", "settings.app_updates"), updates);
+    appUpdatesCheck->setChecked(config->uiSetting("updates/appAuto", true).toBool());
+    auto *appCheckButton = new QPushButton(tr("Check for updates", "settings.app_updates.check"), updates);
+    connect(appCheckButton, &QPushButton::clicked, this, []() { if (g_updateHook) g_updateHook(); });
+    auto *appCheckRow = new QHBoxLayout;
+    appCheckRow->addWidget(appUpdatesCheck);
+    appCheckRow->addStretch(1);
+    appCheckRow->addWidget(appCheckButton);
+    updatesLayout->addLayout(appCheckRow);
+    updatesLayout->addWidget(hint(tr("FUP checks once a day and tells you when a new version is available.", "settings.app_updates.hint"), updates));
+    page->addWidget(updates);
 
     auto *tools = new QGroupBox(tr("Tools", "settings.group.tools"), widget);
     auto *toolsLayout = new QVBoxLayout(tools);
@@ -589,6 +609,7 @@ void ConfigDialog::accept(){
     config->setUiSetting("install/singleDevice", singleDeviceCombo->currentData().toString());
     config->setUiSetting("wifi/autoLink", wifiLinkCheck->isChecked());
     config->setCheckUpdates(updatesCheck->isChecked());
+    config->setUiSetting("updates/appAuto", appUpdatesCheck->isChecked());
     // Notifications
     config->setUiSetting("ui/notificationStyle", styleCombo->currentData().toString());
     config->setUiSetting("ui/notificationSound", soundCheck->isChecked());

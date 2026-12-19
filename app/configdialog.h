@@ -47,6 +47,8 @@ public:
     static void setNotificationHooks(NotificationHooks hooks);
     /// Shows a sample popup with the skin of a settings value; provided by the main window.
     static void setPreviewHook(std::function<void(const QString &)> hook);
+    /// "Check for updates" of FUP itself, provided by the main window.
+    static void setUpdateHook(std::function<void()> hook);
 
     /// Development aid: writes a PNG of every page into `dir` (FUP_SKIN_SNAPSHOT_DIR, see MainWindow).
     static void snapshotPages(const QString &dir);
@@ -97,6 +99,7 @@ private:
     QComboBox *singleDeviceCombo = nullptr;
     QCheckBox *wifiLinkCheck = nullptr;
     QCheckBox *updatesCheck = nullptr;
+    QCheckBox *appUpdatesCheck = nullptr;
     // Notifications
     QComboBox *styleCombo = nullptr;
     QComboBox *skinCombo = nullptr;

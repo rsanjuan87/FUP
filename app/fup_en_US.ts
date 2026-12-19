@@ -868,6 +868,26 @@ Use it only if you need a sharper picture in big windows.</translation>
         <comment>settings.dialog_style.tip</comment>
         <translation>System: message boxes drawn by your operating system (macOS alerts, Windows task dialogs). FUP: the Qt message box. Applies the next time one opens.</translation>
     </message>
+    <message>
+        <source>Updates</source>
+        <comment>settings.group.updates</comment>
+        <translation>Updates</translation>
+    </message>
+    <message>
+        <source>Check for FUP updates automatically</source>
+        <comment>settings.app_updates</comment>
+        <translation>Check for FUP updates automatically</translation>
+    </message>
+    <message>
+        <source>Check for updates</source>
+        <comment>settings.app_updates.check</comment>
+        <translation>Check for updates</translation>
+    </message>
+    <message>
+        <source>FUP checks once a day and tells you when a new version is available.</source>
+        <comment>settings.app_updates.hint</comment>
+        <translation>FUP checks once a day and tells you when a new version is available.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceCardWidget</name>
