@@ -4180,4 +4180,57 @@ Solo toma un minuto.</translation>
         <translation>El teléfono tardó demasiado y se detuvo la acción.</translation>
     </message>
 </context>
+<context>
+    <name>InstallProgressDialog</name>
+    <message>
+        <source>Install apps</source>
+        <comment>apk.progress.title</comment>
+        <translation>Instalar apps</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <comment>apk.progress.close</comment>
+        <translation>Cerrar</translation>
+    </message>
+    <message>
+        <source>%1 on %2</source>
+        <comment>apk.progress.row</comment>
+        <translation>%1 en %2</translation>
+    </message>
+    <message>
+        <source>Waiting...</source>
+        <comment>apk.progress.waiting</comment>
+        <translation>En espera...</translation>
+    </message>
+    <message>
+        <source>Installing...</source>
+        <comment>apk.progress.installing</comment>
+        <translation>Instalando...</translation>
+    </message>
+    <message>
+        <source>Installed.</source>
+        <comment>apk.progress.done</comment>
+        <translation>Instalada.</translation>
+    </message>
+    <message>
+        <source>The phone is no longer connected.</source>
+        <comment>apk.progress.gone</comment>
+        <translation>El teléfono ya no está conectado.</translation>
+    </message>
+    <message>
+        <source>Installing: %n app(s) left</source>
+        <comment>apk.progress.summary.running</comment>
+        <translation>Instalando: quedan %n app(s)</translation>
+    </message>
+    <message>
+        <source>%1 installed, %2 failed</source>
+        <comment>apk.progress.summary.failed</comment>
+        <translation>%1 instaladas, %2 con error</translation>
+    </message>
+    <message>
+        <source>%n app(s) installed</source>
+        <comment>apk.progress.summary.ok</comment>
+        <translation>%n app(s) instalada(s)</translation>
+    </message>
+</context>
 </TS>

@@ -1422,8 +1422,13 @@ void MainWindow::enqueueInstall(Device *device, const QStringList &files)
         });
         connect(apkInstaller, &ApkInstaller::finished, this, &MainWindow::onInstallFinished);
     }
-    for (const QString &file : files)
-        installQueue.append({QPointer<Device>(device), file});
+    if (installProgress == nullptr)
+        installProgress = new InstallProgressDialog(this);
+    const QString deviceName = deviceDisplayName(device->id());
+    for (const QString &file : files) {
+        const int row = installProgress->addJob(QFileInfo(file).fileName(), deviceName);
+        installQueue.append({QPointer<Device>(device), file, row});
+    }
     startNextInstall();
 }
 
@@ -1433,9 +1438,16 @@ void MainWindow::startNextInstall()
         return;
     while (!installQueue.isEmpty()) {
         const InstallJob job = installQueue.takeFirst();
-        if (job.device.isNull() || !job.device->online())
+        if (job.device.isNull() || !job.device->online()) {
+            // The phone went away while the file waited.
+            if (installProgress != nullptr)
+                installProgress->setFinished(job.rowId, false, tr("The phone is no longer connected.", "apk.progress.gone"), QString());
             continue;
+        }
         installRunning = true;
+        installRowId = job.rowId;
+        if (installProgress != nullptr)
+            installProgress->setRunning(job.rowId);
         apkInstaller->install(config.adbPath(), job.device->adbSerial(), deviceDisplayName(job.device->id()), job.file);
         return;
     }
@@ -1444,20 +1456,14 @@ void MainWindow::startNextInstall()
 void MainWindow::onInstallFinished(const ApkInstaller::Result &result)
 {
     installRunning = false;
-    if (result.ok) {
+    // The progress window is the main feedback (it opens by itself, also when FUP's window is
+    // hidden); the tray message stays as a second channel.
+    if (installProgress != nullptr)
+        installProgress->setFinished(installRowId, result.ok, result.error, result.errorCode);
+    if (result.ok)
         showTrayInfo(tr("%1 installed on %2.", "apk.msg.installed").arg(result.file, result.deviceName));
-    } else {
+    else
         showTrayInfo(tr("Could not install %1 on %2.", "apk.msg.failed").arg(result.file, result.deviceName), true);
-        auto *box = new QMessageBox(QMessageBox::Warning, tr("Install", "apk.ask.title"),
-                                    tr("Could not install %1 on %2.", "apk.msg.failed").arg(result.file, result.deviceName),
-                                    QMessageBox::Ok, this);
-        box->setAttribute(Qt::WA_DeleteOnClose);
-        box->setTextFormat(Qt::PlainText);
-        box->setInformativeText(result.error);
-        if (!result.errorCode.isEmpty())
-            box->setDetailedText(result.errorCode);
-        box->open();
-    }
     startNextInstall();
 }
 
