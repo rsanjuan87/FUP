@@ -14,9 +14,11 @@ FUP installs `.apk` and `.aab` files on a connected phone from the right-click m
    - none: a message says to connect one;
    - one: installs at once, or asks "Install X on Y?" (Settings > General > "With one phone connected");
    - several: `device_picker` opens at the pointer and asks which one (Settings > "Phone menu": list or icons).
-3. The files are queued and installed one at a time (`ApkInstaller`), with a tray / status message at the start
-   and at the end. A failure opens a dialog with the reason in plain words and the raw `INSTALL_FAILED_*` code as
-   detail (signature mismatch, downgrade, storage, "Install via USB" on Xiaomi, wrong ABI...).
+3. The files are queued and installed one at a time (`ApkInstaller`). `InstallProgressDialog` opens by itself (also
+   when FUP's window is hidden) with one row per file: waiting, installing (busy bar), installed (green) or failed
+   (red, the reason in plain words and the raw `INSTALL_*` code: signature mismatch, downgrade, storage, "Install
+   via USB" on Xiaomi, wrong ABI...). It closes by itself 4 seconds after everything went well; a failure stays until
+   it is closed. A tray / status message is sent as well.
 
 ## ApkInstaller
 

@@ -23,6 +23,7 @@
 #include "mac_notifications.h"
 #include "WrapLayout.h"
 #include "apk_installer.h"
+#include "install_progress_dialog.h"
 #include "phone_app_actions.h"
 #include "config.h"
 #include "devicesmanager.h"
@@ -414,12 +415,14 @@ private:
     bool firstShowHandled = false;
     bool toolsReady = true;
     // Install queue: one file at a time, so the phone's package installer is never flooded.
-    struct InstallJob { QPointer<Device> device; QString file; };
+    struct InstallJob { QPointer<Device> device; QString file; int rowId = 0; };
     ApkInstaller *apkInstaller = nullptr;
     PhoneAppActions *phoneActions = nullptr;
     void runPhoneAppAction(Device *device, const QString &pkgId, const QString &label, PhoneAppActions::Action action);
     QList<InstallJob> installQueue;
     bool installRunning = false;
+    int installRowId = 0;   // row of the progress window that belongs to the file being installed
+    InstallProgressDialog *installProgress = nullptr;
     QList<Device *> installTargets() const;
     void enqueueInstall(Device *device, const QStringList &files);
     void startNextInstall();
