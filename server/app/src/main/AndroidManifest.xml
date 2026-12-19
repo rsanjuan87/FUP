@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Companion updates delivered over FUP Wi-Fi: Android's installer still asks the user. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- Lets the installer confirmation open by itself when the install was started from the desktop. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <!-- FUP Desktop status bar: connectivity indicator. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 

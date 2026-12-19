@@ -1624,6 +1624,8 @@ void MainWindow::installOverWifi(Device *device, const QString &file)
                                          ? tr("The file arrived damaged. Try again.", "apk.err.wifi_checksum")
                                          : tr("The phone could not install it.", "apk.err.wifi_failed");
                 finish(false, text, error);
+            } else if (st == QLatin1String("needs_overlay")) {
+                showTrayInfo(tr("Open the FUP notification on the phone to confirm. Allow FUP to \"display over other apps\" and the install dialog opens by itself.", "apk.msg.wifi_overlay"), true);
             } else if (st == QLatin1String("confirm") && installProgress != nullptr) {
                 installProgress->setStage(installRowId, QStringLiteral("install"), -1);
             }

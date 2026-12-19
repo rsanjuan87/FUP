@@ -105,9 +105,14 @@ object PackageInstall {
                     event(share, "confirm", null)
                     if (confirm != null) {
                         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        // The system may refuse to open it from the background: the notification does it.
-                        try { context.startActivity(confirm) } catch (_: Exception) {}
-                        notify(context, name, context.getString(R.string.install_tap_to_confirm), confirm)
+                        if (Settings.canDrawOverlays(context)) {
+                            // With "display over other apps" Android lets the app open it from the background.
+                            context.startActivity(confirm)
+                        } else {
+                            // Without it the system refuses: a notification is the only way, and it asks for the permission.
+                            notify(context, name, context.getString(R.string.install_tap_to_confirm), confirm)
+                            event(share, "needs_overlay", null)
+                        }
                     }
                 }
                 PackageInstaller.STATUS_SUCCESS -> event(share, "done", null)

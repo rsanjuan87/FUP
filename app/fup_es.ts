@@ -3445,6 +3445,11 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <comment>apk.msg.no_adb</comment>
         <translation>El teléfono aún no tiene conexión adb. Conéctalo e instala de nuevo.</translation>
     </message>
+    <message>
+        <source>Open the FUP notification on the phone to confirm. Allow FUP to "display over other apps" and the install dialog opens by itself.</source>
+        <comment>apk.msg.wifi_overlay</comment>
+        <translation>Abre la notificación de FUP en el teléfono para confirmar. Permite a FUP «mostrar sobre otras apps» y el diálogo de instalación se abrirá solo.</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>
