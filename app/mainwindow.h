@@ -268,6 +268,9 @@ private:
         NotificationHelper::Entry entry;
     };
     QHash<QString, NativeEntry> nativeEntries;
+    /// The phone the control center should show: the one chosen in this run, else the one the user
+    /// looked at last time (when it is still known), else the current one.
+    QString preferredDeviceId() const;
     QString notificationAppLabel(Device *device, const QString &pkgId) const;
     // Last notification shown as a tray message: QSystemTrayIcon::messageClicked does not say which.
     QString lastTrayDevice, lastTrayPkg, lastTrayKey;

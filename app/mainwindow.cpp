@@ -3601,7 +3601,7 @@ void MainWindow::rebuildDeviceList(QList<DeviceInfoSnapshot> snaps)
     if (auto *placeholder = qobject_cast<DeviceEmptyState *>(viewPlaceholder))
         placeholder->setBody(empty ? tr("Connect a phone to see its apps and settings.", "cc.connect_device")
                                    : tr("Select a device to see its apps and settings.", "cc.select_device"));
-    const QString selectedId = boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId;
+    const QString selectedId = preferredDeviceId();
     for (int i = 0; i < centerList->count(); ++i) {
         if (centerList->item(i)->data(Qt::UserRole).toString() == selectedId) {
             const QSignalBlocker blocker(centerList);
@@ -3639,13 +3639,23 @@ void MainWindow::refreshMainCenterCard(const QString &deviceId)
     rebuildDeviceList();
 }
 
+QString MainWindow::preferredDeviceId() const
+{
+    if (!boundDeviceId.isEmpty())
+        return boundDeviceId;
+    const QString remembered = Config::readSetting(QStringLiteral("ui/lastDevice"), QString()).toString();
+    if (!remembered.isEmpty() && profiles != nullptr && profiles->knownDeviceIds().contains(remembered))
+        return remembered;
+    return currentDeviceId;
+}
+
 void MainWindow::showListPage()
 {
     commitDeviceName();
     rebuildDeviceList();
     if (viewHost == nullptr)
         return;
-    QString id = boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId;
+    QString id = preferredDeviceId();
     if (id.isEmpty() && profiles != nullptr) {
         const QList<DeviceInfoSnapshot> snaps = allSnapshots();
         if (!snaps.isEmpty())
@@ -3795,6 +3805,8 @@ void MainWindow::enterDevice(const QString &deviceId)
         scheduleStateRefresh();
     }
     boundDeviceId = deviceId;
+    // The control center opens on this phone next time.
+    Config::writeSetting(QStringLiteral("ui/lastDevice"), deviceId);
     if (centerList != nullptr) {
         const QSignalBlocker blocker(centerList);
         for (int i = 0; i < centerList->count(); ++i) {
