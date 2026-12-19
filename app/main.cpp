@@ -172,7 +172,16 @@ int main(int argc, char *argv[]) {
 
     HttpServer server;
     // qputenv("QT_QPA_PLATFORM_PLUGIN_PATH", QString(QFileInfo(argv[0]).dir().path()+"/Plugins").toUtf8());
-    Application app(argc, argv, true);
+    // One FUP per user, whichever copy of the app was started: the key of the single-instance layer
+    // must not depend on the path of the executable (dist/, a build folder, /Applications, an
+    // AppImage mount...), or a right-click entry, a launcher or the autostart that holds another
+    // path would start a second FUP that fights the first one for the ports.
+    // FUP_INSTANCE_ID gives a test run its own instance (and its own settings): QA only.
+    const QByteArray instanceId = qgetenv("FUP_INSTANCE_ID");
+    if (!instanceId.isEmpty())
+        QCoreApplication::setApplicationName(QStringLiteral("FUP-") + QString::fromLatin1(instanceId.left(32)));
+    Application app(argc, argv, true,
+                    Application::Mode::User | Application::Mode::ExcludeAppPath);
     // Keep in sync with VERSION in app/FUP.pro.
     QCoreApplication::setApplicationVersion(QStringLiteral("1.1.0"));
 #ifdef Q_OS_MACOS
