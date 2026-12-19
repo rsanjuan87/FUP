@@ -42,6 +42,9 @@ public:
                  const QString &file);
 
 signals:
+    /// Which part of the work is running: "push" (sending the file to the phone, percent 0 to 100),
+    /// "build" (an .aab being turned into apks) or "install" (the phone installing; percent -1 = busy).
+    void progress(const QString &file, const QString &stage, int percent);
     void started(const QString &file, const QString &deviceName);
     void finished(const ApkInstaller::Result &result);
 

@@ -6,7 +6,7 @@
 #include <QString>
 
 class QLabel;
-class QProgressBar;
+class ProgressStrip;
 class QPushButton;
 class QTimer;
 class QVBoxLayout;
@@ -24,6 +24,8 @@ public:
     /// Adds a row in the "waiting" state and shows the window. Returns the id of the row.
     int addJob(const QString &fileName, const QString &deviceName);
     void setRunning(int id);
+    /// "push" with a percentage (determinate bar), "build" or "install" (busy bar).
+    void setStage(int id, const QString &stage, int percent);
     /// `error` is the reason in plain words and `detail` the raw code (both shown when not ok).
     void setFinished(int id, bool ok, const QString &error, const QString &detail);
 
@@ -34,7 +36,7 @@ private:
         QLabel *state = nullptr;     ///< Glyph: waiting, installed, failed.
         QLabel *title = nullptr;
         QLabel *message = nullptr;
-        QProgressBar *bar = nullptr;
+        ProgressStrip *bar = nullptr;
         bool failed = false;
         bool finished = false;
     };

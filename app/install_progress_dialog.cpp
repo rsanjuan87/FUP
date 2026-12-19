@@ -4,12 +4,67 @@
 #include "popup_style.h"
 
 #include <QHBoxLayout>
+#include <QPainter>
 #include <QLabel>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QTimer>
 #include <QVBoxLayout>
+
+/// A thin rounded bar: determinate (range 0..max) or, with range 0..0, a segment that slides. The
+/// system style of some platforms draws nothing for a bar this thin, so it is drawn here.
+class ProgressStrip : public QWidget
+{
+public:
+    explicit ProgressStrip(QWidget *parent) : QWidget(parent)
+    {
+        setFixedHeight(8);
+        connect_ = new QTimer(this);
+        connect_->setInterval(30);
+        QObject::connect(connect_, &QTimer::timeout, this, [this]() { phase = (phase + 0.02) > 1.0 ? 0.0 : phase + 0.02; update(); });
+    }
+    void setRange(int min, int max)
+    {
+        minimum = min;
+        maximum = max;
+        if (maximum == minimum)
+            connect_->start();
+        else
+            connect_->stop();
+        update();
+    }
+    void setValue(int v) { value = v; update(); }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF track = QRectF(rect()).adjusted(0, 1, 0, -1);
+        const qreal r = track.height() / 2;
+        QColor base = palette().color(QPalette::WindowText);
+        base.setAlpha(45);
+        p.setPen(Qt::NoPen);
+        p.setBrush(base);
+        p.drawRoundedRect(track, r, r);
+        QColor fill = palette().color(QPalette::Active, QPalette::Highlight);
+        p.setBrush(fill);
+        if (maximum == minimum) {
+            const qreal w = track.width() * 0.3;
+            const qreal x = track.left() + (track.width() + w) * phase - w;
+            p.setClipRect(track);
+            p.drawRoundedRect(QRectF(x, track.top(), w, track.height()), r, r);
+        } else {
+            const qreal frac = qBound<qreal>(0, qreal(value - minimum) / (maximum - minimum), 1);
+            p.drawRoundedRect(QRectF(track.left(), track.top(), track.width() * frac, track.height()), r, r);
+        }
+    }
+
+private:
+    QTimer *connect_ = nullptr;
+    int minimum = 0, maximum = 1, value = 0;
+    qreal phase = 0;
+};
 
 namespace {
 constexpr int kAutoCloseMs = 4000;
@@ -93,9 +148,7 @@ int InstallProgressDialog::addJob(const QString &fileName, const QString &device
     QPalette p = row.message->palette();
     p.setColor(QPalette::WindowText, popup_style::secondaryText(palette()));
     row.message->setPalette(p);
-    row.bar = new QProgressBar(row.widget);
-    row.bar->setTextVisible(false);
-    row.bar->setFixedHeight(6);
+    row.bar = new ProgressStrip(row.widget);
     row.bar->setRange(0, 1);
     row.bar->setValue(0);
     row.bar->hide();
@@ -123,6 +176,26 @@ void InstallProgressDialog::setRunning(int id)
     it->bar->setRange(0, 0);   // busy: adb does not report progress
     it->bar->show();
     refreshSummary();
+}
+
+void InstallProgressDialog::setStage(int id, const QString &stage, int percent)
+{
+    auto it = byId.find(id);
+    if (it == byId.end() || it->finished)
+        return;
+    it->state->setText(QStringLiteral("\u25B6"));
+    it->bar->show();
+    if (stage == QLatin1String("push")) {
+        it->message->setText(tr("Sending to the phone... %1%", "apk.progress.push").arg(qBound(0, percent, 100)));
+        it->bar->setRange(0, 100);
+        it->bar->setValue(qBound(0, percent, 100));
+    } else if (stage == QLatin1String("build")) {
+        it->message->setText(tr("Preparing the bundle...", "apk.progress.build"));
+        it->bar->setRange(0, 0);
+    } else {
+        it->message->setText(tr("Installing on the phone...", "apk.progress.install"));
+        it->bar->setRange(0, 0);
+    }
 }
 
 void InstallProgressDialog::setFinished(int id, bool ok, const QString &error, const QString &detail)
