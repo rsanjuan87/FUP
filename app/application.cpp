@@ -123,7 +123,7 @@ void Application::setInstallReady()
     const QStringList paths = earlyInstalls;
     earlyInstalls.clear();
     // The phone list is empty right after a cold start: give adb a moment before asking which phone.
-    QTimer::singleShot(6000, this, [this, paths]() { emit installRequested(paths); });
+    QTimer::singleShot(6000, this, [this, paths]() { emit installRequested(paths); });   // then waits for known phones
 }
 
 QByteArray Application::installMessage(const QStringList &paths)

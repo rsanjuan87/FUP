@@ -297,7 +297,8 @@ int main(int argc, char *argv[]) {
     QObject::connect(&app, &SingleApplication::instanceStarted, w, showUnlessInstalling);
     QObject::connect(&app, &Application::launchRequested, w, &MainWindow::handleLaunchRequest);
     QObject::connect(&app, &Application::homeRequested, w, &MainWindow::openHome);
-    QObject::connect(&app, &Application::installRequested, w, &MainWindow::installFiles);
+    QObject::connect(&app, &Application::installRequested, w,
+                     [](const QStringList &paths) { if (w != nullptr) w->installFilesWhenSettled(paths); });
     app.setInstallReady();
     QObject::connect(&app, &Application::notifierResponses, w, &MainWindow::drainNotifierInbox);
     QObject::connect(&app, &Application::showRequested, w, []() {
@@ -328,7 +329,7 @@ int main(int argc, char *argv[]) {
     // Cold start with .apk / .aab arguments: install once the phones had time to be listed.
     if (!installFiles.isEmpty()) {
         app.noteInstallRequest();
-        QTimer::singleShot(6000, w, [installFiles]() { if (w != nullptr) w->installFiles(installFiles); });
+        QTimer::singleShot(6000, w, [installFiles]() { if (w != nullptr) w->installFilesWhenSettled(installFiles); });
     }
     // Cold start through a fup:// URL: the main window keeps the request until the device and
     // its launcher list are known (see MainWindow::handleLaunchRequest).

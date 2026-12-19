@@ -145,3 +145,9 @@ Device actions start disabled and are enabled only after a check of the selected
 
 Toolbar order of the device actions: Home (launchpad) first, then casting, audio, notifications, clear cache,
 clear tmp, **Restart** (`adb reboot`, confirmation) and **Wipe** (red trash symbol, emulators only).
+
+# Several phones: always ask
+
+With more than one phone reachable over adb, FUP asks where to install (picker). Right after FUP starts, the install waits up to
+5 s for phones that are known but not yet back online (`MainWindow::installFilesWhenSettled`), so a slow-to-appear second phone
+is not skipped. Phones reachable only over FUP Wi-Fi are not install targets.
