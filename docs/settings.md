@@ -65,3 +65,9 @@ full-width buttons, default first, Esc on the cancel button), `TaskDialogIndirec
 at run time; the Qt box is the fallback), and the Qt box on Linux, which the desktop's GTK/KDE platform theme draws.
 Settings > General > Appearance > "Dialog style" (`ui/dialogStyle`, `native` by default, `fup` for the Qt box).
 `FUP_DIALOG_STYLE=native|fup` overrides it for QA. The onboarding keeps its own FUP look.
+
+## Last device of the control center
+
+Choosing a phone in the control center saves it (`ui/lastDevice`). `MainWindow::preferredDeviceId()` decides what
+the control center shows: the phone chosen in this run, else the last one when it is still known, else the current
+one, so reopening FUP (or its window) lands on the phone the user was looking at, not always the first.
