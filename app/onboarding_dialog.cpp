@@ -1,4 +1,5 @@
 #include "onboarding_dialog.h"
+#include "file_integration.h"
 
 #include "config.h"
 #include "mac_effects.h"
@@ -35,7 +36,7 @@
 // ---------------------------------------------------------------------------------------------
 
 namespace {
-enum class ArtKind { Welcome, Tools, Notifications, Phone, Done };
+enum class ArtKind { Welcome, Tools, Notifications, FileMenu, Phone, Done };
 
 /// Illustration from the resources (imgs/onboarding/ill_*.svg), scaled to fit.
 class OnboardingArt : public QWidget
@@ -48,6 +49,7 @@ public:
         case ArtKind::Welcome: name = "welcome"; break;
         case ArtKind::Tools: name = "tools"; break;
         case ArtKind::Notifications: name = "notifications"; break;
+        case ArtKind::FileMenu: name = "finder"; break;
         case ArtKind::Phone: name = "usb"; break;
         case ArtKind::Done: name = "done"; break;
         }
@@ -120,6 +122,7 @@ OnboardingDialog::OnboardingDialog(QWidget *parent, PageId start) : QWizard(pare
     setPage(WelcomePageId, new WelcomePage);
     setPage(ToolsPageId, new ToolsPage);
     setPage(NotificationsPageId, new NotificationsPage);
+    setPage(FileMenuPageId, new FileMenuPage);
     setPage(PhonePageId, new PhonePage);
     setPage(DonePageId, new DonePage);
     setStartId(start);
@@ -222,10 +225,13 @@ OnboardingDialog::PermissionRequester OnboardingDialog::notificationRequester()
 
 int OnboardingDialog::nextId() const
 {
-    const int next = QWizard::nextId();
+    int next = QWizard::nextId();
     // Without a permission to ask for (not macOS) the Notifications page is skipped.
     if (next == NotificationsPageId && !requesterStorage())
-        return PhonePageId;
+        next = FileMenuPageId;
+    // The file manager menu page only exists where the system has such a menu entry.
+    if (next == FileMenuPageId && !FileIntegration::isSupported())
+        next = PhonePageId;
     return next;
 }
 
@@ -712,6 +718,57 @@ void PhonePage::onPollFinished()
 // ---------------------------------------------------------------------------------------------
 // Done
 // ---------------------------------------------------------------------------------------------
+
+FileMenuPage::FileMenuPage(QWidget *parent) : QWizardPage(parent)
+{
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(makeHeader(this, ArtKind::FileMenu, tr("Install apps from your files", "onboarding.menu.title"),
+                                 tr("Right-click an .apk or .aab file and choose \"Install on Android with FUP\".",
+                                    "onboarding.menu.sub")));
+    allow_ = new QPushButton(tr("Add it to the right-click menu", "onboarding.menu.allow"), this);
+    layout->addWidget(allow_);
+    status_ = new QLabel(this);
+    status_->setWordWrap(true);
+    status_->setTextFormat(Qt::PlainText);
+    layout->addWidget(status_);
+    open_ = new QPushButton(tr("Open the extension settings...", "onboarding.menu.open"), this);
+    open_->hide();
+    layout->addWidget(open_);
+    layout->addStretch();
+    connect(open_, &QPushButton::clicked, this, []() { FileIntegration::openMenuSettings(); });
+    connect(allow_, &QPushButton::clicked, this, [this]() {
+        FileIntegration().requestMenu();
+        refresh();
+    });
+}
+
+void FileMenuPage::initializePage()
+{
+    refresh();
+}
+
+void FileMenuPage::refresh()
+{
+    const FileIntegration::MenuState state = FileIntegration().menuState();
+    switch (state) {
+    case FileIntegration::MenuState::Enabled:
+        status_->setText(tr("The menu entry is on. You can turn it off later in Settings.", "onboarding.menu.ok"));
+        allow_->setEnabled(false);
+        open_->hide();
+        break;
+    case FileIntegration::MenuState::Disabled:
+        status_->setText(tr("The entry exists but the system keeps it off. Turn it on in System Settings > Extensions > Finder.",
+                            "onboarding.menu.disabled"));
+        allow_->setEnabled(true);
+        open_->setVisible(true);
+        break;
+    default:
+        status_->setText(tr("Not added yet. This is optional: you can also add it later in Settings.", "onboarding.menu.none"));
+        allow_->setEnabled(true);
+        open_->hide();
+        break;
+    }
+}
 
 NotificationsPage::NotificationsPage(QWidget *parent) : QWizardPage(parent)
 {

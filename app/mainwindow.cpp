@@ -1878,6 +1878,13 @@ void MainWindow::setupPopupUi()
         QTimer::singleShot(1500, this, [snapshotDir]() {
             NotificationStack::snapshotSkins(snapshotDir);
             ConfigDialog::snapshotPages(snapshotDir);
+            {   // The onboarding page of the right-click menu entry.
+                OnboardingDialog onboarding(nullptr, OnboardingDialog::FileMenuPageId);
+                onboarding.show();
+                QCoreApplication::processEvents();
+                onboarding.grab().save(snapshotDir + QStringLiteral("/onboarding_filemenu.png"));
+                onboarding.hide();
+            }
             qApp->quit();
         });
     }

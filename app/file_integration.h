@@ -27,6 +27,18 @@ public:
     /// part could not be written.
     bool setInstalled(bool installed);
 
+    /// State of the right-click entry as the system sees it. Only macOS can tell "disabled" (the user
+    /// can switch a Quick Action off in System Settings > Extensions > Finder); elsewhere an installed
+    /// entry is always enabled.
+    enum class MenuState { Unsupported, NotInstalled, Enabled, Disabled };
+    MenuState menuState() const;
+    /// Asks the system for the entry again: writes it, switches it on if it was off and refreshes
+    /// the system's list. True when the entry ends up installed and on.
+    bool requestMenu();
+    /// Opens the system page where the user can switch the entry on (macOS: Extensions; elsewhere
+    /// nothing to open, returns false).
+    static bool openMenuSettings();
+
     /// Title of the menu entry (not translated: it is stored in the system's own files).
     static QString menuTitle();
 

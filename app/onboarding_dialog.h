@@ -21,7 +21,7 @@ class OnboardingDialog : public QWizard
 {
     Q_OBJECT
 public:
-    enum PageId { WelcomePageId, ToolsPageId, NotificationsPageId, PhonePageId, DonePageId };
+    enum PageId { WelcomePageId, ToolsPageId, NotificationsPageId, FileMenuPageId, PhonePageId, DonePageId };
 
     explicit OnboardingDialog(QWidget *parent = nullptr, PageId start = WelcomePageId);
 
@@ -125,6 +125,22 @@ public:
 private:
     QLabel *status_ = nullptr;
     QPushButton *allow_ = nullptr;
+};
+
+/// One permission, one page: the "Install on Android with FUP" entry of the file manager's right-click
+/// menu. Only shown where such an entry exists (FileIntegration::isSupported()).
+class FileMenuPage : public QWizardPage
+{
+    Q_OBJECT
+public:
+    explicit FileMenuPage(QWidget *parent = nullptr);
+    void initializePage() override;
+
+private:
+    void refresh();
+    QLabel *status_ = nullptr;
+    QPushButton *allow_ = nullptr;
+    QPushButton *open_ = nullptr;
 };
 
 class DonePage : public QWizardPage

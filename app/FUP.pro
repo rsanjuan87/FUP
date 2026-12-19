@@ -200,7 +200,7 @@ macx {
     QMAKE_BUNDLE_DATA += notifier_bundle
 
     # Document icons of the two file types FUP installs (.apk, .aab); see tools/make_file_icons.swift.
-    file_icons.files = $$PWD/imgs/file_icons/fup_apk.icns $$PWD/imgs/file_icons/fup_aab.icns
+    file_icons.files = $$PWD/imgs/file_types/fup_apk.icns $$PWD/imgs/file_types/fup_aab.icns
     file_icons.path = Contents/Resources
     QMAKE_BUNDLE_DATA += file_icons
 }

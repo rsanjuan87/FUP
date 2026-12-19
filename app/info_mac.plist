@@ -36,6 +36,8 @@
 		<dict>
 			<key>UTTypeIdentifier</key>
 			<string>org.santech.fup.apk</string>
+			<key>UTTypeIconFile</key>
+			<string>fup_apk</string>
 			<key>UTTypeDescription</key>
 			<string>Android package</string>
 			<key>UTTypeConformsTo</key>
@@ -53,6 +55,8 @@
 		<dict>
 			<key>UTTypeIdentifier</key>
 			<string>org.santech.fup.aab</string>
+			<key>UTTypeIconFile</key>
+			<string>fup_aab</string>
 			<key>UTTypeDescription</key>
 			<string>Android App Bundle</string>
 			<key>UTTypeConformsTo</key>
@@ -73,6 +77,8 @@
 		<dict>
 			<key>CFBundleTypeName</key>
 			<string>Android package</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>fup_apk</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -80,6 +86,19 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>org.santech.fup.apk</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Android App Bundle</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>fup_aab</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
 				<string>org.santech.fup.aab</string>
 			</array>
 		</dict>
