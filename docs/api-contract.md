@@ -818,3 +818,13 @@ restarts. The desktop re-creates both on every device connect.
   (`error`: `needs_permission`, `checksum`, or the system message). Android asks the user to confirm unless the app may install silently;
   the "install unknown apps" permission of FUP is needed once. Only `.apk`: a `.aab` needs adb (bundletool adapts it to the phone).
 - Companion versionCode 21. `FUP_FORCE_WIFI_INSTALL=1` makes the desktop use this path for any phone (QA).
+
+The companion asks for "display over other apps" (`SYSTEM_ALERT_WINDOW`) so Android lets it open the installer dialog by itself
+(updates and files sent over Wi-Fi). Over adb the desktop grants it with the other permissions; a phone without adb gets a
+notification as the fallback and the desktop shows a hint. versionCode 22.
+
+## The helper app is kept up to date
+
+On every connection (`connectDevice`, `resumeHelper`) the desktop installs the companion when missing and updates it when the
+shipped `fup.apk` has a higher versionCode (`adb install -r`). A phone linked only over Wi-Fi is offered the update in the
+`/hello` answer and downloads it itself (`CompanionUpdater`).

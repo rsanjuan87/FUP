@@ -424,6 +424,8 @@ void Device::connectDevice(){
         cmds << "cmd deviceidle whitelist +" + pkg;
         // Lets the companion open Android's package installer for updates delivered over Wi-Fi.
         cmds << "appops set " + pkg + " REQUEST_INSTALL_PACKAGES allow";
+        // Lets the installer dialog (updates, files sent over Wi-Fi) open by itself from the background.
+        cmds << "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow";
         runBlocking(config->adbPath(), QStringList()
                     << "-s" << adbSerial() << "shell" << cmds.join("; "));
     }
