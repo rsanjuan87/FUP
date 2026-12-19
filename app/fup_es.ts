@@ -3435,6 +3435,11 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <comment>maint.reboot.button</comment>
         <translation>Reiniciar</translation>
     </message>
+    <message>
+        <source>Settings...</source>
+        <comment>launcher.menu.settings</comment>
+        <translation>Ajustes...</translation>
+    </message>
 </context>
 <context>
     <name>NativeLauncherWriter</name>
@@ -4628,6 +4633,44 @@ Solo toma un minuto.</translation>
         <source>Could not restart the device.</source>
         <comment>maint.err.reboot</comment>
         <translation>No se pudo reiniciar el dispositivo.</translation>
+    </message>
+</context>
+<context>
+    <name>AppSettingsDialog</name>
+    <message>
+        <source>Settings of %1</source>
+        <comment>app.settings.title</comment>
+        <translation>Ajustes de %1</translation>
+    </message>
+    <message>
+        <source>Custom window size</source>
+        <comment>app.settings.size</comment>
+        <translation>Tamaño de ventana personalizado</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <comment>cc.set.dpi.auto</comment>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <source>Density (DPI)</source>
+        <comment>app.settings.dpi</comment>
+        <translation>Densidad (DPI)</translation>
+    </message>
+    <message>
+        <source>Open on the mirrored phone screen instead of its own window</source>
+        <comment>app.settings.phone_screen</comment>
+        <translation>Abrir en la pantalla espejada del teléfono en vez de en su propia ventana</translation>
+    </message>
+    <message>
+        <source>Enter the size as width x height, for example 1280x720.</source>
+        <comment>app.settings.err</comment>
+        <translation>Escribe el tamaño como ancho x alto, por ejemplo 1280x720.</translation>
+    </message>
+    <message>
+        <source>Changes apply the next time the app is opened.</source>
+        <comment>app.settings.note</comment>
+        <translation>Los cambios se aplican la próxima vez que se abra la app.</translation>
     </message>
 </context>
 </TS>

@@ -204,6 +204,49 @@ void activateApplication()
     [[NSApplication sharedApplication] activateIgnoringOtherApps:YES];
 }
 
+extern "C" {
+// Window-server calls (the Spaces API behind Mission Control). Stable for a decade, used by window managers.
+int CGSMainConnectionID(void);
+CFArrayRef CGSCopyManagedDisplaySpaces(int connection);
+void CGSMoveWindowsToManagedSpace(int connection, CFArrayRef windows, uint64_t space);
+}
+
+void moveToDesktopIfFullScreen(QWidget *window)
+{
+    window->winId();
+    NSWindow *nswin = nativeWindow(window);
+    if (!nswin)
+        return;
+    const int cid = CGSMainConnectionID();
+    CFArrayRef displays = CGSCopyManagedDisplaySpaces(cid);
+    if (displays == nullptr)
+        return;
+    NSArray *list = CFBridgingRelease(displays);
+    for (NSDictionary *display in list) {
+        NSDictionary *current = display[@"Current Space"];
+        // type 0: normal desktop, 4: full-screen app.
+        if ([current[@"type"] intValue] != 4)
+            continue;
+        for (NSDictionary *space in display[@"Spaces"]) {
+            if ([space[@"type"] intValue] == 0) {
+                CGSMoveWindowsToManagedSpace(cid, (__bridge CFArrayRef)@[ @(nswin.windowNumber) ],
+                                             [space[@"ManagedSpaceID"] unsignedLongLongValue]);
+                return;
+            }
+        }
+    }
+}
+
+void keepOnDesktop(QWidget *window)
+{
+    // The native window exists once winId() was asked for.
+    window->winId();
+    NSWindow *nswin = nativeWindow(window);
+    if (!nswin)
+        return;
+    nswin.collectionBehavior = NSWindowCollectionBehaviorManaged | NSWindowCollectionBehaviorFullScreenPrimary;
+}
+
 void setFloatingLevel(QWidget *window)
 {
     NSWindow *nswin = nativeWindow(window);

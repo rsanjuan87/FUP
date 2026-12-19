@@ -1152,7 +1152,11 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
         const int customDpi = config->displayDpi(
             id(), pkgId == Defs::ActionVirtualDesktop ? QStringLiteral("desktop")
                                                       : QStringLiteral("default"));
-        if (customDpi > 0)
+        // ...and a density set for this very app wins over both.
+        const int appDpi = isValidPackageId(pkgId) ? config->displayDpi(id(), QStringLiteral("app.") + pkgId) : 0;
+        if (appDpi > 0)
+            newDisplay += "/" + QString::number(appDpi);
+        else if (customDpi > 0)
             newDisplay += "/" + QString::number(customDpi);
         else if (dpiOk && dpi > 0)
             newDisplay += "/" + QString::number(dpi / 2);

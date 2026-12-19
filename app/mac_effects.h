@@ -66,6 +66,12 @@ void activateApplication();
 /// Keeps the window above ordinary windows (floating level) and visible in every Space and over
 /// full-screen apps: a dialog must never end up behind another application.
 void setFloatingLevel(QWidget *window);
+/// Normal "managed" window: it lives on a desktop Space and never shares the Space of another app's
+/// full-screen window (macOS then takes the user to the desktop when the window is shown).
+void keepOnDesktop(QWidget *window);
+/// When the Space in view is another app's full-screen window, moves `window` to a normal desktop Space
+/// of the same display so that showing it takes the user to the desktop. No-op otherwise.
+void moveToDesktopIfFullScreen(QWidget *window);
 /// Opens the macOS notification-permission pane for FUP.
 void openNotificationSettings();
 /// Same, on the entry of another app (macOS 13+; older systems open the general list).
@@ -162,6 +168,8 @@ inline bool isDockVisible() { return true; }
 inline void activateApplication() {}
 inline int showAlert(int, const QString &, const QString &, const QStringList &, int, const QString &, bool *) { return -1; }
 inline void setFloatingLevel(QWidget *) {}
+inline void keepOnDesktop(QWidget *) {}
+inline void moveToDesktopIfFullScreen(QWidget *) {}
 inline void openNotificationSettings() {}
 inline void openNotificationSettings(const QString &) {}
 inline int applyMaterial(QWidget *, const QRect &, Material, Blending, int = 0) { return -1; }
