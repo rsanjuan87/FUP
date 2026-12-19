@@ -97,7 +97,6 @@ private:
     void refreshFileMenuStatus();
     bool fileMenuWas = false;
     QComboBox *pickerModeCombo = nullptr;
-    QComboBox *singleDeviceCombo = nullptr;
     QCheckBox *wifiLinkCheck = nullptr;
     QCheckBox *updatesCheck = nullptr;
     QCheckBox *appUpdatesCheck = nullptr;

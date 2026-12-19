@@ -1525,30 +1525,7 @@ void MainWindow::installFiles(const QStringList &paths)
     }
     const QString what = files.size() == 1 ? QFileInfo(files.first()).fileName()
                                            : tr("%n file(s)", "apk.files", files.size());
-    if (targets.size() == 1) {
-        Device *only = targets.first();
-        const QString name = deviceDisplayName(only->id());
-        if (config.uiSetting(QStringLiteral("install/singleDevice"), QStringLiteral("install")).toString()
-                == QLatin1String("ask")) {
-            auto *box = new QMessageBox(QMessageBox::Question, tr("Install", "apk.ask.title"),
-                                        tr("Install %1 on %2?", "apk.ask.text").arg(what, name),
-                                        QMessageBox::Yes | QMessageBox::Cancel, this);
-            box->setAttribute(Qt::WA_DeleteOnClose);
-            box->setTextFormat(Qt::PlainText);
-            box->setDefaultButton(QMessageBox::Yes);
-            box->button(QMessageBox::Yes)->setText(tr("Install", "apk.ask.install"));
-            QPointer<Device> guard(only);
-            connect(box, &QDialog::finished, this, [this, guard, files](int result) {
-                if (result == QMessageBox::Yes && !guard.isNull())
-                    enqueueInstall(guard.data(), files);
-            });
-            native_dialogs::open(box);
-            return;
-        }
-        enqueueInstall(only, files);
-        return;
-    }
-
+    // Always ask where to install, even with a single phone: an install must never go to a phone by default.
     QList<device_picker::Entry> entries;
     const qreal dpr = devicePixelRatioF();
     for (Device *dev : targets) {
