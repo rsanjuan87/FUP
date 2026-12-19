@@ -435,8 +435,8 @@ void Device::connectDevice(){
     sendWifiLocation();
     requestAction(Defs::KEY_START_SERVICE);
     requestAction(Defs::KEY_GET_LAUNCHERS);
-    // "monkey" would switch the phone to automatic rotation: start the activity directly.
-    runInAdb("am start -n "+Defs::KEY_PACKAGE_ID+"/.MainActivity");
+    // The broadcasts above already start the companion's process (even after a force stop): its
+    // screen is never opened, so the phone keeps showing whatever its user was doing.
     openWifiAdbPort();
 }
 
@@ -470,8 +470,8 @@ void Device::resumeHelper()
     sendPair(true);
     requestAction(Defs::KEY_START_SERVICE);
     requestAction(Defs::KEY_GET_LAUNCHERS);
-    // "monkey" would switch the phone to automatic rotation: start the activity directly.
-    runInAdb(QStringLiteral("am start -n ") + Defs::KEY_PACKAGE_ID + QStringLiteral("/.MainActivity"));
+    // The broadcasts above already start the companion's process (even after a force stop): its
+    // screen is never opened, so the phone keeps showing whatever its user was doing.
 }
 
 void Device::refreshIdentity()
