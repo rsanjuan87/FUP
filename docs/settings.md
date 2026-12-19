@@ -83,3 +83,9 @@ selected tab) and flat groups (bold title and a divider instead of a box).
 Settings > General > Updates: **Check for FUP updates automatically** (`updates/appAuto`, on by default) and a
 **Check for updates** button. The automatic check runs about 30 s after start, at most once a day (`updates/appLastCheck`),
 against the GitHub latest release; it is silent unless a newer version exists (then a tray notification opens the release page).
+
+# Coherence mode per device
+
+Control center > device settings > Display and audio > Phone apps: **Coherence mode** = Same as global settings / On / Off
+(`deviceSetting "coherence"`, `Config::coherenceEnabled(deviceId)`). Window launching, the exit watcher, notification opening
+and the audio default of a phone use that value, not the global one. "Size per app" shows a line of text while empty.

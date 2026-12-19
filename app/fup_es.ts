@@ -1690,6 +1690,31 @@ Use it only if you need a sharper picture in big windows.</source>
         <comment>otp.device.label</comment>
         <translation>Copiar códigos OTP automáticamente</translation>
     </message>
+    <message>
+        <source>Phone apps</source>
+        <comment>cc.set.coherence.title</comment>
+        <translation>Apps del teléfono</translation>
+    </message>
+    <message>
+        <source>Global setting: each phone app opens in its own window.</source>
+        <comment>cc.set.coherence.global_on</comment>
+        <translation>Ajuste global: cada app del teléfono se abre en su propia ventana.</translation>
+    </message>
+    <message>
+        <source>Global setting: apps open on the mirrored phone screen.</source>
+        <comment>cc.set.coherence.global_off</comment>
+        <translation>Ajuste global: las apps se abren en la pantalla espejada del teléfono.</translation>
+    </message>
+    <message>
+        <source>Coherence mode</source>
+        <comment>settings.coherence</comment>
+        <translation>Modo coherencia</translation>
+    </message>
+    <message>
+        <source>No custom size for any app. Add one below.</source>
+        <comment>cc.set.apps.empty</comment>
+        <translation>Ninguna app tiene un tamaño propio. Agrega una abajo.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceStatusWidget</name>

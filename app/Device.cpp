@@ -706,7 +706,7 @@ void Device::stopScrcpy(QString pkgId){
                 p->deleteLater();
         }
     }
-    if (!isAudioKey(pkgId) && config->coherenceMode &&
+    if (!isAudioKey(pkgId) && config->coherenceEnabled(id()) &&
         scrcpyProcess.count() <= 1)
         stopScrcpy(Defs::ActionAudio);
 }
@@ -808,7 +808,7 @@ void Device::releaseScrcpy()
 // A per-app window closes by itself when the app leaves its virtual display. The display id comes
 // from the scrcpy log line "New display: WxH/dpi (id=N)", validated as digits only.
 void Device::startExitWatcher(QProcess *scrcpy, const QString &pkgId, const QString &line){
-    if (!config->coherenceMode || !isValidPackageId(pkgId) || isAudioKey(pkgId))
+    if (!config->coherenceEnabled(id()) || !isValidPackageId(pkgId) || isAudioKey(pkgId))
         return;
     if (scrcpy->state() != QProcess::Running || scrcpyProcess.value(pkgId, nullptr) != scrcpy)
         return;
@@ -1139,7 +1139,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
         }
         env.insert("SCRCPY_ICON_DIR", iconDir);
     }
-    if (config->coherenceMode &&
+    if (config->coherenceEnabled(id()) &&
         pkgId != Defs::ActionMainScreen && !isAudioKey(pkgId)) {
         // One virtual display per window. The density is halved, as before, so the app
         // gets room like on a desktop. When the id is a package, scrcpy starts it there
@@ -1216,7 +1216,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
                 emit scrcpyFailed(id(), pkgId,
                                   scrcpy->property("scrcpyTail").toStringList().join('\n'));
             }
-            if (!isAudioKey(pkgId) && config->coherenceMode &&
+            if (!isAudioKey(pkgId) && config->coherenceEnabled(id()) &&
                 scrcpyProcess.count() <= 1)
                 stopScrcpy(Defs::ActionAudio);
             scrcpy->deleteLater();
@@ -1237,7 +1237,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
                 readScrcpyOutput(scrcpy, pkgId, true);
                 scrcpyProcess.remove(pkgId);
                 emit scrcpyFailed(id(), pkgId, scrcpy->errorString());
-                if (!isAudioKey(pkgId) && config->coherenceMode &&
+                if (!isAudioKey(pkgId) && config->coherenceEnabled(id()) &&
                     scrcpyProcess.count() <= 1)
                     stopScrcpy(Defs::ActionAudio);
                 scrcpy->deleteLater();

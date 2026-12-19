@@ -77,6 +77,8 @@ private:
 
     QList<SizeRow> rows;
     QComboBox *renderCombo, *codecCombo, *flexCombo, *audioCombo, *desktopCombo = nullptr;
+    QComboBox *coherenceCombo = nullptr;
+    QLabel *coherenceHint = nullptr;
     QListWidget *appSizes;
     QLineEdit *appPkg, *appSize;
     QPushButton *appAdd, *appRemove;

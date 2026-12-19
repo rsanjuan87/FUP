@@ -178,6 +178,8 @@ public:
     bool flexDisplay(const QString &devId);
     /// Sound of the app windows; global default is "off" while coherenceMode is on.
     bool audioEnabled(const QString &devId);
+    /// Coherence mode of a phone: its own "on"/"off" setting, else the global `coherenceMode`.
+    bool coherenceEnabled(const QString &devId);
     bool notificationsEnabled(const QString &devId);
     bool callsEnabled(const QString &devId);
     /// Virtual desktop: "auto" (FUP's own desktop only when the phone has none), "system" (never

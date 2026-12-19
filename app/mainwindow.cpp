@@ -825,7 +825,7 @@ void MainWindow::appClosedSlot(Device *device, QString pkgid){
     }else{
         device->stopScrcpy(pkgid);
     }
-    if(config.coherenceMode && device->scrcpyCount() <= 1){
+    if(config.coherenceEnabled(device->id()) && device->scrcpyCount() <= 1){
         device->castAudioStop();
         ui->actionSound->setChecked(false);
     }
@@ -1329,7 +1329,7 @@ void MainWindow::launchApp(const QString &deviceId, const QString &pkgId, const 
     // Coherence mode: one scrcpy window and virtual display per app.
     // Otherwise the app opens on the mirrored main screen.
     // onPhoneScreen forces the second behaviour for this launch.
-    const bool virtualDisplay = config.coherenceMode && !onPhoneScreen;
+    const bool virtualDisplay = config.coherenceEnabled(deviceId) && !onPhoneScreen;
     const QString id = virtualDisplay ? pkgId : Defs::ActionMainScreen;
     const QString label = virtualDisplay ? actyLabel : deviceDisplayName(deviceId);
     if (!virtualDisplay)
@@ -1652,7 +1652,7 @@ void MainWindow::openNotificationContent(Device *device, const QString &pkgId, c
                 qWarning() << "notification content not opened:" << result.error;
         });
     };
-    if (!config.coherenceMode) {
+    if (!config.coherenceEnabled(device->id())) {
         // The app opens on the mirrored main screen of the phone.
         QTimer::singleShot(1500, this, [send]() { send(0); });
         return;
