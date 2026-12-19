@@ -127,3 +127,9 @@ icon, bold headline and a full-width "Close" button (Settings > Appearance > Dia
 keep the native window frame. The start-up splash (`app/startup_splash.{h,cpp}`) shows "Starting... / Loading the
 window... / Looking for devices..." on a cold start only (never with `--background`, never in a second launch;
 `FUP_NO_SPLASH=1` turns it off).
+
+# Device maintenance (control center toolbar)
+
+Toolbar and Device menu: **Clear cache** (`pm trim-caches`, reports MB freed), **Clear temporary folder** (empties
+`/data/local/tmp`, asks first) and **Wipe emulator** (emulators only: `adb emu kill` then `emulator -avd <name> -wipe-data`,
+strong confirmation). Code: `app/device_maintenance.{h,cpp}`, `MainWindow::runMaintenance`.

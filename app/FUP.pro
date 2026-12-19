@@ -67,6 +67,7 @@ SOURCES += \
     native_dialogs.cpp \
     modal_guard.cpp \
     apk_installer.cpp \
+    device_maintenance.cpp \
     install_progress_dialog.cpp \
     phone_app_actions.cpp \
     file_integration.cpp \
@@ -124,6 +125,7 @@ HEADERS += \
     native_dialogs.h \
     modal_guard.h \
     apk_installer.h \
+    device_maintenance.h \
     install_progress_dialog.h \
     phone_app_actions.h \
     file_integration.h \

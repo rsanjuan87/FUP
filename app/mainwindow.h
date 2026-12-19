@@ -23,6 +23,7 @@
 #include "mac_notifications.h"
 #include "WrapLayout.h"
 #include "apk_installer.h"
+#include "device_maintenance.h"
 #include "install_progress_dialog.h"
 #include "phone_app_actions.h"
 #include "config.h"
@@ -442,6 +443,13 @@ private:
 
     QAction *actionControlCenter = nullptr;
     QAction *actionHome = nullptr;
+    // Whole-device housekeeping in the toolbar: clear caches, empty /data/local/tmp, wipe an emulator.
+    QAction *actionClearCache = nullptr;
+    QAction *actionClearTmp = nullptr;
+    QAction *actionWipe = nullptr;
+    DeviceMaintenance *maintenance = nullptr;
+    void runMaintenance(DeviceMaintenance::Action action);
+    void refreshMaintenanceActions();
     QAction *actionCheckTools = nullptr;
     QAction *actionSetupPhone = nullptr;
     QAction *trayShowAction = nullptr;
