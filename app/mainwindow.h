@@ -88,6 +88,9 @@ public slots:
     /// (menu or icons, see Settings > General), or installs / asks at once when there is only one.
     /// Called from the right-click menu entries of the file manager and from the command line.
     void installFiles(const QStringList &paths);
+    /// Same, right after FUP started: waits (a few seconds at most) for phones that are known but not yet
+    /// back online, so that "which phone?" is asked when there are several instead of installing on the first found.
+    void installFilesWhenSettled(const QStringList &paths, int attempt = 0);
     /// Force stop, clear cache, clear data or uninstall an app of a connected phone ("force_stop",
     /// "clear_cache", "clear_data", "uninstall"). The destructive ones ask first.
     void phoneAppAction(const QString &deviceId, const QString &pkgId, const QString &action);

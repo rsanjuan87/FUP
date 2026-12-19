@@ -1481,6 +1481,36 @@ QList<Device *> MainWindow::installTargets() const
     return targets;
 }
 
+namespace {
+// Started with the program: the wait for phones only applies to the first seconds of a run.
+QElapsedTimer &runClock()
+{
+    static QElapsedTimer clock = []() { QElapsedTimer t; t.start(); return t; }();
+    return clock;
+}
+const bool g_runClockStarted = (runClock(), true);
+} // namespace
+
+void MainWindow::installFilesWhenSettled(const QStringList &paths, int attempt)
+{
+    constexpr int kMaxAttempts = 5;   // one per second
+    int known = 0;
+    if (devicesManager != nullptr) {
+        for (Device *dev : devicesManager->allDevices()) {
+            // A phone only reachable over FUP Wi-Fi cannot be installed on: it never becomes a target.
+            if (dev != nullptr && !dev->nulled() && !dev->isRemote())
+                ++known;
+        }
+    }
+    if (attempt < kMaxAttempts && runClock().elapsed() < 25000 && known > installTargets().size()) {
+        if (attempt == 0)
+            showTrayInfo(tr("Looking for devices...", "splash.phones"));
+        QTimer::singleShot(1000, this, [this, paths, attempt]() { installFilesWhenSettled(paths, attempt + 1); });
+        return;
+    }
+    installFiles(paths);
+}
+
 void MainWindow::installFiles(const QStringList &paths)
 {
     const QStringList files = ApkInstaller::filterInstallable(paths);
