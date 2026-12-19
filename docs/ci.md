@@ -4,7 +4,7 @@ Dos repos, dos pipelines:
 
 | Repo | Workflow | Qué hace |
 | --- | --- | --- |
-| `rsanjuan87/FUP` | `.github/workflows/ci.yml` | En cada push a `main` y PR: comprueba las reglas OTP, compila el APK, compila y empaqueta `FUP.app`, y comprueba el submódulo |
+| `rsanjuan87/FUP` | `.github/workflows/ci.yml` | En cada push a `main` y en cada PR hacia `main` (nada más la lanza, ni otras ramas ni a mano): comprueba las reglas OTP, compila el APK, compila y empaqueta `FUP.app`, y comprueba el submódulo |
 | `rsanjuan87/FUP` | `.github/workflows/release.yml` | Con un tag `vX.Y.Z` (o a mano): APK firmado, `FUP.app` firmada, `otp_rules.json`, `SHA256SUMS`, y publica el release |
 | `rsanjuan87/scrcpy` (fork) | `.github/workflows/fup_tools.yml` | Compila y publica `fup-tools-X.Y.Z` (cliente scrcpy por plataforma, servidor, manifiesto). Ver `docs/tools_release.md` |
 

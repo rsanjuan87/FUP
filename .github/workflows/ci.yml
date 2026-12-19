@@ -1,6 +1,6 @@
 name: CI
 
-# Builds and checks everything on each push to main and on pull requests:
+# Builds and checks everything on each push to main and on pull requests that target main (nothing else runs it):
 # - OTP rules file (schema, regexes, its own cases and the built-in ones), on Ubuntu, fast.
 # - Android companion: unit tests and debug APK.
 # - Desktop app for macOS (arm64, x64), Linux AppImage (x86_64, aarch64) and Windows x64 (build_desktop.yml),
@@ -12,7 +12,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch:
+    branches: [main]
 
 concurrency:
   group: ci-${{ github.ref }}
