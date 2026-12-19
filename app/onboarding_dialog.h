@@ -46,6 +46,8 @@ protected:
 
 private:
     void hideRulers();
+    bool alertLook = false;   ///< macOS + "System" dialog style: the look of a system alert
+    class MacMaterial *material = nullptr;
 };
 
 class WelcomePage : public QWizardPage

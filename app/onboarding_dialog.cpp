@@ -3,6 +3,8 @@
 
 #include "config.h"
 #include "mac_effects.h"
+#include "mac_material.h"
+#include "native_dialogs.h"
 
 #include <QLinearGradient>
 #include <QSvgRenderer>
@@ -95,8 +97,12 @@ QWidget *makeHeader(QWidget *parent, ArtKind kind, const QString &title, const Q
         s->setWordWrap(true);
         s->setTextFormat(Qt::PlainText);
         const bool dark = parent != nullptr && parent->palette().window().color().lightness() < 128;
-        s->setStyleSheet(dark ? QStringLiteral("color: #9FB2CB; font-size: 14px;")
-                              : QStringLiteral("color: #51647C; font-size: 14px;"));
+        if (native_dialogs::enabled())
+            s->setStyleSheet(dark ? QStringLiteral("color: rgba(255,255,255,0.62); font-size: 14px;")
+                                  : QStringLiteral("color: rgba(0,0,0,0.55); font-size: 14px;"));
+        else
+            s->setStyleSheet(dark ? QStringLiteral("color: #9FB2CB; font-size: 14px;")
+                                  : QStringLiteral("color: #51647C; font-size: 14px;"));
         l->addWidget(s);
     }
     return box;
@@ -116,7 +122,10 @@ OnboardingDialog::OnboardingDialog(QWidget *parent, PageId start) : QWizard(pare
     setOption(QWizard::NoBackButtonOnStartPage, true);
     setOption(QWizard::NoCancelButtonOnLastPage, true);
     setOption(QWizard::HaveHelpButton, false);
-    setMinimumSize(700, 720);
+#ifdef Q_OS_MAC
+    alertLook = native_dialogs::enabled();
+#endif
+    setMinimumSize(alertLook ? QSize(700, 640) : QSize(700, 720));
     setWizardStyle(QWizard::ClassicStyle);
     setContentsMargins(26, 22, 26, 18);   // the layout is created on first show
     setPage(WelcomePageId, new WelcomePage);
@@ -133,7 +142,30 @@ OnboardingDialog::OnboardingDialog(QWidget *parent, PageId start) : QWizard(pare
     setButtonText(QWizard::CancelButton, tr("Cancel", "onboarding.cancel_button"));
 
     const bool dark = palette().window().color().lightness() < 128;
-    const QString text = dark ? QStringLiteral("#E8EEF6") : QStringLiteral("#1F2A3A");
+    const QString text = alertLook ? (dark ? QStringLiteral("#F2F4F7") : QStringLiteral("#14161A"))
+                                   : (dark ? QStringLiteral("#E8EEF6") : QStringLiteral("#1F2A3A"));
+    if (alertLook) {
+        // The look of a system alert: translucent card, neutral buttons, the system accent for the main one.
+        material = new MacMaterial(this, mac_effects::Material::Popover, mac_effects::Blending::BehindWindow, 26);
+        QColor accent = mac_effects::accentColor();
+        if (!accent.isValid())
+            accent = QColor(0x0A, 0x84, 0xFF);
+        const QString text2 = dark ? QStringLiteral("#F2F4F7") : QStringLiteral("#14161A");
+        const QString neutral = dark ? QStringLiteral("rgba(255,255,255,0.14)") : QStringLiteral("rgba(0,0,0,0.08)");
+        const QString neutralHover = dark ? QStringLiteral("rgba(255,255,255,0.22)") : QStringLiteral("rgba(0,0,0,0.14)");
+        setStyleSheet(QStringLiteral(
+            "QWizard QPushButton { border-radius: 17px; padding: 6px 22px; min-height: 22px; border: none;"
+            "  background: %2; color: %1; font-size: 14px; }"
+            "QWizard QPushButton:hover { background: %3; }"
+            "QWizard QPushButton:disabled { color: rgba(128,128,128,0.7); background: rgba(128,128,128,0.10); }"
+            "QWizard QPushButton[primary=\"true\"] { background: %4; color: white; font-weight: 600; }"
+            "QWizard QPushButton[primary=\"true\"]:hover { background: %5; }"
+            "QWizard QPushButton[primary=\"true\"]:disabled { background: rgba(128,128,128,0.25); color: rgba(255,255,255,0.7); }"
+            "QWizard QProgressBar { background: rgba(128,128,128,0.25); border: none; border-radius: 4px; }"
+            "QWizard QProgressBar::chunk { background: %4; border-radius: 4px; }"
+            "QWizard QListWidget { background: rgba(128,128,128,0.12); border: none; border-radius: 12px; padding: 6px; }")
+            .arg(text2, neutral, neutralHover, accent.name(), accent.lighter(115).name()));
+    } else
     setStyleSheet(QStringLiteral(
         "QWizard QPushButton { border-radius: 14px; padding: 8px 22px; min-height: 22px;"
         "  background: rgba(127,155,190,0.20); border: 1px solid rgba(127,155,190,0.38); color: %1; }"
@@ -188,6 +220,10 @@ void OnboardingDialog::hideRulers()
 void OnboardingDialog::showEvent(QShowEvent *event)
 {
     QWizard::showEvent(event);
+#ifdef Q_OS_MAC
+    if (alertLook)
+        mac_effects::setSystemShadow(this, true);
+#endif
     hideRulers();
     QTimer::singleShot(0, this, [this]() { hideRulers(); });
 }
@@ -238,6 +274,20 @@ int OnboardingDialog::nextId() const
 void OnboardingDialog::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event)
+    if (alertLook) {
+        QPainter ap(this);
+        ap.setRenderHint(QPainter::Antialiasing);
+        QPainterPath card;
+        card.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 26, 26);
+        const bool isDark = palette().window().color().lightness() < 128;
+        QColor tint = isDark ? QColor(0x2A, 0x2A, 0x2C) : QColor(0xF6, 0xF6, 0xF6);
+        tint.setAlpha(material != nullptr && material->isActive() ? (isDark ? 120 : 140) : 255);
+        ap.fillPath(card, tint);
+        ap.setPen(QPen(isDark ? QColor(255, 255, 255, 30) : QColor(0, 0, 0, 30), 1));
+        ap.setBrush(Qt::NoBrush);
+        ap.drawPath(card);
+        return;
+    }
     // Same backdrop as the phone app: soft slate-blue glows, no grid.
     const bool dark = palette().window().color().lightness() < 128;
     const QColor base = dark ? QColor(0x0B, 0x1B, 0x2E) : QColor(0xF4, 0xF7, 0xFB);

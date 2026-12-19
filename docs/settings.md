@@ -95,3 +95,9 @@ and the audio default of a phone use that value, not the global one. "Size per a
 Right-click an app in the control center > **Settings...** (`app/app_settings_dialog.{h,cpp}`): custom window size,
 density (DPI) and "open on the mirrored phone screen instead of its own window". Stored in the device settings
 (`dpi.app.<pkg>`, `phoneScreen.<pkg>`, size via `setScreenSize4Pkg`); they apply the next time the app opens.
+
+# Onboarding look
+
+With the "System" dialog style on macOS the onboarding uses the look of a system alert (translucent rounded card, neutral
+buttons, the system accent for the main one, system shadow), like the message boxes and the install window. With the "FUP"
+style, and on Windows and Linux, it keeps its own blue look.
