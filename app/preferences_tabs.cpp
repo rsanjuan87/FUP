@@ -81,7 +81,7 @@ int PreferencesTabWidget::addTab(QWidget *page, const QString &symbol, const QSt
     bar->setSymbol(index, symbol);
     // Like the system preferences: tabs centered, groups without a box (a title and a divider).
     page->setStyleSheet(QStringLiteral(
-        "QGroupBox { border: none; border-top: 1px solid rgba(128,128,128,0.35); margin-top: 16px; padding-top: 10px; }"
+        "QGroupBox { border: none; border-top: 1px solid rgba(128,128,128,0.35); margin-top: 12px; padding-top: 4px; }"
         "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 0px; padding: 0 6px 0 0; font-weight: 600; }"));
 
     return index;

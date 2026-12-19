@@ -76,6 +76,7 @@ private:
                          const QString &value, const QString &defaultValue);
     static QString storedPath(const PathRow &row);
     /// Wraps the page content: group boxes at the top, a stretch below.
+    static QWidget *scrolledPage(QWidget *content);
     static QWidget *newPage(QVBoxLayout **layout);
     static QLabel *hint(const QString &text, QWidget *parent);
 

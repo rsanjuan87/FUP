@@ -23,6 +23,9 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include "preferences_tabs.h"
+#include <QGuiApplication>
+#include <QScreen>
+#include <QScrollArea>
 #include <QTabWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -57,8 +60,8 @@ void ConfigDialog::setPreviewHook(std::function<void(const QString &)> hook){
 QWidget *ConfigDialog::newPage(QVBoxLayout **layout){
     auto *page = new QWidget;
     auto *outer = new QVBoxLayout(page);
-    outer->setContentsMargins(12, 12, 12, 12);
-    outer->setSpacing(12);
+    outer->setContentsMargins(12, 8, 12, 8);
+    outer->setSpacing(6);
     *layout = outer;
     return page;
 }
@@ -73,6 +76,18 @@ QLabel *ConfigDialog::hint(const QString &text, QWidget *parent){
     return label;
 }
 
+// Pages scroll when the screen is shorter than their content.
+QWidget *ConfigDialog::scrolledPage(QWidget *content){
+    auto *area = new QScrollArea;
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    area->setWidget(content);
+    area->viewport()->setAutoFillBackground(false);
+    content->setAutoFillBackground(false);
+    return area;
+}
+
 ConfigDialog::ConfigDialog(QWidget *parent) : QDialog(parent){
     // Own copy of the settings: every change stays here until OK, and Cancel drops it.
     config = new Config();
@@ -81,15 +96,28 @@ ConfigDialog::ConfigDialog(QWidget *parent) : QDialog(parent){
 
     auto *root = new QVBoxLayout(this);
     tabs = new PreferencesTabWidget(this);
-    tabs->addTab(buildGeneralPage(), QStringLiteral("gearshape"), tr("General", "settings.tab.general"));
-    tabs->addTab(buildNotificationsPage(), QStringLiteral("bell"), tr("Notifications", "settings.tab.notifications"));
-    tabs->addTab(buildWindowsPage(), QStringLiteral("macwindow"), tr("Windows", "settings.tab.windows"));
-    tabs->addTab(buildAdvancedPage(), QStringLiteral("gearshape.2"), tr("Advanced", "settings.tab.advanced"));
+    tabs->addTab(scrolledPage(buildGeneralPage()), QStringLiteral("gearshape"), tr("General", "settings.tab.general"));
+    tabs->addTab(scrolledPage(buildNotificationsPage()), QStringLiteral("bell"), tr("Notifications", "settings.tab.notifications"));
+    tabs->addTab(scrolledPage(buildWindowsPage()), QStringLiteral("macwindow"), tr("Windows", "settings.tab.windows"));
+    tabs->addTab(scrolledPage(buildAdvancedPage()), QStringLiteral("gearshape.2"), tr("Advanced", "settings.tab.advanced"));
     root->addWidget(tabs, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &ConfigDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &ConfigDialog::reject);
     root->addWidget(buttons);
+
+    // Tall enough for the longest page, but never taller than the screen: the rest scrolls.
+    int content = 0, contentWidth = 0;
+    for (int i = 0; i < tabs->count(); ++i) {
+        if (auto *area = qobject_cast<QScrollArea *>(tabs->widget(i))) {
+            content = qMax(content, area->widget()->sizeHint().height());
+            contentWidth = qMax(contentWidth, area->widget()->sizeHint().width());
+        }
+    }
+    const QScreen *screen = parent != nullptr && parent->screen() != nullptr ? parent->screen() : QGuiApplication::primaryScreen();
+    const int available = screen != nullptr ? screen->availableGeometry().height() - 80 : 700;
+    const int chrome = 130;   // tab bar, buttons and margins
+    resize(qBound(560, contentWidth + 40, 900), qBound(420, content + chrome, available));
 }
 
 ConfigDialog::~ConfigDialog(){
@@ -153,7 +181,7 @@ QWidget *ConfigDialog::buildGeneralPage(){
     selectData(singleDeviceCombo, config->uiSetting("install/singleDevice", "install").toString());
     installForm->addRow(tr("With one phone connected", "settings.install.single"), singleDeviceCombo);
     if (FileIntegration::isSupported()) {
-        fileMenuCheck = new QCheckBox(tr("Add \"Install on Android with FUP\" to the right-click menu of .apk and .aab files",
+        fileMenuCheck = new QCheckBox(tr("Add \"Install on Android with FUP\" to the right-click menu of .apk and .aab",
                                          "settings.install.file_menu"), install);
         fileMenuCheck->setToolTip(tr("Adds an entry to the file manager's own menu (Finder, Explorer, GNOME Files, Dolphin, Nemo). Nothing needs administrator rights.",
                                      "settings.install.file_menu.tip"));
@@ -536,13 +564,11 @@ QWidget *ConfigDialog::buildAdvancedPage(){
 void ConfigDialog::snapshotPages(const QString &dir){
     QDir().mkpath(dir);
     ConfigDialog dialog;
-    dialog.resize(640, dialog.sizeHint().height());
+    dialog.resize(760, 640);
     dialog.show();
     QCoreApplication::processEvents();
     for (int i = 0; i < dialog.tabs->count(); ++i) {
         dialog.tabs->setCurrentIndex(i);
-        QCoreApplication::processEvents();
-        dialog.adjustSize();
         QCoreApplication::processEvents();
         dialog.grab().save(QStringLiteral("%1/settings_%2.png").arg(dir).arg(i + 1));
     }

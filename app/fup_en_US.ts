@@ -799,9 +799,9 @@ Use it only if you need a sharper picture in big windows.</translation>
         <translation>With several phones, a menu asks which one to install on.</translation>
     </message>
     <message>
-        <source>Add "Install on Android with FUP" to the right-click menu of .apk and .aab files</source>
+        <source>Add "Install on Android with FUP" to the right-click menu of .apk and .aab</source>
         <comment>settings.install.file_menu</comment>
-        <translation>Add "Install on Android with FUP" to the right-click menu of .apk and .aab files</translation>
+        <translation>Add "Install on Android with FUP" to the right-click menu of .apk and .aab</translation>
     </message>
     <message>
         <source>Adds an entry to the file manager's own menu (Finder, Explorer, GNOME Files, Dolphin, Nemo). Nothing needs administrator rights.</source>
