@@ -346,7 +346,16 @@ bool Config::audioEnabled(const QString &devId) {
         return true;
     if (v == "off")
         return false;
-    return !coherenceMode;
+    return !coherenceEnabled(devId);
+}
+
+bool Config::coherenceEnabled(const QString &devId) {
+    const QString v = deviceSetting(devId, "coherence").toString();
+    if (v == "on")
+        return true;
+    if (v == "off")
+        return false;
+    return coherenceMode;
 }
 
 bool Config::notificationsEnabled(const QString &devId) {

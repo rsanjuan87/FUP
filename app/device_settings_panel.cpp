@@ -129,6 +129,17 @@ QWidget *DeviceSettingsPanel::buildDisplayPage()
     auto *page = new QWidget;
     auto *root = pageLayout(page);
 
+    // Where phone apps open: each in its own window (coherence mode) or on the mirrored screen.
+    auto *modeBox = new QGroupBox(tr("Phone apps", "cc.set.coherence.title"), page);
+    auto *modeForm = new QFormLayout(modeBox);
+    coherenceCombo = overrideCombo({{tr("On", "ui.motion.on"), "on"}, {tr("Off", "ui.motion.off"), "off"}}, modeBox);
+    coherenceCombo->setAccessibleName(tr("Coherence mode", "settings.coherence"));
+    modeForm->addRow(tr("Coherence mode", "settings.coherence"), coherenceCombo);
+    coherenceHint = hint(QString(), modeBox);
+    modeForm->addRow(coherenceHint);
+    bindOverrideCombo(coherenceCombo, "coherence");
+    root->addWidget(modeBox);
+
     auto *sizeBox = new QGroupBox(tr("Virtual display size", "cc.set.size.title"), page);
     auto *grid = new QGridLayout(sizeBox);
     grid->addWidget(new QLabel(tr("Mode", "cc.set.size.mode"), sizeBox), 0, 0);
@@ -222,7 +233,19 @@ QWidget *DeviceSettingsPanel::buildDisplayPage()
     appSizes = new QListWidget(appsBox);
     appSizes->setAccessibleName(tr("Size per app", "cc.set.apps.title"));
     appSizes->setMaximumHeight(110);
+    // Empty: a line of text instead of a big blank box.
+    auto *appsEmpty = hint(tr("No custom size for any app. Add one below.", "cc.set.apps.empty"), appsBox);
+    appsLayout->addWidget(appsEmpty);
     appsLayout->addWidget(appSizes);
+    const auto refreshAppsList = [this, appsEmpty]() {
+        const bool none = appSizes->count() == 0;
+        appSizes->setVisible(!none);
+        appsEmpty->setVisible(none);
+    };
+    connect(appSizes->model(), &QAbstractItemModel::rowsInserted, this, refreshAppsList);
+    connect(appSizes->model(), &QAbstractItemModel::rowsRemoved, this, refreshAppsList);
+    connect(appSizes->model(), &QAbstractItemModel::modelReset, this, refreshAppsList);
+    refreshAppsList();
     auto *addRow = new QHBoxLayout;
     appPkg = new QLineEdit(appsBox);
     appPkg->setPlaceholderText(tr("Package id", "cc.set.apps.pkg"));
@@ -414,9 +437,13 @@ void DeviceSettingsPanel::reload()
     const QVariant flex = raw("flexDisplay");
     setCombo(flexCombo, flex.isValid() ? (flex.toBool() ? "true" : "false") : QString());
     setCombo(audioCombo, raw("audio").toString());
+    setCombo(coherenceCombo, raw("coherence").toString());
+    coherenceHint->setText(config->coherenceMode
+                               ? tr("Global setting: each phone app opens in its own window.", "cc.set.coherence.global_on")
+                               : tr("Global setting: apps open on the mirrored phone screen.", "cc.set.coherence.global_off"));
     setCombo(otpCombo, raw("otpAutoCopy").toString());
     setCombo(desktopCombo, config->desktopMode(id));
-    audioHint->setText(config->coherenceMode
+    audioHint->setText((id.isEmpty() ? config->coherenceMode : config->coherenceEnabled(id))
                            ? tr("Global setting: the app windows are silent.", "cc.set.audio.global_off")
                            : tr("Global setting: the app windows play sound.", "cc.set.audio.global_on"));
     notifCheck->setChecked(id.isEmpty() || config->notificationsEnabled(id));
