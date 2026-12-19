@@ -266,3 +266,9 @@ User opens the launcher (Launchpad, Spotlight)
 - Package ids, device ids and file names that come from the phone are validated before they reach a path, a shell command or an OS launcher.
 - ADB needs USB debugging authorization from the user; notification access needs explicit user permission.
 - No cloud services. With the default `authMode=warn`, a device that has never authenticated can still be impersonated by another app on the phone or a process on the desktop until the first authenticated request sets the sticky flag; `enforce` closes that (set `pairing/authMode` in the config file). A process of the same desktop user can read the config file and so the token.
+
+## Companion never takes the phone's screen
+
+On connect/resume the desktop only sends broadcasts to `BroadcastReceiver` (`fup:start_service`, `fup:get_launchers`, pairing).
+That starts the companion's process in the background, even after a force stop; the `MainActivity` is no longer launched,
+so the phone's user is not interrupted. Opening the app screen stays a manual action on the phone.
