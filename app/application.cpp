@@ -2,6 +2,7 @@
 #include <QApplicationStateChangeEvent>
 #include <QDebug>
 #include <QFileInfo>
+#include <QTimer>
 #include <QFileOpenEvent>
 #include <QUrlQuery>
 #include "Defs.h"
@@ -89,6 +90,31 @@ bool Application::handleLaunchUrl(const QUrl &url)
     return true;
 }
 
+void Application::deliverInstall(const QStringList &paths)
+{
+    if (paths.isEmpty())
+        return;
+    if (!installReady) {
+        for (const QString &path : paths) {
+            if (!earlyInstalls.contains(path))
+                earlyInstalls << path;
+        }
+        return;
+    }
+    emit installRequested(paths);
+}
+
+void Application::setInstallReady()
+{
+    installReady = true;
+    if (earlyInstalls.isEmpty())
+        return;
+    const QStringList paths = earlyInstalls;
+    earlyInstalls.clear();
+    // The phone list is empty right after a cold start: give adb a moment before asking which phone.
+    QTimer::singleShot(6000, this, [this, paths]() { emit installRequested(paths); });
+}
+
 QByteArray Application::installMessage(const QStringList &paths)
 {
     return QByteArrayLiteral("install\n") + paths.join(QLatin1Char('\n')).toUtf8();
@@ -120,7 +146,7 @@ bool Application::handleLaunchMessage(const QByteArray &message)
         const QStringList paths = installPaths(QString::fromUtf8(message.mid(8)).split(QLatin1Char('\n'), Qt::SkipEmptyParts));
         if (paths.isEmpty())
             return false;
-        emit installRequested(paths.mid(0, 50));
+        deliverInstall(paths.mid(0, 50));
         return true;
     }
     // A launch URL is short; anything bigger is not one.
@@ -144,8 +170,7 @@ bool Application::event(QEvent *event)
         // A file (Finder "Open With", drop on the icon): .apk and .aab are installed, a URL is a launcher.
         if (!open->file().isEmpty()) {
             const QStringList paths = installPaths({open->file()});
-            if (!paths.isEmpty())
-                emit installRequested(paths);
+            deliverInstall(paths);
             return true;
         }
         handleLaunchUrl(open->url());
