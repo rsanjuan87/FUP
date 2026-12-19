@@ -236,25 +236,6 @@ QWidget *ConfigDialog::buildGeneralPage(){
     updatesLayout->addWidget(hint(tr("FUP checks once a day and tells you when a new version is available.", "settings.app_updates.hint"), updates));
     page->addWidget(updates);
 
-    auto *tools = new QGroupBox(tr("Tools", "settings.group.tools"), widget);
-    auto *toolsLayout = new QVBoxLayout(tools);
-    // "Check tools..." opens the setup wizard on its Tools page; the automatic check is a setting.
-    auto *checkButton = new QPushButton(tr("Check tools...", "settings.check_tools"), tools);
-    updatesCheck = new QCheckBox(tr("Check for tool updates automatically", "tools.auto_check_settings"), tools);
-    updatesCheck->setChecked(config->checkUpdates());
-    auto *checkRow = new QHBoxLayout;
-    checkRow->addWidget(checkButton);
-    checkRow->addStretch(1);
-    toolsLayout->addLayout(checkRow);
-    toolsLayout->addWidget(updatesCheck);
-    toolsLayout->addWidget(hint(tr("adb and scrcpy are downloaded and updated by FUP.", "settings.tools.hint"), tools));
-    page->addWidget(tools);
-    connect(checkButton, &QPushButton::clicked, this, [this]() {
-        OnboardingDialog::runToolsCheck(this);
-        // The wizard may have changed what "automatic" resolves to.
-        ToolsManager::instance().invalidateCache();
-    });
-
     page->addWidget(hint(tr("Each phone can override most of these settings in the control center.", "settings.hint.per_device"), widget));
     page->addStretch(1);
     return widget;
@@ -546,6 +527,26 @@ QWidget *ConfigDialog::buildAdvancedPage(){
     QWidget *widget = newPage(&page);
     page->addWidget(hint(tr("FUP manages adb and scrcpy by itself. Turn a path on only to use your own copy.",
                             "settings.advanced.hint"), widget));
+
+    auto *tools = new QGroupBox(tr("Tools", "settings.group.tools"), widget);
+    auto *toolsLayout = new QVBoxLayout(tools);
+    // "Check tools..." opens the setup wizard on its Tools page; the automatic check is a setting.
+    auto *checkButton = new QPushButton(tr("Check tools...", "settings.check_tools"), tools);
+    updatesCheck = new QCheckBox(tr("Check for tool updates automatically", "tools.auto_check_settings"), tools);
+    updatesCheck->setChecked(config->checkUpdates());
+    auto *checkRow = new QHBoxLayout;
+    checkRow->addWidget(checkButton);
+    checkRow->addStretch(1);
+    toolsLayout->addLayout(checkRow);
+    toolsLayout->addWidget(updatesCheck);
+    toolsLayout->addWidget(hint(tr("adb and scrcpy are downloaded and updated by FUP.", "settings.tools.hint"), tools));
+    page->addWidget(tools);
+    connect(checkButton, &QPushButton::clicked, this, [this]() {
+        OnboardingDialog::runToolsCheck(this);
+        // The wizard may have changed what "automatic" resolves to.
+        ToolsManager::instance().invalidateCache();
+    });
+
     adbRow = buildPathRow(widget, tr("Custom adb path", "settings.path.adb"), tr("Select adb executable", "settings.path.adb.pick"),
                           config->adbPath(false), Config::adbDefaultPath);
     scrcpyRow = buildPathRow(widget, tr("Custom scrcpy path", "settings.path.scrcpy"), tr("Select scrcpy executable", "settings.path.scrcpy.pick"),
