@@ -8,6 +8,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QTemporaryFile>
 #include <QTextStream>
 #include <QUuid>
 
@@ -109,6 +110,85 @@ bool FileIntegration::isSupported() { return true; }
 bool FileIntegration::isInstalled() const
 {
     return QFileInfo::exists(workflowDir() + QStringLiteral("/Contents/document.wflow"));
+}
+
+namespace {
+
+// pbs keeps the on/off switch of every service: "(null) - <menu title> - runWorkflowAsService".
+QString serviceStatusKey()
+{
+    return QStringLiteral("(null) - ") + FileIntegration::menuTitle() + QStringLiteral(" - runWorkflowAsService");
+}
+
+bool runTool(const QString &program, const QStringList &args, QByteArray *out = nullptr)
+{
+    QProcess p;
+    p.start(program, args);
+    if (!p.waitForFinished(8000) || p.exitCode() != 0) {
+        if (p.state() != QProcess::NotRunning)
+            p.kill();
+        return false;
+    }
+    if (out != nullptr)
+        *out = p.readAllStandardOutput();
+    return true;
+}
+
+/// 1 on, 0 off, -1 no entry (a service the system never touched is on).
+int contextMenuSwitch()
+{
+    QTemporaryFile exported;
+    if (!exported.open())
+        return -1;
+    QByteArray xml;
+    if (!runTool(QStringLiteral("/usr/bin/defaults"), {QStringLiteral("export"), QStringLiteral("pbs"), QStringLiteral("-")}, &xml))
+        return -1;
+    exported.write(xml);
+    exported.flush();
+    QByteArray value;
+    const QString base = QStringLiteral("NSServicesStatus.") + serviceStatusKey();
+    if (runTool(QStringLiteral("/usr/bin/plutil"), {QStringLiteral("-extract"), base + QStringLiteral(".presentation_modes.ContextMenu"),
+                                                   QStringLiteral("raw"), exported.fileName()}, &value))
+        return (value.trimmed() == "0" || value.trimmed() == "false") ? 0 : 1;
+    if (runTool(QStringLiteral("/usr/bin/plutil"), {QStringLiteral("-extract"), base + QStringLiteral(".enabled_context_menu"),
+                                                   QStringLiteral("raw"), exported.fileName()}, &value))
+        return (value.trimmed() == "0" || value.trimmed() == "false") ? 0 : 1;
+    return -1;
+}
+
+} // namespace
+
+FileIntegration::MenuState FileIntegration::menuState() const
+{
+    if (!isInstalled())
+        return MenuState::NotInstalled;
+    return contextMenuSwitch() == 0 ? MenuState::Disabled : MenuState::Enabled;
+}
+
+bool FileIntegration::requestMenu()
+{
+    if (!setInstalled(true))
+        return false;
+    // Switch the context-menu entry on explicitly (a user may have turned it off before).
+    const QString value = QStringLiteral("{ \"enabled_context_menu\" = 1; \"enabled_services_menu\" = 1; "
+                                         "\"presentation_modes\" = { ContextMenu = 1; ServicesMenu = 1; }; }");
+    runTool(QStringLiteral("/usr/bin/defaults"), {QStringLiteral("write"), QStringLiteral("pbs"), QStringLiteral("NSServicesStatus"),
+                                                  QStringLiteral("-dict-add"), serviceStatusKey(), value});
+    runTool(QStringLiteral("/System/Library/CoreServices/pbs"), {QStringLiteral("-flush")});
+    runTool(QStringLiteral("/System/Library/CoreServices/pbs"), {QStringLiteral("-update")});
+    return menuState() == MenuState::Enabled;
+}
+
+bool FileIntegration::openMenuSettings()
+{
+    // macOS 13 and newer have an Extensions pane; before, Keyboard > Shortcuts > Services held the switch.
+    const QStringList urls = {QStringLiteral("x-apple.systempreferences:com.apple.ExtensionsPreferences"),
+                              QStringLiteral("x-apple.systempreferences:com.apple.preference.keyboard?Shortcuts")};
+    for (const QString &url : urls) {
+        if (QProcess::startDetached(QStringLiteral("/usr/bin/open"), {url}))
+            return true;
+    }
+    return false;
 }
 
 bool FileIntegration::setInstalled(bool installed)
@@ -362,6 +442,13 @@ bool FileIntegration::isInstalled() const
     return regRun({QStringLiteral("query"), verbKey(kExtensions[0])});
 }
 
+FileIntegration::MenuState FileIntegration::menuState() const
+{
+    return isInstalled() ? MenuState::Enabled : MenuState::NotInstalled;
+}
+bool FileIntegration::requestMenu() { return setInstalled(true); }
+bool FileIntegration::openMenuSettings() { return false; }
+
 bool FileIntegration::setInstalled(bool installed)
 {
     bool ok = true;
@@ -436,6 +523,13 @@ bool FileIntegration::isInstalled() const
     return QFileInfo::exists(openWithPath());
 }
 
+FileIntegration::MenuState FileIntegration::menuState() const
+{
+    return isInstalled() ? MenuState::Enabled : MenuState::NotInstalled;
+}
+bool FileIntegration::requestMenu() { return setInstalled(true); }
+bool FileIntegration::openMenuSettings() { return false; }
+
 bool FileIntegration::setInstalled(bool installed)
 {
     const QStringList files = {openWithPath(), mimePath(), kdePath(), kdeLegacyPath(), nemoPath(), nautilusPath()};
@@ -443,6 +537,9 @@ bool FileIntegration::setInstalled(bool installed)
         bool ok = true;
         for (const QString &path : files)
             ok = removeFile(path) && ok;
+        ok = removeFile(dataHome() + QStringLiteral("/icons/hicolor/256x256/mimetypes/application-vnd.android.package-archive.png")) && ok;
+        ok = removeFile(dataHome() + QStringLiteral("/icons/hicolor/256x256/mimetypes/application-x-android-app-bundle.png")) && ok;
+        runQuiet(QStringLiteral("gtk-update-icon-cache"), {QStringLiteral("-q"), QStringLiteral("-t"), dataHome() + QStringLiteral("/icons/hicolor")});
         runQuiet(QStringLiteral("update-mime-database"), {dataHome() + QStringLiteral("/mime")});
         runQuiet(QStringLiteral("update-desktop-database"), {dataHome() + QStringLiteral("/applications")});
         return ok;
@@ -469,6 +566,14 @@ bool FileIntegration::setInstalled(bool installed)
         "  </mime-type>\n"
         "</mime-info>\n")) && ok;
 
+    // Icons of the two file types in the user's icon theme (the MIME name with '/' as '-').
+    const QString icons = dataHome() + QStringLiteral("/icons/hicolor/256x256/mimetypes/");
+    QDir().mkpath(icons);
+    ok = QFile::exists(icons + QStringLiteral("application-vnd.android.package-archive.png"))
+         || QFile::copy(QStringLiteral(":/file_icon_apk"), icons + QStringLiteral("application-vnd.android.package-archive.png")) ? ok : false;
+    ok = QFile::exists(icons + QStringLiteral("application-x-android-app-bundle.png"))
+         || QFile::copy(QStringLiteral(":/file_icon_aab"), icons + QStringLiteral("application-x-android-app-bundle.png")) ? ok : false;
+
     // KDE Plasma (Dolphin): a service menu entry. Plasma 5 reads kservices5, Plasma 6 reads kio.
     const QString kde = QStringLiteral(
         "[Desktop Entry]\nType=Service\nMimeType=%1\nActions=fupInstall\nX-KDE-Priority=TopLevel\n\n"
@@ -485,6 +590,7 @@ bool FileIntegration::setInstalled(bool installed)
     // GNOME Files (Nautilus) has no per-type menu entries: a script under Scripts.
     ok = writeText(nautilusPath(), QStringLiteral("#!/bin/sh\nexec %1 \"$@\"\n").arg(shellQuote(exe)), true) && ok;
 
+    runQuiet(QStringLiteral("gtk-update-icon-cache"), {QStringLiteral("-q"), QStringLiteral("-t"), dataHome() + QStringLiteral("/icons/hicolor")});
     runQuiet(QStringLiteral("update-mime-database"), {dataHome() + QStringLiteral("/mime")});
     runQuiet(QStringLiteral("update-desktop-database"), {dataHome() + QStringLiteral("/applications")});
     return ok;
@@ -495,5 +601,8 @@ bool FileIntegration::setInstalled(bool installed)
 bool FileIntegration::isSupported() { return false; }
 bool FileIntegration::isInstalled() const { return false; }
 bool FileIntegration::setInstalled(bool) { return false; }
+FileIntegration::MenuState FileIntegration::menuState() const { return MenuState::Unsupported; }
+bool FileIntegration::requestMenu() { return false; }
+bool FileIntegration::openMenuSettings() { return false; }
 
 #endif

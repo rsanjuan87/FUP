@@ -3437,41 +3437,6 @@ You can check the tools again any time from Settings or the tray menu.</translat
         <comment>onboarding.cancel_button</comment>
         <translation>Cancel</translation>
     </message>
-    <message>
-        <source>Install apps from your files</source>
-        <comment>onboarding.menu.title</comment>
-        <translation>Install apps from your files</translation>
-    </message>
-    <message>
-        <source>Right-click an .apk or .aab file and choose "Install on Android with FUP".</source>
-        <comment>onboarding.menu.sub</comment>
-        <translation>Right-click an .apk or .aab file and choose "Install on Android with FUP".</translation>
-    </message>
-    <message>
-        <source>Add it to the right-click menu</source>
-        <comment>onboarding.menu.allow</comment>
-        <translation>Add it to the right-click menu</translation>
-    </message>
-    <message>
-        <source>Open the extension settings...</source>
-        <comment>onboarding.menu.open</comment>
-        <translation>Open the extension settings...</translation>
-    </message>
-    <message>
-        <source>The menu entry is on. You can turn it off later in Settings.</source>
-        <comment>onboarding.menu.ok</comment>
-        <translation>The menu entry is on. You can turn it off later in Settings.</translation>
-    </message>
-    <message>
-        <source>The entry exists but the system keeps it off. Turn it on in System Settings &gt; Extensions &gt; Finder.</source>
-        <comment>onboarding.menu.disabled</comment>
-        <translation>The entry exists but the system keeps it off. Turn it on in System Settings &gt; Extensions &gt; Finder.</translation>
-    </message>
-    <message>
-        <source>Not added yet. This is optional: you can also add it later in Settings.</source>
-        <comment>onboarding.menu.none</comment>
-        <translation>Not added yet. This is optional: you can also add it later in Settings.</translation>
-    </message>
 </context>
 <context>
     <name>PhonePage</name>
@@ -4301,6 +4266,44 @@ This takes about a minute.</translation>
         <source>%n app(s) installed</source>
         <comment>apk.progress.summary.ok</comment>
         <translation>%n app(s) installed</translation>
+    </message>
+</context>
+<context>
+    <name>FileMenuPage</name>
+    <message>
+        <source>Install apps from your files</source>
+        <comment>onboarding.menu.title</comment>
+        <translation>Install apps from your files</translation>
+    </message>
+    <message>
+        <source>Right-click an .apk or .aab file and choose "Install on Android with FUP".</source>
+        <comment>onboarding.menu.sub</comment>
+        <translation>Right-click an .apk or .aab file and choose "Install on Android with FUP".</translation>
+    </message>
+    <message>
+        <source>Add it to the right-click menu</source>
+        <comment>onboarding.menu.allow</comment>
+        <translation>Add it to the right-click menu</translation>
+    </message>
+    <message>
+        <source>Open the extension settings...</source>
+        <comment>onboarding.menu.open</comment>
+        <translation>Open the extension settings...</translation>
+    </message>
+    <message>
+        <source>The menu entry is on. You can turn it off later in Settings.</source>
+        <comment>onboarding.menu.ok</comment>
+        <translation>The menu entry is on. You can turn it off later in Settings.</translation>
+    </message>
+    <message>
+        <source>The entry exists but the system keeps it off. Turn it on in System Settings &gt; Extensions &gt; Finder.</source>
+        <comment>onboarding.menu.disabled</comment>
+        <translation>The entry exists but the system keeps it off. Turn it on in System Settings &gt; Extensions &gt; Finder.</translation>
+    </message>
+    <message>
+        <source>Not added yet. This is optional: you can also add it later in Settings.</source>
+        <comment>onboarding.menu.none</comment>
+        <translation>Not added yet. This is optional: you can also add it later in Settings.</translation>
     </message>
 </context>
 </TS>

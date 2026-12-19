@@ -3437,41 +3437,6 @@ Puedes revisar las herramientas de nuevo cuando quieras desde Ajustes o el menú
         <comment>onboarding.cancel_button</comment>
         <translation>Cancelar</translation>
     </message>
-    <message>
-        <source>Install apps from your files</source>
-        <comment>onboarding.menu.title</comment>
-        <translation>Instala apps desde tus archivos</translation>
-    </message>
-    <message>
-        <source>Right-click an .apk or .aab file and choose "Install on Android with FUP".</source>
-        <comment>onboarding.menu.sub</comment>
-        <translation>Haz clic derecho en un archivo .apk o .aab y elige «Install on Android with FUP».</translation>
-    </message>
-    <message>
-        <source>Add it to the right-click menu</source>
-        <comment>onboarding.menu.allow</comment>
-        <translation>Añadirlo al menú de clic derecho</translation>
-    </message>
-    <message>
-        <source>Open the extension settings...</source>
-        <comment>onboarding.menu.open</comment>
-        <translation>Abrir los ajustes de extensiones...</translation>
-    </message>
-    <message>
-        <source>The menu entry is on. You can turn it off later in Settings.</source>
-        <comment>onboarding.menu.ok</comment>
-        <translation>La entrada del menú está activa. Puedes desactivarla luego en Ajustes.</translation>
-    </message>
-    <message>
-        <source>The entry exists but the system keeps it off. Turn it on in System Settings &gt; Extensions &gt; Finder.</source>
-        <comment>onboarding.menu.disabled</comment>
-        <translation>La entrada existe pero el sistema la mantiene desactivada. Actívala en Ajustes del Sistema &gt; Extensiones &gt; Finder.</translation>
-    </message>
-    <message>
-        <source>Not added yet. This is optional: you can also add it later in Settings.</source>
-        <comment>onboarding.menu.none</comment>
-        <translation>Aún no se ha añadido. Es opcional: también puedes añadirla luego en Ajustes.</translation>
-    </message>
 </context>
 <context>
     <name>PhonePage</name>
@@ -4301,6 +4266,44 @@ Solo toma un minuto.</translation>
         <source>%n app(s) installed</source>
         <comment>apk.progress.summary.ok</comment>
         <translation>%n app(s) instalada(s)</translation>
+    </message>
+</context>
+<context>
+    <name>FileMenuPage</name>
+    <message>
+        <source>Install apps from your files</source>
+        <comment>onboarding.menu.title</comment>
+        <translation>Instala apps desde tus archivos</translation>
+    </message>
+    <message>
+        <source>Right-click an .apk or .aab file and choose "Install on Android with FUP".</source>
+        <comment>onboarding.menu.sub</comment>
+        <translation>Haz clic derecho en un archivo .apk o .aab y elige «Install on Android with FUP».</translation>
+    </message>
+    <message>
+        <source>Add it to the right-click menu</source>
+        <comment>onboarding.menu.allow</comment>
+        <translation>Añadirlo al menú de clic derecho</translation>
+    </message>
+    <message>
+        <source>Open the extension settings...</source>
+        <comment>onboarding.menu.open</comment>
+        <translation>Abrir los ajustes de extensiones...</translation>
+    </message>
+    <message>
+        <source>The menu entry is on. You can turn it off later in Settings.</source>
+        <comment>onboarding.menu.ok</comment>
+        <translation>La entrada del menú está activa. Puedes desactivarla luego en Ajustes.</translation>
+    </message>
+    <message>
+        <source>The entry exists but the system keeps it off. Turn it on in System Settings &gt; Extensions &gt; Finder.</source>
+        <comment>onboarding.menu.disabled</comment>
+        <translation>La entrada existe pero el sistema la mantiene desactivada. Actívala en Ajustes del Sistema &gt; Extensiones &gt; Finder.</translation>
+    </message>
+    <message>
+        <source>Not added yet. This is optional: you can also add it later in Settings.</source>
+        <comment>onboarding.menu.none</comment>
+        <translation>Aún no se ha añadido. Es opcional: también puedes añadirla luego en Ajustes.</translation>
     </message>
 </context>
 </TS>

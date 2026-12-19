@@ -141,6 +141,26 @@ QWidget *ConfigDialog::buildGeneralPage(){
         fileMenuWas = FileIntegration().isInstalled();
         fileMenuCheck->setChecked(fileMenuWas);
         installForm->addRow(QString(), fileMenuCheck);
+        // Ask the system for the entry again (it may have been switched off, or moved with the app).
+        fileMenuStatus = new QLabel(install);
+        fileMenuStatus->setWordWrap(true);
+        fileMenuStatus->setTextFormat(Qt::PlainText);
+        fileMenuRequest = new QPushButton(tr("Request the menu entry again", "settings.install.file_menu.request"), install);
+        fileMenuOpen = new QPushButton(tr("Open the extension settings...", "onboarding.menu.open"), install);
+        auto *menuButtons = new QHBoxLayout;
+        menuButtons->addWidget(fileMenuRequest);
+        menuButtons->addWidget(fileMenuOpen);
+        menuButtons->addStretch(1);
+        installForm->addRow(tr("Menu entry", "settings.install.file_menu.status"), fileMenuStatus);
+        installForm->addRow(QString(), menuButtons);
+        connect(fileMenuRequest, &QPushButton::clicked, this, [this]() {
+            FileIntegration().requestMenu();
+            fileMenuWas = FileIntegration().isInstalled();
+            fileMenuCheck->setChecked(fileMenuWas);
+            refreshFileMenuStatus();
+        });
+        connect(fileMenuOpen, &QPushButton::clicked, this, []() { FileIntegration::openMenuSettings(); });
+        refreshFileMenuStatus();
     }
     installForm->addRow(hint(tr("With several phones, a menu asks which one to install on.", "settings.install.hint"), install));
     page->addWidget(install);
@@ -493,11 +513,34 @@ void ConfigDialog::snapshotPages(const QString &dir){
     dialog.hide();
 }
 
+void ConfigDialog::refreshFileMenuStatus(){
+    if (fileMenuStatus == nullptr)
+        return;
+    switch (FileIntegration().menuState()) {
+    case FileIntegration::MenuState::Enabled:
+        fileMenuStatus->setText(tr("On.", "settings.install.file_menu.on"));
+        fileMenuOpen->setVisible(false);
+        break;
+    case FileIntegration::MenuState::Disabled:
+        fileMenuStatus->setText(tr("Off in the system. Turn it on in System Settings > Extensions > Finder.",
+                                   "settings.install.file_menu.off"));
+        fileMenuOpen->setVisible(true);
+        break;
+    default:
+        fileMenuStatus->setText(tr("Not added.", "settings.install.file_menu.none"));
+        fileMenuOpen->setVisible(false);
+        break;
+    }
+}
+
 void ConfigDialog::changeEvent(QEvent *event){
     QDialog::changeEvent(event);
     // Back from System Settings: the permission may have changed there.
-    if (event->type() == QEvent::ActivationChange && isActiveWindow() && refreshNotificationStatus)
-        refreshNotificationStatus();
+    if (event->type() == QEvent::ActivationChange && isActiveWindow()) {
+        if (refreshNotificationStatus)
+            refreshNotificationStatus();
+        refreshFileMenuStatus();   // the user may have switched the entry on in System Settings
+    }
 }
 
 void ConfigDialog::accept(){

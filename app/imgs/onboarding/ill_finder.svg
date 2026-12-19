@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="180" viewBox="0 0 300 180">
+  <circle cx="150" cy="90" r="70" fill="#1A8247" opacity="0.14"/>
+  <rect x="44" y="40" width="112" height="100" rx="10" ry="10" fill="#FFFFFF" stroke="#B9C9DE" stroke-width="2"/>
+  <rect x="44" y="40" width="112" height="16" rx="10" ry="10" fill="#E3EAF3"/>
+  <circle cx="56" cy="48" r="3" fill="#E5484D"/><circle cx="66" cy="48" r="3" fill="#F2B84B"/><circle cx="76" cy="48" r="3" fill="#43B26B"/>
+  <rect x="58" y="70" width="34" height="42" rx="5" ry="5" fill="#8FCBA5"/>
+  <text x="75" y="96" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">APK</text>
+  <line x1="58" y1="124" x2="92" y2="124" stroke="#B9C9DE" stroke-width="3" stroke-linecap="round"/>
+  <rect x="128" y="76" width="132" height="74" rx="9" ry="9" fill="#FFFFFF" stroke="#B9C9DE" stroke-width="2"/>
+  <line x1="140" y1="94" x2="226" y2="94" stroke="#E3EAF3" stroke-width="4" stroke-linecap="round"/>
+  <rect x="134" y="104" width="120" height="24" rx="6" ry="6" fill="#1A8247"/>
+  <circle cx="148" cy="116" r="5" fill="#8FCBA5"/>
+  <line x1="159" y1="116" x2="236" y2="116" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>
+  <line x1="140" y1="138" x2="210" y2="138" stroke="#E3EAF3" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 112 92 L 112 112 L 118 107 L 123 118 L 128 116 L 123 105 L 131 105 Z" fill="#1F2A3A" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>

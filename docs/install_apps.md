@@ -92,3 +92,15 @@ running one and exits. `FUP_INSTANCE_ID=<name>` gives a test run its own instanc
   can start another copy. `tools/package_macos.sh` forgets every other copy with FUP's bundle id (and the old
   `com.yourcompany.FUP` test bundles) and deletes its own scratch build, so `dist/FUP.app` is the only one.
   Do not open `~/build/fup/FUP.app`: it is a development build and is not registered.
+
+# File type icons and the menu permission
+
+- `.apk` and `.aab` have their own document icons (green APK, blue AAB): `app/imgs/file_types/fup_apk.icns` and
+  `fup_aab.icns`, drawn by `tools/make_file_icons.swift` and referenced by the exported types and the document
+  types of `info_mac.plist`; on Linux the PNGs are installed as the icons of the two MIME types. (The folder is
+  not called `file_icons` because `.gitignore` ignores `*Icon?`.)
+- Onboarding has a page for the right-click entry (`FileMenuPage`, only where the system has one) and Settings
+  shows its real state with "Request the menu entry again". On macOS the state is read from `pbs`
+  (`NSServicesStatus`): a Quick Action the user switched off in System Settings > Extensions > Finder is reported
+  as off, with a button that opens that pane. Requesting again rewrites the Quick Action, switches it on and
+  refreshes the system list.

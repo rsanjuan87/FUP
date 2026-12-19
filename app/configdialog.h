@@ -87,6 +87,10 @@ private:
     bool autostartWas = false;
     bool hiddenWas = false;
     QCheckBox *fileMenuCheck = nullptr;
+    QLabel *fileMenuStatus = nullptr;
+    QPushButton *fileMenuRequest = nullptr;
+    QPushButton *fileMenuOpen = nullptr;
+    void refreshFileMenuStatus();
     bool fileMenuWas = false;
     QComboBox *pickerModeCombo = nullptr;
     QComboBox *singleDeviceCombo = nullptr;

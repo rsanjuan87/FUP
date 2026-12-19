@@ -9,6 +9,9 @@
         <file alias="onboarding/ill_done.svg">imgs/onboarding/ill_done.svg</file>
         <file alias="onboarding/ill_listener.svg">imgs/onboarding/ill_listener.svg</file>
         <file alias="onboarding/ill_notifications.svg">imgs/onboarding/ill_notifications.svg</file>
+        <file alias="onboarding/ill_finder.svg">imgs/onboarding/ill_finder.svg</file>
+        <file alias="file_icon_apk">imgs/file_types/apk.png</file>
+        <file alias="file_icon_aab">imgs/file_types/aab.png</file>
         <file alias="onboarding/ill_post.svg">imgs/onboarding/ill_post.svg</file>
         <file alias="onboarding/ill_tools.svg">imgs/onboarding/ill_tools.svg</file>
         <file alias="onboarding/ill_usb.svg">imgs/onboarding/ill_usb.svg</file>
