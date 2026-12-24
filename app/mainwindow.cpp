@@ -2961,8 +2961,12 @@ void MainWindow::openAdbWifiLinker(const QString &deviceId)
 void MainWindow::tryAdbWifi(const QString &deviceId, bool force)
 {
     Device *dev = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
-    if (dev == nullptr || !dev->isRemote() || !dev->online() || !AdbWifiConnector::validHost(dev->peerAddress()))
+    if (dev == nullptr || !dev->isRemote() || !dev->online() || !AdbWifiConnector::validHost(dev->peerAddress())) {
+        if (dev != nullptr && force)
+            qInfo() << "adb wifi: skipped" << deviceId << "remote" << dev->isRemote() << "online" << dev->online()
+                    << "peer" << dev->peerAddress();
         return;
+    }
     if (!force && !config.deviceSetting(deviceId, QStringLiteral("autoAdbWifi"), true).toBool())
         return;
     const QString adbBinary = config.adbPath();
@@ -2979,7 +2983,9 @@ void MainWindow::tryAdbWifi(const QString &deviceId, bool force)
         state.run->deleteLater();
     state.run = new AdbWifiConnector(adbBinary, dev->peerAddress(), this);
     state.run->setPreferredPort(config.deviceSetting(deviceId, QStringLiteral("lastAdbWifiPort"), 0).toInt());
+    qInfo() << "adb wifi: trying" << deviceId << dev->peerAddress();
     connect(state.run, &AdbWifiConnector::finished, this, [this, deviceId](bool ok, const QString &target) {
+        qInfo() << "adb wifi: result" << deviceId << ok << target;
         AutoAdb &st = autoAdb[deviceId];
         rememberAdbWifiPort(deviceId, target);
         // Retries back off (30 s, 2 min, 10 min, then every 10 min) so the network is not flooded.
