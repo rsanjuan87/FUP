@@ -16,6 +16,7 @@
 #include <functional>
 
 #include "adb_wifi_connector.h"
+#include "adb_wifi_connector.h"
 #include "qrcodegen.hpp"
 
 namespace {
@@ -230,7 +231,18 @@ void AdbWifiDialog::connectAutomatically()
     }
     setBusy(true);
     setStatus(tr("Connecting...", "adbwifi.connecting"));
-    tryTargets(targets);
+    // Never open a second transport to a phone adb already has (adb would drop one of them).
+    runAdb({QStringLiteral("devices")}, [this, targets](int, const QString &devices) {
+        runAdb({QStringLiteral("mdns"), QStringLiteral("services")}, [this, targets, devices](int, const QString &mdns) {
+            if (!phone.isEmpty() && AdbWifiConnector::alreadyConnected(devices, mdns, phone)) {
+                setBusy(false);
+                setStatus(tr("Connected. The phone will appear in FUP in a few seconds.", "adbwifi.connected.any"));
+                QTimer::singleShot(2000, this, &QDialog::accept);
+                return;
+            }
+            tryTargets(targets);
+        });
+    });
 }
 
 void AdbWifiDialog::tryTargets(QStringList targets)
