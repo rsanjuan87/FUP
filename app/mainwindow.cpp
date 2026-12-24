@@ -1464,9 +1464,43 @@ void MainWindow::launchApp(const QString &deviceId, const QString &pkgId, const 
         ui->actionSound->setChecked(true);
         // runScrcpy asks scrcpy for a new display and starts the app on it.
         device->runScrcpy(id, label);
+        warnIfLocked(device, actyLabel);
     } else {
         device->runScrcpy(id, label, QStringList() << "--start-app=" + pkgId);
     }
+}
+
+// Asks the phone over adb whether its lock screen is up; `done(locked)` runs later (false when unknown).
+void MainWindow::withLockState(Device *device, std::function<void(bool)> done)
+{
+    if (device == nullptr || device->isRemote() || !device->adbPresent()) {
+        done(false);
+        return;
+    }
+    auto *p = new QProcess(this);
+    connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [p, done](int code, QProcess::ExitStatus) {
+        done(code == 0 && QString::fromUtf8(p->readAllStandardOutput()).trimmed().toInt() > 0);
+        p->deleteLater();
+    });
+    connect(p, &QProcess::errorOccurred, this, [p, done](QProcess::ProcessError) { done(false); p->deleteLater(); });
+    QTimer::singleShot(8000, p, [p]() { if (p->state() != QProcess::NotRunning) p->kill(); });
+    // Keyguard showing, or the lock screen over a dream / always-on display.
+    p->start(config.adbPath(), {QStringLiteral("-s"), device->adbSerial(), QStringLiteral("shell"),
+                                QStringLiteral("dumpsys window | grep -c -E 'isKeyguardShowing=true|mDreamingLockscreen=true'")});
+}
+
+// A locked phone does not start the app on its virtual display until it is unlocked: say so.
+void MainWindow::warnIfLocked(Device *device, const QString &appLabel)
+{
+    if (device == nullptr)
+        return;
+    const QString name = deviceDisplayName(device->id());
+    QPointer<MainWindow> self(this);
+    withLockState(device, [self, name, appLabel](bool locked) {
+        if (locked && !self.isNull())
+            self->showTrayInfo(tr("%1 is locked. %2 will open when you unlock it.", "launch.locked").arg(name, appLabel), true);
+    });
 }
 
 // Returns true when the request was handled (started or definitively rejected).
@@ -1999,12 +2033,26 @@ void MainWindow::scrcpyFailedSlot(Device *device, QString pkgid, QString output)
         return;
     if (pkgid == Defs::ActionAudio || pkgid == Defs::ActionCallAudio)
         return;
-    // The scrcpy output can echo text from the phone: show it as plain text.
-    QMessageBox box(QMessageBox::Critical, "Error", QString(), QMessageBox::Ok, this);
-    box.setTextFormat(Qt::PlainText);
-    box.setText(tr("scrcpy could not start on %1", "scrcpy.failed").arg(device->id()) +
-                (output.isEmpty() ? QString() : ":\n\n" + output));
-    native_dialogs::exec(&box);
+    // A phone that locked again stops scrcpy: that is not an error of scrcpy, tell the user to unlock.
+    QPointer<MainWindow> self(this);
+    QPointer<Device> guard(device);
+    withLockState(device, [self, guard, output](bool locked) {
+        if (self.isNull() || guard.isNull())
+            return;
+        // The scrcpy output can echo text from the phone: show it as plain text.
+        auto *box = new QMessageBox(locked ? QMessageBox::Information : QMessageBox::Critical,
+                                    locked ? tr("Phone locked", "launch.locked.title") : QStringLiteral("Error"),
+                                    QString(), QMessageBox::Ok, self.data());
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setTextFormat(Qt::PlainText);
+        if (locked)
+            box->setText(tr("%1 is locked. Unlock it and open the app again.", "launch.locked.again")
+                             .arg(self->deviceDisplayName(guard->id())));
+        else
+            box->setText(tr("scrcpy could not start on %1", "scrcpy.failed").arg(guard->id()) +
+                         (output.isEmpty() ? QString() : ":\n\n" + output));
+        native_dialogs::open(box);
+    });
 }
 
 void MainWindow::diconectDevice(QString id){

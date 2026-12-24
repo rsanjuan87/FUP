@@ -3,6 +3,7 @@
 
 #include <QDebug>
 #include <QMainWindow>
+#include <functional>
 #include <QMouseEvent>
 #include <QProcess>
 #include <QPushButton>
@@ -473,6 +474,8 @@ private:
     QTimer *autoAdbTimer = nullptr;
     DeviceMaintenance *maintenance = nullptr;
     void runMaintenance(DeviceMaintenance::Action action);
+    void warnIfLocked(Device *device, const QString &appLabel);
+    void withLockState(Device *device, std::function<void(bool)> done);
     DeviceMaintenance *maintenanceService();
     void emulatorPower(bool alternate);
     void refreshDeviceActions(const QString &id, const DeviceInfoSnapshot &s);
