@@ -32,6 +32,8 @@ private:
     void discoverServices();
     void startQrPairing();
     void pollQrService();
+    void pairThenConnect(const QString &endpoint, const QString &secret, bool fromQr);
+    void awaitConnection(const QString &host, const QStringList &before, int attemptsLeft);
     void setStatus(const QString &text, bool error = false);
     void setBusy(bool busy);
 
