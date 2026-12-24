@@ -6,12 +6,17 @@
 #include <QLineEdit>
 #include <QPointer>
 #include <QProcess>
+#include <QPixmap>
 #include <QPushButton>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QTimer>
 #include <QVBoxLayout>
 
 #include <functional>
+
+#include "adb_wifi_connector.h"
+#include "qrcodegen.hpp"
 
 namespace {
 
@@ -22,19 +27,36 @@ const QRegularExpression &endpointPattern()
     return pattern;
 }
 
-/// Lines of `adb mdns services` for `kind` (e.g. _adb-tls-connect._tcp) on `host`: "ip:port".
 QStringList servicesFor(const QString &output, const QString &kind, const QString &host)
 {
-    QStringList found;
-    for (const QString &line : output.split(QLatin1Char('\n'))) {
-        const QStringList parts = line.simplified().split(QLatin1Char(' '));
-        if (parts.size() < 3 || parts.at(1) != kind)
-            continue;
-        const QString endpoint = parts.at(2);
-        if (endpointPattern().match(endpoint).hasMatch() && endpoint.section(QLatin1Char(':'), 0, 0) == host)
-            found << endpoint;
-    }
-    return found;
+    return AdbWifiConnector::servicesFor(output, kind, host);
+}
+
+/// Random token from an unambiguous alphabet.
+QString randomToken(int length)
+{
+    static const QString alphabet = QStringLiteral("abcdefghijkmnpqrstuvwxyz23456789");
+    QString token;
+    for (int i = 0; i < length; ++i)
+        token += alphabet.at(int(QRandomGenerator::system()->bounded(alphabet.size())));
+    return token;
+}
+
+/// QR code of `text` as a black on white pixmap with a 4 module quiet zone.
+QPixmap qrPixmap(const QString &text, int modulePx)
+{
+    const qrcodegen::QrCode qr = qrcodegen::QrCode::encodeText(text.toUtf8().constData(), qrcodegen::QrCode::Ecc::MEDIUM);
+    const int border = 4;
+    const int side = (qr.getSize() + border * 2) * modulePx;
+    QImage image(side, side, QImage::Format_RGB32);
+    image.fill(Qt::white);
+    for (int y = 0; y < qr.getSize(); ++y)
+        for (int x = 0; x < qr.getSize(); ++x)
+            if (qr.getModule(x, y))
+                for (int dy = 0; dy < modulePx; ++dy)
+                    for (int dx = 0; dx < modulePx; ++dx)
+                        image.setPixel((x + border) * modulePx + dx, (y + border) * modulePx + dy, qRgb(0, 0, 0));
+    return QPixmap::fromImage(image);
 }
 
 } // namespace
@@ -43,29 +65,31 @@ AdbWifiDialog::AdbWifiDialog(const QString &adbPath, const QString &phoneAddress
                              const QString &deviceName, QWidget *parent)
     : QDialog(parent), adb(adbPath), phone(phoneAddress)
 {
-    setWindowTitle(tr("adb is needed", "adbwifi.title"));
+    const bool generic = deviceName.isEmpty();
+    setWindowTitle(generic ? tr("Connect adb over Wi-Fi", "adbwifi.connect") : tr("adb is needed", "adbwifi.title"));
     setModal(true);
     auto *layout = new QVBoxLayout(this);
 
-    auto *intro = new QLabel(this);
-    intro->setTextFormat(Qt::PlainText);
-    intro->setText(tr("%1 is connected to FUP over Wi-Fi only. Opening its apps in windows needs adb, "
-                      "which is not connected. Connect adb over Wi-Fi, or plug the phone in with USB.",
-                      "adbwifi.intro").arg(deviceName));
-    intro->setWordWrap(true);
-    layout->addWidget(intro);
-
-    auto *autoLabel = new QLabel(tr("FUP can try to connect to the phone now (adb port %1). This works when the "
-                                    "phone was connected with USB before, or has Wireless debugging on.",
-                                    "adbwifi.auto").arg(kTcpipPort), this);
-    autoLabel->setWordWrap(true);
-    layout->addWidget(autoLabel);
+    if (!generic) {
+        auto *intro = new QLabel(tr("%1 is connected to FUP over Wi-Fi only. Opening its apps in windows needs adb, "
+                                    "which is not connected. Connect adb over Wi-Fi, or plug the phone in with USB.",
+                                    "adbwifi.intro").arg(deviceName), this);
+        intro->setTextFormat(Qt::PlainText);
+        intro->setWordWrap(true);
+        layout->addWidget(intro);
+    }
     connectButton = new QPushButton(tr("Connect adb over Wi-Fi", "adbwifi.connect"), this);
     layout->addWidget(connectButton);
 
-    auto *pairLabel = new QLabel(tr("Or pair with a code: on the phone open Developer options > Wireless debugging > "
-                                    "Pair device with pairing code, then type the address and code it shows.",
-                                    "adbwifi.pair.help"), this);
+    auto *qrIntro = new QLabel(tr("Scan with Wireless debugging > Pair with QR code", "adbwifi.qr.help"), this);
+    qrIntro->setWordWrap(true);
+    layout->addWidget(qrIntro);
+    qrLabel = new QLabel(this);
+    qrLabel->setAlignment(Qt::AlignCenter);
+    qrLabel->setAccessibleName(tr("Pairing QR code", "adbwifi.qr.name"));
+    layout->addWidget(qrLabel);
+
+    auto *pairLabel = new QLabel(tr("Or pair with a code", "adbwifi.pair.help"), this);
     pairLabel->setWordWrap(true);
     layout->addWidget(pairLabel);
     auto *form = new QFormLayout;
@@ -85,13 +109,71 @@ AdbWifiDialog::AdbWifiDialog(const QString &adbPath, const QString &phoneAddress
     status->setTextFormat(Qt::PlainText);
     layout->addWidget(status);
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    auto *buttons = new QDialogButtonBox(this);
+    buttons->addButton(tr("Close", "adbwifi.close"), QDialogButtonBox::RejectRole);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     layout->addWidget(buttons);
 
     connect(connectButton, &QPushButton::clicked, this, &AdbWifiDialog::connectAutomatically);
     connect(pairButton, &QPushButton::clicked, this, &AdbWifiDialog::pairWithCode);
     discoverServices();
+    startQrPairing();
+}
+
+void AdbWifiDialog::startQrPairing()
+{
+    qrName = QStringLiteral("FUP-") + randomToken(8);
+    qrPassword = randomToken(10);
+    qrLabel->setPixmap(qrPixmap(QStringLiteral("WIFI:T:ADB;S:%1;P:%2;;").arg(qrName, qrPassword), 5));
+    qrPairing = false;
+    if (qrTimer == nullptr) {
+        qrTimer = new QTimer(this);
+        qrTimer->setInterval(1500);
+        connect(qrTimer, &QTimer::timeout, this, &AdbWifiDialog::pollQrService);
+    }
+    qrTimer->start();
+}
+
+void AdbWifiDialog::pollQrService()
+{
+    if (qrPairing)
+        return;
+    qrPairing = true;
+    const QString name = qrName;
+    const QString password = qrPassword;
+    runAdb({QStringLiteral("mdns"), QStringLiteral("services")}, [this, name, password](int, const QString &output) {
+        QString endpoint;
+        for (const QString &line : output.split(QLatin1Char('\n'))) {
+            const QStringList parts = line.simplified().split(QLatin1Char(' '));
+            if (parts.size() >= 3 && parts.at(0) == name && parts.at(1) == QLatin1String("_adb-tls-pairing._tcp")
+                && endpointPattern().match(parts.at(2)).hasMatch()) {
+                endpoint = parts.at(2);
+                break;
+            }
+        }
+        if (endpoint.isEmpty()) {
+            qrPairing = false;
+            return;
+        }
+        qrTimer->stop();
+        setBusy(true);
+        setStatus(tr("QR code scanned. Pairing...", "adbwifi.qr.pairing"));
+        runAdb({QStringLiteral("pair"), endpoint, password}, [this, endpoint](int, const QString &paired) {
+            if (!paired.contains(QStringLiteral("Successfully paired"))) {
+                setBusy(false);
+                setStatus(tr("Pairing failed. Scan the new QR code again.", "adbwifi.qr.failed"), true);
+                startQrPairing();
+                return;
+            }
+            runAdb({QStringLiteral("mdns"), QStringLiteral("services")}, [this, endpoint](int, const QString &services) {
+                const QString host = endpoint.section(QLatin1Char(':'), 0, 0);
+                connectServices = servicesFor(services, QStringLiteral("_adb-tls-connect._tcp"), host);
+                if (phone.isEmpty())
+                    phone = host;
+                connectAutomatically();
+            });
+        });
+    });
 }
 
 void AdbWifiDialog::runAdb(const QStringList &args, std::function<void(int, const QString &)> done)
@@ -130,8 +212,7 @@ void AdbWifiDialog::setBusy(bool busy)
 
 void AdbWifiDialog::discoverServices()
 {
-    if (phone.isEmpty())
-        return;
+    // Without a known phone every advertised service is listed (menu entry "Connect adb over Wi-Fi").
     runAdb({QStringLiteral("mdns"), QStringLiteral("services")}, [this](int, const QString &output) {
         connectServices = servicesFor(output, QStringLiteral("_adb-tls-connect._tcp"), phone);
         const QStringList pairing = servicesFor(output, QStringLiteral("_adb-tls-pairing._tcp"), phone);
@@ -189,15 +270,16 @@ void AdbWifiDialog::pairWithCode()
     }
     setBusy(true);
     setStatus(tr("Pairing...", "adbwifi.pairing"));
-    runAdb({QStringLiteral("pair"), address, code}, [this](int, const QString &output) {
+    runAdb({QStringLiteral("pair"), address, code}, [this, address](int, const QString &output) {
         if (!output.contains(QStringLiteral("Successfully paired"))) {
             setBusy(false);
             setStatus(tr("Pairing failed. Check the address and code shown on the phone.", "adbwifi.pair.failed"), true);
             return;
         }
         // Paired: Wireless debugging now advertises its connect port.
-        runAdb({QStringLiteral("mdns"), QStringLiteral("services")}, [this](int, const QString &services) {
-            connectServices = servicesFor(services, QStringLiteral("_adb-tls-connect._tcp"), phone);
+        runAdb({QStringLiteral("mdns"), QStringLiteral("services")}, [this, address](int, const QString &services) {
+            const QString host = phone.isEmpty() ? address.section(QLatin1Char(':'), 0, 0) : phone;
+            connectServices = servicesFor(services, QStringLiteral("_adb-tls-connect._tcp"), host);
             connectAutomatically();
         });
     });

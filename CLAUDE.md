@@ -253,8 +253,8 @@ generic definition.
 
 | Task | Agent |
 | --- | --- |
-| Android (Kotlin) and desktop (Qt/C++) client code | `valeria` |
-| HTTP contract between desktop and Android | `lucia` |
+| Android (Kotlin) and desktop (Qt/C++) client code | `valentina` |
+| HTTP contract between desktop and Android | `laura` |
 | Builds, signing, packaging, distribution | `pablo` |
 
 ## Rules of this workspace

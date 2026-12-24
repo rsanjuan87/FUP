@@ -52,7 +52,7 @@ public:
     bool setProfile(const QString &id, const QString &name, const QString &iconPath,
                     QString *error = nullptr);
 
-    /// Registers a device that appeared. `lastConnection` is "usb", "tcp" or empty (keeps the
+    /// Registers a device that appeared. `lastConnection` is "usb", "tcp", "link" or empty (keeps the
     /// previous value). Emits knownDevicesChanged() only for a device never seen before.
     void noteSeen(const QString &id, const QString &modelHint, const QString &lastConnection = QString());
 
@@ -62,6 +62,10 @@ public:
     QDateTime lastSeen(const QString &id) const;
     QString modelHint(const QString &id) const;
     QString lastConnection(const QString &id) const;
+    /// Name of the virtual device behind an emulator ("Pixel_8_API_35"), kept so it can be started
+    /// again when it is off. Empty when unknown.
+    QString avdName(const QString &id) const;
+    void setAvdName(const QString &id, const QString &avd);
 
     /// Drops name, icon (and its file) and history of the device.
     void forget(const QString &id);

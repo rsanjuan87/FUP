@@ -57,7 +57,9 @@
 #include <QToolButton>
 #include <QToolBar>
 #include <QMenu>
+#include "ui/fup_icon.h"
 #include <QMenuBar>
+#include <QInputDialog>
 #include <QCheckBox>
 #include <QMessageBox>
 #include <QApplication>
@@ -99,6 +101,14 @@ QString transportOf(const QString &serial) {
     if (serial.contains(QLatin1Char(':')) || serial.contains(QLatin1String("_adb-tls-")))
         return QStringLiteral("tcp");
     return QStringLiteral("usb");
+}
+
+/// "usb", "tcp" (adb over Wi-Fi) or "link" (only the FUP Wi-Fi link, no adb). The id of a device is
+/// not its adb serial: the transport is read from the serial adb really uses.
+QString transportOfDevice(const Device *dev) {
+    if (dev == nullptr)
+        return QString();
+    return dev->isRemote() ? QStringLiteral("link") : transportOf(dev->adbSerial());
 }
 
 QString appDataDir() {
@@ -600,12 +610,19 @@ void MainWindow::addDevice(Device* dev){
         refreshLaunchpadIdentity(deviceId);
     });
     // Remember the phone (name hint, transport, last seen) before anything shows its name.
-    profiles->noteSeen(deviceId, dev->model(), transportOf(deviceId));
+    profiles->noteSeen(deviceId, dev->model(), transportOfDevice(dev));
+    if (autoAdbTimer == nullptr) {
+        // Phones kept only by the FUP Wi-Fi link: adb over Wi-Fi is tried now and then (see tryAdbWifi).
+        autoAdbTimer = new QTimer(this);
+        autoAdbTimer->setInterval(15000);
+        connect(autoAdbTimer, &QTimer::timeout, this, &MainWindow::autoAdbWifiTick);
+        autoAdbTimer->start();
+    }
     connect(dev, &Device::identityChanged, this, [this, deviceId, dev]() {
         if (!dev->deviceName().isEmpty())
             profiles->setPhoneName(deviceId, dev->deviceName());
         const QString hint = !dev->marketName().isEmpty() ? dev->marketName() : dev->model();
-        profiles->noteSeen(deviceId, hint, transportOf(deviceId));
+        profiles->noteSeen(deviceId, hint, transportOfDevice(dev));
         refreshDeviceNames();
         refreshCenterDevice(deviceId);
         refreshLaunchpadIdentity(deviceId);
@@ -1174,6 +1191,93 @@ void MainWindow::refreshMaintenanceActions()
                                     : tr("Only available for an emulator connected with adb", "maint.wipe.unavailable"));
 }
 
+DeviceMaintenance *MainWindow::maintenanceService()
+{
+    if (maintenance == nullptr) {
+        maintenance = new DeviceMaintenance(this);
+        connect(maintenance, &DeviceMaintenance::finished, this, [this](const DeviceMaintenance::Result &result) {
+            showTrayInfo(result.message, !result.ok);
+            if (!result.ok && !result.detail.isEmpty()) {
+                QMessageBox box(QMessageBox::Warning, tr("Device maintenance", "maint.title"), result.message, QMessageBox::Ok, this);
+                box.setTextFormat(Qt::PlainText);
+                box.setDetailedText(result.detail);
+                native_dialogs::exec(&box);
+            }
+            emulatorToggleBusy = false;
+            refreshMaintenanceActions();
+            scheduleStateRefresh();
+        });
+    }
+    return maintenance;
+}
+
+// Emulators only: one button that starts the virtual device when it is off and stops it when it is on.
+void MainWindow::emulatorPower(bool alternate)
+{
+    const bool headless = alternate;
+    const QString id = boundDeviceId;
+    if (id.isEmpty() || !DeviceMaintenance::isEmulatorSerial(id) || emulatorToggleBusy)
+        return;
+    Device *device = devicesManager != nullptr ? devicesManager->get(id) : nullptr;
+    if (device != nullptr && device->online()) {
+        runMaintenance(alternate ? DeviceMaintenance::Action::KillEmulator : DeviceMaintenance::Action::StopEmulator);
+        return;
+    }
+    QString avd = profiles != nullptr ? profiles->avdName(id) : QString();
+    if (!DeviceMaintenance::validAvdName(avd)) {
+        // Never seen running: ask the SDK which virtual devices exist.
+        const QStringList avds = DeviceMaintenance::listAvds();
+        if (avds.isEmpty()) {
+            showTrayInfo(tr("No virtual device found. Create one in Android Studio or set ANDROID_SDK_ROOT.", "maint.start.no_avd"), true);
+            return;
+        }
+        bool ok = true;
+        avd = avds.size() == 1 ? avds.first()
+                               : QInputDialog::getItem(this, tr("Start emulator", "maint.start.title"),
+                                                       tr("Virtual device to start:", "maint.start.pick"), avds, 0, false, &ok);
+        if (!ok || avd.isEmpty())
+            return;
+        if (profiles != nullptr)
+            profiles->setAvdName(id, avd);
+    }
+    emulatorToggleBusy = true;
+    showTrayInfo(tr("Starting %1...", "maint.start.running").arg(avd));
+    maintenanceService()->startEmulator(avd, headless);
+}
+
+// Reads the AVD name of a connected emulator once, so it can be started again after it is stopped.
+void MainWindow::rememberAvdName(const QString &id)
+{
+    if (profiles == nullptr || !DeviceMaintenance::isEmulatorSerial(id) || !profiles->avdName(id).isEmpty()
+        || avdQueryId == id)
+        return;
+    Device *dev = devicesManager != nullptr ? devicesManager->get(id) : nullptr;
+    if (dev == nullptr || !dev->online() || !dev->adbPresent() || dev->isRemote())
+        return;
+    avdQueryId = id;
+    auto *p = new QProcess(this);
+    QPointer<MainWindow> self(this);
+    connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [p, self, id](int code, QProcess::ExitStatus) {
+        if (!self.isNull()) {
+            const QString avd = QString::fromUtf8(p->readAllStandardOutput()).remove(QLatin1Char('\r'))
+                                    .split(QLatin1Char('\n'), Qt::SkipEmptyParts).value(0).trimmed();
+            if (code == 0 && DeviceMaintenance::validAvdName(avd) && self->profiles != nullptr) {
+                self->profiles->setAvdName(id, avd);
+                self->scheduleStateRefresh();
+            }
+            self->avdQueryId.clear();
+        }
+        p->deleteLater();
+    });
+    connect(p, &QProcess::errorOccurred, this, [p, self](QProcess::ProcessError) {
+        if (!self.isNull())
+            self->avdQueryId.clear();
+        p->deleteLater();
+    });
+    QTimer::singleShot(8000, p, [p]() { if (p->state() != QProcess::NotRunning) p->kill(); });
+    p->start(config.adbPath(), {QStringLiteral("-s"), dev->adbSerial(), QStringLiteral("emu"), QStringLiteral("avd"), QStringLiteral("name")});
+}
+
 void MainWindow::runMaintenance(DeviceMaintenance::Action action)
 {
     Device *device = devicesManager != nullptr ? devicesManager->get(boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId) : nullptr;
@@ -1186,22 +1290,12 @@ void MainWindow::runMaintenance(DeviceMaintenance::Action action)
     auto start = [this, guard, action, name]() {
         if (guard.isNull())
             return;
-        if (maintenance == nullptr) {
-            maintenance = new DeviceMaintenance(this);
-            connect(maintenance, &DeviceMaintenance::finished, this, [this](const DeviceMaintenance::Result &result) {
-                showTrayInfo(result.message, !result.ok);
-                if (!result.ok && !result.detail.isEmpty()) {
-                    QMessageBox box(QMessageBox::Warning, tr("Device maintenance", "maint.title"), result.message, QMessageBox::Ok, this);
-                    box.setTextFormat(Qt::PlainText);
-                    box.setDetailedText(result.detail);
-                    native_dialogs::exec(&box);
-                }
-                refreshMaintenanceActions();
-            });
-        }
+        maintenanceService();
         showTrayInfo(action == DeviceMaintenance::Action::ClearCache ? tr("Clearing caches on %1...", "maint.cache.running").arg(name)
                      : action == DeviceMaintenance::Action::ClearTmp ? tr("Emptying the temporary folder on %1...", "maint.tmp.running").arg(name)
                      : action == DeviceMaintenance::Action::Reboot ? tr("Restarting %1...", "maint.reboot.running").arg(name)
+                     : action == DeviceMaintenance::Action::StopEmulator ? tr("Stopping %1...", "maint.stop.running").arg(name)
+                     : action == DeviceMaintenance::Action::KillEmulator ? tr("Killing %1...", "maint.kill.running").arg(name)
                                                                       : tr("Wiping %1...", "maint.wipe.running").arg(name));
         maintenance->run(config.adbPath(), guard->adbSerial(), action);
     };
@@ -1211,20 +1305,30 @@ void MainWindow::runMaintenance(DeviceMaintenance::Action action)
     }
     const bool wipe = action == DeviceMaintenance::Action::WipeEmulator;
     const bool restart = action == DeviceMaintenance::Action::Reboot;
+    const bool stop = action == DeviceMaintenance::Action::StopEmulator;
+    const bool kill = action == DeviceMaintenance::Action::KillEmulator;
     QMessageBox box(QMessageBox::Warning,
                     wipe ? tr("Wipe emulator", "maint.wipe.title")
-                         : restart ? tr("Restart device", "maint.reboot") : tr("Clear temporary folder", "maint.tmp"),
+                         : restart ? tr("Restart device", "maint.reboot")
+                         : stop ? tr("Stop emulator", "maint.stop.title")
+                         : kill ? tr("Kill emulator", "maint.kill.title") : tr("Clear temporary folder", "maint.tmp"),
                     wipe ? tr("Wipe %1?", "maint.wipe.text").arg(name)
                          : restart ? tr("Restart %1?", "maint.reboot.text").arg(name)
-                                   : tr("Empty the temporary folder of %1?", "maint.tmp.text").arg(name),
+                         : stop ? tr("Stop %1?", "maint.stop.text").arg(name)
+                         : kill ? tr("Kill %1?", "maint.kill.text").arg(name)
+                                : tr("Empty the temporary folder of %1?", "maint.tmp.text").arg(name),
                     QMessageBox::NoButton, this);
     box.setTextFormat(Qt::PlainText);
     box.setInformativeText(wipe ? tr("The emulator is closed and started again with all its apps, accounts and files erased. This cannot be undone.", "maint.wipe.info")
                            : restart ? tr("The device restarts now. Open apps are closed and FUP windows of this device stop until it is back.", "maint.reboot.info")
-                                     : tr("Files that adb and FUP left in /data/local/tmp are removed. Open FUP windows of this device may need to be opened again.", "maint.tmp.info"));
+                           : stop ? tr("The emulator is asked to shut down (SIGTERM). Open apps are closed and FUP windows of this device stop.", "maint.stop.info")
+                           : kill ? tr("The emulator process is killed at once (SIGKILL). Unsaved state is lost and it may need a full boot next time.", "maint.kill.info")
+                                  : tr("Files that adb and FUP left in /data/local/tmp are removed. Open FUP windows of this device may need to be opened again.", "maint.tmp.info"));
     QPushButton *go = box.addButton(wipe ? tr("Wipe", "maint.wipe.button")
-                                         : restart ? tr("Restart", "maint.reboot.button") : tr("Empty", "maint.tmp.button"),
-                                    wipe ? QMessageBox::DestructiveRole : QMessageBox::AcceptRole);
+                                         : restart ? tr("Restart", "maint.reboot.button")
+                                         : stop ? tr("Stop", "cc.act.emu_stop")
+                                         : kill ? tr("Kill", "maint.kill.button") : tr("Empty", "maint.tmp.button"),
+                                    (wipe || kill) ? QMessageBox::DestructiveRole : QMessageBox::AcceptRole);
     QPushButton *cancel = box.addButton(tr("Cancel", "quit.cancel"), QMessageBox::RejectRole);
     box.setDefaultButton(cancel);
     box.setEscapeButton(cancel);
@@ -1327,8 +1431,7 @@ void MainWindow::launchApp(const QString &deviceId, const QString &pkgId, const 
 
     // Only linked over FUP Wi-Fi: windows and app launching need adb, so offer ways to get it.
     if (device->isRemote()) {
-        AdbWifiDialog dialog(config.adbPath(), device->peerAddress(), deviceDisplayName(deviceId), this);
-        dialog.exec();
+        openAdbWifiLinker(deviceId);
         return;
     }
 
@@ -2511,9 +2614,9 @@ DeviceInfoSnapshot MainWindow::deviceSnapshot(const QString &deviceId) const
     const bool online = dev != nullptr && dev->online();
     s.connected = online;
     // Without adb (paired over Wi-Fi, or kept by the Wi-Fi link) the phone is on the network.
-    const QString transport = online ? (dev->isRemote() ? QStringLiteral("tcp") : transportOf(deviceId))
-                                     : profiles->lastConnection(deviceId);
+    const QString transport = online ? transportOfDevice(dev) : profiles->lastConnection(deviceId);
     s.transport = transport == QLatin1String("tcp") ? DeviceInfoSnapshot::Transport::Tcp
+                  : transport == QLatin1String("link") ? DeviceInfoSnapshot::Transport::Link
                   : transport == QLatin1String("usb") ? DeviceInfoSnapshot::Transport::Usb
                                                        : DeviceInfoSnapshot::Transport::None;
     if (dev != nullptr) {
@@ -2820,10 +2923,65 @@ void MainWindow::removeHomeLauncher(const QString &deviceId)
 void MainWindow::reconnectDevice(const QString &deviceId)
 {
     Device *dev = devicesManager->get(deviceId);
-    if (dev != nullptr)
+    if (dev != nullptr) {
         dev->connectDevice();
-    else
+        if (dev->isRemote())
+            tryAdbWifi(deviceId, true);  // no adb: also try adb over Wi-Fi right now
+    } else {
         loadDevices();  // not listed by adb now: look for it again
+    }
+}
+
+void MainWindow::openAdbWifiLinker(const QString &deviceId)
+{
+    Device *dev = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
+    if (dev == nullptr)
+        return;
+    AdbWifiDialog dialog(config.adbPath(), dev->peerAddress(), deviceDisplayName(deviceId), this);
+    dialog.exec();
+    // A connection made in the dialog shows up on the next adb poll; look sooner than that.
+    loadDevices();
+}
+
+void MainWindow::tryAdbWifi(const QString &deviceId, bool force)
+{
+    Device *dev = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
+    if (dev == nullptr || !dev->isRemote() || !dev->online() || !AdbWifiConnector::validHost(dev->peerAddress()))
+        return;
+    if (!force && !config.deviceSetting(deviceId, QStringLiteral("autoAdbWifi"), true).toBool())
+        return;
+    const QString adbBinary = config.adbPath();
+    if (adbBinary.isEmpty())
+        return;
+    AutoAdb &state = autoAdb[deviceId];
+    if (!state.run.isNull() && state.run->running())
+        return;
+    const QDateTime now = QDateTime::currentDateTime();
+    if (!force && state.next.isValid() && now < state.next)
+        return;
+    // A new connector per attempt: the phone may have another address by now.
+    if (!state.run.isNull())
+        state.run->deleteLater();
+    state.run = new AdbWifiConnector(adbBinary, dev->peerAddress(), this);
+    connect(state.run, &AdbWifiConnector::finished, this, [this, deviceId](bool ok, const QString &) {
+        AutoAdb &st = autoAdb[deviceId];
+        // Retries back off (30 s, 2 min, 10 min, then every 10 min) so the network is not flooded.
+        static const int delays[] = {30, 120, 600};
+        st.failures = ok ? 0 : st.failures + 1;
+        st.next = QDateTime::currentDateTime().addSecs(delays[qMin(st.failures, 2)]);
+        if (ok)
+            loadDevices();  // adb now lists the phone: merge it without waiting for the next poll
+    });
+    state.run->start();
+}
+
+void MainWindow::autoAdbWifiTick()
+{
+    if (devicesManager == nullptr)
+        return;
+    const QList<Device *> live = devicesManager->allDevices();
+    for (Device *dev : live)
+        tryAdbWifi(dev->id(), false);
 }
 
 void MainWindow::forgetDevice(const QString &deviceId)
@@ -2860,10 +3018,12 @@ void MainWindow::forgetDevice(const QString &deviceId)
     nativeNames.remove(deviceId);
     migratedDevices.remove(deviceId);
     helloSeen.remove(deviceId);
+    if (QPointer<AdbWifiConnector> run = autoAdb.take(deviceId).run)
+        run->deleteLater();
     profiles->forget(deviceId);
     // A phone that is connected right now stays in the list as a new device.
     if (dev != nullptr)
-        profiles->noteSeen(deviceId, dev->model(), transportOf(deviceId));
+        profiles->noteSeen(deviceId, dev->model(), transportOfDevice(dev));
     refreshLauncherMarks();
     refreshCenterAll();
     refreshDeviceNames();
@@ -2877,6 +3037,7 @@ void MainWindow::ensureDeviceCenter()
     center->setAttribute(Qt::WA_QuitOnClose, false);
     deviceCenter = center;
     connect(center, &DeviceCenter::reconnectRequested, this, &MainWindow::reconnectDevice);
+    connect(center, &DeviceCenter::adbWifiRequested, this, &MainWindow::openAdbWifiLinker);
     connect(center, &DeviceCenter::pairRequested, this, [this](const QString &id) {
         if (Device *dev = devicesManager->get(id))
             dev->sendPair(true);
@@ -3383,9 +3544,28 @@ void MainWindow::buildActions()
     ui->menuDevice->addAction(actionHome);
     actionHomeLauncher = new QAction(tr("Add Home launcher", "cc.act.add_home"), this);
     actionHomeLauncher->setMenuRole(QAction::NoRole);
+    actionPair = new QAction(tr("Pair", "cc.act.pair"), this);
+    actionPair->setMenuRole(QAction::NoRole);
+    connect(actionPair, &QAction::triggered, this, [this]() {
+        if (devicePairButton != nullptr)
+            devicePairButton->click();
+    });
+    // Emulator power. Option held at the click: kill instead of stop, start without a window instead of with one.
+    actionEmulator = new QAction(tr("Start", "cc.act.emu_start"), this);
+    actionEmulator->setMenuRole(QAction::NoRole);
+    connect(actionEmulator, &QAction::triggered, this, [this]() {
+        const bool alt = QGuiApplication::keyboardModifiers().testFlag(Qt::AltModifier);
+        emulatorPower(alt);
+    });
+    actionEmulatorAlt = new QAction(tr("Start emulator without window", "maint.start.headless.menu"), this);
+    actionEmulatorAlt->setMenuRole(QAction::NoRole);
+    connect(actionEmulatorAlt, &QAction::triggered, this, [this]() { emulatorPower(true); });
     connect(actionHomeLauncher, &QAction::triggered, this,
             [this]() { toggleHomeLauncher(boundDeviceId.isEmpty() ? currentDeviceId : boundDeviceId); });
     ui->menuDevice->addAction(actionHomeLauncher);
+    ui->menuDevice->addAction(actionPair);
+    ui->menuDevice->addAction(actionEmulator);
+    ui->menuDevice->addAction(actionEmulatorAlt);
     // The state can change outside the app (the user deletes the launcher): read it on open.
     connect(ui->menuDevice, &QMenu::aboutToShow, this, [this]() { refreshHomeLauncherUi(QString()); });
     ui->menuDevice->addAction(actionControlCenter);
@@ -3441,10 +3621,20 @@ void MainWindow::buildActions()
     ui->toolBar->addAction(ui->actionCast_virtual_desktop_size_screen);
     ui->toolBar->addAction(ui->actionSound);
     ui->toolBar->addAction(ui->actionNotifications);
+    // Device actions grouped by kind, safest on the left, most dangerous on the right.
+    ui->toolBar->addSeparator();
+    ui->toolBar->addAction(actionHomeLauncher);
+    ui->toolBar->addSeparator();
     ui->toolBar->addAction(actionClearCache);
     ui->toolBar->addAction(actionClearTmp);
+    ui->toolBar->addSeparator();
+    ui->toolBar->addAction(actionPair);
+    ui->toolBar->addSeparator();
+    ui->toolBar->addAction(actionEmulator);
     ui->toolBar->addAction(actionReboot);
+    ui->toolBar->addSeparator();
     ui->toolBar->addAction(actionWipe);
+    ui->toolBar->addSeparator();
     ui->toolBar->addAction(ui->actionDevice_settings);
     for (QAction *action : ui->toolBar->actions()) {
         if (QWidget *button = ui->toolBar->widgetForAction(action))
@@ -3596,15 +3786,21 @@ void MainWindow::buildCenterPages(QWidget *parent)
     addButton->setIconOnly(true);
     addButton->setAccessibleLabel(tr("Add device", "cc.act.add_device"));
     addButton->setToolTip(tr("Add device", "cc.act.add_device"));
-    connect(addButton, &FupButton::clicked, this, &MainWindow::openSetupPhone);
+    connect(addButton, &FupButton::clicked, this, [this, addButton]() {
+        const QColor iconColor = addButton->palette().color(QPalette::WindowText);
+        QMenu menu(addButton);
+        menu.addAction(FupIcon::icon(QStringLiteral("usb-cable"), 16, iconColor),
+                       tr("Add over USB...", "cc.add.usb"), this, &MainWindow::openSetupPhone);
+        menu.addAction(FupIcon::icon(QStringLiteral("wifi"), 16, iconColor),
+                       tr("Add over Wi-Fi...", "cc.add.wifi"), this, &MainWindow::openWifiPairing);
+        menu.addAction(FupIcon::icon(QStringLiteral("link"), 16, iconColor),
+                       tr("Connect adb over Wi-Fi...", "cc.add.adbwifi"), this, [this]() {
+                           AdbWifiDialog dialog(config.adbPath(), QString(), QString(), this);
+                           dialog.exec();
+                       });
+        menu.exec(addButton->mapToGlobal(QPoint(0, addButton->height())));
+    });
     listHeader->addWidget(addButton, 0, Qt::AlignTop);
-    auto *wifiButton = new FupButton(QString(), FupButton::Variant::Tertiary, sidebar);
-    wifiButton->setIconName(QStringLiteral("wifi"));
-    wifiButton->setIconOnly(true);
-    wifiButton->setAccessibleLabel(tr("Pair a phone over Wi-Fi", "wifi.title"));
-    wifiButton->setToolTip(tr("Pair a phone over Wi-Fi", "wifi.title"));
-    connect(wifiButton, &FupButton::clicked, this, &MainWindow::openWifiPairing);
-    listHeader->addWidget(wifiButton, 0, Qt::AlignTop);
     auto *settingsButton = new FupButton(QString(), FupButton::Variant::Tertiary, sidebar);
     settingsButton->setIconName(QStringLiteral("gear"));
     settingsButton->setIconOnly(true);
@@ -3706,20 +3902,7 @@ void MainWindow::buildCenterPages(QWidget *parent)
     viewReconnect = new FupButton(tr("Reconnect", "cc.act.reconnect"), FupButton::Variant::Secondary, viewHeader);
     viewReconnect->setIconName(QStringLiteral("refresh"));
     connect(viewReconnect, &FupButton::clicked, this, [this]() { reconnectDevice(boundDeviceId); });
-    viewPair = new FupButton(tr("Pair", "cc.act.pair"), FupButton::Variant::Secondary, viewHeader);
-    viewPair->setIconName(QStringLiteral("link"));
-    // Same action as the Pair / Unpair button of the General page.
-    connect(viewPair, &FupButton::clicked, this, [this]() {
-        if (devicePairButton != nullptr)
-            devicePairButton->click();
-    });
-    // Desktop launcher of this phone's Home; text, icon and visibility follow its state.
-    viewHomeLauncher = new FupButton(tr("Add launcher", "cc.act.add_launcher"), FupButton::Variant::Secondary, viewHeader);
-    viewHomeLauncher->setIconName(QStringLiteral("launcher-add"));
-    connect(viewHomeLauncher, &FupButton::clicked, this, [this]() { toggleHomeLauncher(boundDeviceId); });
-    viewHeaderLayout->addWidget(viewHomeLauncher, 0, Qt::AlignVCenter);
     viewHeaderLayout->addWidget(viewReconnect, 0, Qt::AlignVCenter);
-    viewHeaderLayout->addWidget(viewPair, 0, Qt::AlignVCenter);
     deviceLayout->addWidget(viewHeader);
     deviceLayout->addWidget(searchEdit);
     deviceLayout->addWidget(pages, 1);
@@ -3848,6 +4031,7 @@ void MainWindow::rebuildDeviceList(QList<DeviceInfoSnapshot> snaps)
         item->setData(Qt::UserRole, s.id);
         item->setSizeHint(QSize(0, DeviceCardWidget::kHeight));
         auto *card = new DeviceCardWidget(centerList);
+        connect(card, &DeviceCardWidget::adbWifiRequested, this, &MainWindow::openAdbWifiLinker);
         centerList->setItemWidget(item, card);
         updateCenterRow(item, s);
     }
@@ -3951,6 +4135,42 @@ void MainWindow::refreshDeviceView()
     refreshDeviceView(id, deviceSnapshot(id));
 }
 
+// Actions of the selected device that live in the toolbar: launcher, pairing, emulator power.
+void MainWindow::refreshDeviceActions(const QString &id, const DeviceInfoSnapshot &s)
+{
+    if (actionPair == nullptr)
+        return;
+    const QColor fg = palette().color(QPalette::WindowText);
+    // Launcher (text and visibility come from refreshHomeLauncherUi; the rest follows the state).
+    actionHomeLauncher->setToolTip(s.hasHomeLauncher
+        ? tr("Remove the desktop launcher that opens the Home of this phone", "cc.tip.remove_launcher")
+        : tr("Create a desktop launcher that opens the Home of this phone", "cc.tip.add_launcher"));
+    actionHomeLauncher->setIcon(FupIcon::icon(s.hasHomeLauncher ? QStringLiteral("minus") : QStringLiteral("launcher-add"), 18, fg));
+    // Pair / Unpair, same as the button of the General page.
+    actionPair->setText(s.paired ? tr("Unpair", "cc.act.unpair") : tr("Pair", "cc.act.pair"));
+    actionPair->setToolTip(s.paired ? tr("Unpair this phone", "cc.tip.unpair")
+                                    : tr("Pair this phone", "cc.tip.pair"));
+    actionPair->setIcon(FupIcon::icon(s.paired ? QStringLiteral("link-broken") : QStringLiteral("link"), 18, fg));
+    actionPair->setEnabled(s.connected);
+    // Emulator power: starts the virtual device when it is off, stops it when it is on.
+    const bool emulator = DeviceMaintenance::isEmulatorSerial(id);
+    const bool on = s.connected;
+    const bool canStart = !DeviceMaintenance::findEmulator().isEmpty();
+    if (emulator)
+        rememberAvdName(id);
+    actionEmulator->setText(on ? tr("Stop", "cc.act.emu_stop") : tr("Start", "cc.act.emu_start"));
+    actionEmulator->setIcon(FupIcon::icon(on ? QStringLiteral("power") : QStringLiteral("play"), 18, fg));
+    actionEmulator->setEnabled(emulator && !emulatorToggleBusy && (on || canStart));
+    actionEmulator->setToolTip(!emulator ? tr("Only for an emulator", "cc.tip.emu_only")
+                               : on ? tr("Turn this emulator off (hold Option to kill it)", "cc.tip.emu_stop")
+                               : canStart ? tr("Turn this emulator on (hold Option to start it without a window)", "cc.tip.emu_start")
+                                          : tr("The Android SDK emulator was not found. Set ANDROID_SDK_ROOT.", "cc.tip.emu_unknown"));
+    actionEmulatorAlt->setText(on ? tr("Kill emulator...", "maint.kill.menu") : tr("Start emulator without window", "maint.start.headless.menu"));
+    actionEmulatorAlt->setEnabled(actionEmulator->isEnabled());
+    actionEmulator->setVisible(emulator);
+    actionEmulatorAlt->setVisible(emulator);
+}
+
 void MainWindow::refreshDeviceView(const QString &id, const DeviceInfoSnapshot &s)
 {
     const QString name = deviceDisplayName(id);
@@ -3977,16 +4197,7 @@ void MainWindow::refreshDeviceView(const QString &id, const DeviceInfoSnapshot &
     }
     viewTransport->show();
     viewReconnect->setVisible(!s.connected);
-    viewPair->setVisible(s.connected);
-    viewPair->setText(s.paired ? tr("Unpair", "cc.act.unpair") : tr("Pair", "cc.act.pair"));
-    viewPair->setIconName(s.paired ? QStringLiteral("x") : QStringLiteral("link"));
-    viewHomeLauncher->setVisible(s.launchersSupported);
-    viewHomeLauncher->setText(s.hasHomeLauncher ? tr("Remove launcher", "cc.act.remove_launcher")
-                                                : tr("Add launcher", "cc.act.add_launcher"));
-    viewHomeLauncher->setToolTip(s.hasHomeLauncher
-        ? tr("Remove the desktop launcher that opens the Home of this phone", "cc.tip.remove_launcher")
-        : tr("Create a desktop launcher that opens the Home of this phone", "cc.tip.add_launcher"));
-    viewHomeLauncher->setIconName(s.hasHomeLauncher ? QStringLiteral("minus") : QStringLiteral("launcher-add"));
+    refreshDeviceActions(id, s);
     if (deviceIdValue != nullptr)
         deviceIdValue->setText(id);
     if (deviceModelValue != nullptr) {
@@ -4242,10 +4453,22 @@ QList<mac_effects::ToolbarItem> MainWindow::macToolbarItems() const
         button(QStringLiteral("notifications"), ui->actionNotifications, QStringLiteral("bell.slash"),
                QStringLiteral("bell"));
     }
+    // Device actions grouped by kind, safest on the left, most dangerous on the right.
+    space(Kind::Space);
+    const bool launcherHas = actionHomeLauncher->text() == tr("Remove Home launcher", "cc.act.remove_home");
+    button(QStringLiteral("home_launcher"), actionHomeLauncher, launcherHas ? QStringLiteral("minus.circle") : QStringLiteral("plus.app"), QString());
+    items.last().enabled = actionHomeLauncher->isEnabled() && actionHomeLauncher->isVisible();
     space(Kind::Space);
     button(QStringLiteral("clear_cache"), actionClearCache, QStringLiteral("paintbrush"), QString());
     button(QStringLiteral("clear_tmp"), actionClearTmp, QStringLiteral("folder.badge.minus"), QString());
+    space(Kind::Space);
+    const bool paired = actionPair->text() == tr("Unpair", "cc.act.unpair");
+    button(QStringLiteral("pair"), actionPair, paired ? QStringLiteral("xmark.circle") : QStringLiteral("link"), QString());
+    space(Kind::Space);
+    const bool emuOn = actionEmulator->text() == tr("Stop", "cc.act.emu_stop");
+    button(QStringLiteral("emulator"), actionEmulator, emuOn ? QStringLiteral("stop.fill") : QStringLiteral("play.fill"), QString());
     button(QStringLiteral("reboot"), actionReboot, QStringLiteral("arrow.counterclockwise"), QString());
+    space(Kind::Space);
     button(QStringLiteral("wipe"), actionWipe, QStringLiteral("trash"), QString());
     items.last().destructive = true;
     space(Kind::Space);
@@ -4273,6 +4496,9 @@ void MainWindow::setupMacChrome()
     macToolbarActions.insert(QStringLiteral("clear_tmp"), actionClearTmp);
     macToolbarActions.insert(QStringLiteral("reboot"), actionReboot);
     macToolbarActions.insert(QStringLiteral("wipe"), actionWipe);
+    macToolbarActions.insert(QStringLiteral("home_launcher"), actionHomeLauncher);
+    macToolbarActions.insert(QStringLiteral("pair"), actionPair);
+    macToolbarActions.insert(QStringLiteral("emulator"), actionEmulator);
     macToolbarActions.insert(QStringLiteral("home"), actionHome);
     macToolbarActions.insert(QStringLiteral("device_settings"), ui->actionDevice_settings);
 

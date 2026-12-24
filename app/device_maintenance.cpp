@@ -8,6 +8,10 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <memory>
+#ifdef Q_OS_UNIX
+#include <csignal>
+#include <sys/types.h>
+#endif
 
 namespace {
 
@@ -81,8 +85,95 @@ void DeviceMaintenance::run(const QString &adbPath, const QString &serial, Actio
         case Action::ClearTmp: self->clearTmp(adbPath, serial); break;
         case Action::WipeEmulator: self->wipeEmulator(adbPath, serial); break;
         case Action::Reboot: self->reboot(adbPath, serial); break;
+        case Action::StopEmulator: self->stopEmulator(adbPath, serial, false); break;
+        case Action::KillEmulator: self->stopEmulator(adbPath, serial, true); break;
+        case Action::StartEmulator: break;   // needs the AVD name: see startEmulator()
         }
     });
+}
+
+bool DeviceMaintenance::validAvdName(const QString &avd)
+{
+    static const QRegularExpression valid(QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9._ -]{1,80}")));
+    return valid.match(avd).hasMatch();
+}
+
+QStringList DeviceMaintenance::listAvds()
+{
+    const QString emulator = findEmulator();
+    if (emulator.isEmpty())
+        return {};
+    QProcess p;
+    p.start(emulator, {QStringLiteral("-list-avds")});
+    if (!p.waitForFinished(8000))
+        return {};
+    QStringList names;
+    for (const QString &line : QString::fromUtf8(p.readAllStandardOutput()).remove(QLatin1Char('\r')).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        if (validAvdName(line.trimmed()))
+            names << line.trimmed();
+    }
+    return names;
+}
+
+void DeviceMaintenance::startEmulator(const QString &avd, bool headless)
+{
+    Result r;
+    r.action = Action::StartEmulator;
+    const QString emulator = findEmulator();
+    if (!validAvdName(avd)) {
+        r.errorCode = QStringLiteral("no_avd");
+        r.message = tr("Could not read the name of the emulator.", "maint.err.no_avd");
+    } else if (emulator.isEmpty()) {
+        r.errorCode = QStringLiteral("no_emulator");
+        r.message = tr("The Android emulator program was not found. Set ANDROID_SDK_ROOT or install the Android SDK emulator.", "maint.err.no_emulator");
+    } else if (!QProcess::startDetached(emulator, headless ? QStringList{QStringLiteral("-avd"), avd, QStringLiteral("-no-window")}
+                                                                 : QStringList{QStringLiteral("-avd"), avd})) {
+        r.errorCode = QStringLiteral("start");
+        r.message = tr("Could not start the emulator.", "maint.err.start_emulator");
+    } else {
+        r.ok = true;
+        r.detail = avd;
+        r.message = (headless ? tr("%1 is starting without a window.", "maint.start.headless.done") : tr("%1 is starting.", "maint.start.done")).arg(avd);
+    }
+    emit finished(r);
+}
+
+void DeviceMaintenance::stopEmulator(const QString &adb, const QString &serial, bool force)
+{
+    Result r;
+    r.action = force ? Action::KillEmulator : Action::StopEmulator;
+    if (!isEmulatorSerial(serial)) {
+        r.errorCode = QStringLiteral("not_emulator");
+        r.message = tr("Only an emulator can be stopped from here.", "maint.err.not_emulator_stop");
+        emit finished(r);
+        return;
+    }
+    Output out;
+#ifdef Q_OS_UNIX
+    // SIGTERM (SIGKILL when forced) to the emulator process: the one listening on the console port (emulator-5554 -> 5554).
+    const QString port = serial.mid(QStringLiteral("emulator-").size());
+    QProcess lsof;
+    lsof.start(QStringLiteral("lsof"), {QStringLiteral("-nP"), QStringLiteral("-a"), QStringLiteral("-iTCP:") + port,
+                                        QStringLiteral("-sTCP:LISTEN"), QStringLiteral("-t")});
+    if (lsof.waitForFinished(5000)) {
+        const QStringList pids = QString::fromUtf8(lsof.readAllStandardOutput()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        for (const QString &text : pids) {
+            bool numeric = false;
+            const qint64 pid = text.trimmed().toLongLong(&numeric);
+            if (numeric && pid > 1 && ::kill(static_cast<pid_t>(pid), force ? SIGKILL : SIGTERM) == 0)
+                out.ok = true;
+        }
+        out.text = pids.join(QLatin1Char(' '));
+    }
+#else
+    out = adbCall(adb, {QStringLiteral("-s"), serial, QStringLiteral("emu"), QStringLiteral("kill")}, 15000);
+#endif
+    r.detail = out.text;
+    r.ok = out.ok;
+    r.message = out.ok ? (force ? tr("The emulator was killed.", "maint.kill.done") : tr("The emulator is stopping.", "maint.stop.done")) : tr("Could not stop the emulator.", "maint.err.stop");
+    if (!out.ok)
+        r.errorCode = QStringLiteral("stop");
+    emit finished(r);
 }
 
 void DeviceMaintenance::clearCache(const QString &adb, const QString &serial)
@@ -186,8 +277,7 @@ void DeviceMaintenance::wipeEmulator(const QString &adb, const QString &serial)
     // The name of the virtual device ("Pixel_8_API_35"): first line of `adb emu avd name`.
     const Output name = adbCall(adb, {QStringLiteral("-s"), serial, QStringLiteral("emu"), QStringLiteral("avd"), QStringLiteral("name")});
     const QString avd = name.text.split(QLatin1Char('\n'), Qt::SkipEmptyParts).value(0).trimmed();
-    static const QRegularExpression valid(QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9._ -]{1,80}")));
-    if (!name.ok || !valid.match(avd).hasMatch()) {
+    if (!name.ok || !validAvdName(avd)) {
         r.errorCode = QStringLiteral("no_avd");
         r.detail = name.text;
         r.message = tr("Could not read the name of the emulator.", "maint.err.no_avd");

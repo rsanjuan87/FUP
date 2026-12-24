@@ -908,9 +908,27 @@ Use it only if you need a sharper picture in big windows.</source>
     </message>
     <message>
         <location filename="device_card_widget.cpp" line="307"/>
-        <source>Wi-Fi (TCP)</source>
-        <comment>cc.conn.tcp</comment>
-        <translation>Wi-Fi (TCP)</translation>
+        <source>adb Wi-Fi</source>
+        <comment>cc.conn.adbwifi</comment>
+        <translation>adb por Wi-Fi</translation>
+    </message>
+    <message>
+        <location filename="device_card_widget.cpp" line="308"/>
+        <source>Wi-Fi (no adb)</source>
+        <comment>cc.conn.link</comment>
+        <translation>Wi-Fi (sin adb)</translation>
+    </message>
+    <message>
+        <location filename="device_card_widget.cpp" line="600"/>
+        <source>adb Wi-Fi</source>
+        <comment>cc.conn.adbwifi.short</comment>
+        <translation>adb Wi-Fi</translation>
+    </message>
+    <message>
+        <location filename="device_center.cpp" line="636"/>
+        <source>Link adb over Wi-Fi...</source>
+        <comment>cc.act.adbwifi_link</comment>
+        <translation>Vincular adb por Wi-Fi...</translation>
     </message>
     <message>
         <location filename="device_card_widget.cpp" line="291"/>
@@ -4208,7 +4226,7 @@ Solo toma un minuto.</translation>
         <location filename="adb_wifi_dialog.cpp" line="1"/>
         <source>Or pair with a code: on the phone open Developer options &gt; Wireless debugging &gt; Pair device with pairing code, then type the address and code it shows.</source>
         <comment>adbwifi.pair.help</comment>
-        <translation>O empareja con un código: en el teléfono abre Opciones de desarrollador &gt; Depuración inalámbrica &gt; Vincular dispositivo con código de vinculación, y escribe aquí la dirección y el código que muestra.</translation>
+        <translation>O empareja con un código</translation>
     </message>
     <message>
         <location filename="adb_wifi_dialog.cpp" line="1"/>
@@ -4269,6 +4287,31 @@ Solo toma un minuto.</translation>
         <source>Pairing failed. Check the address and code shown on the phone.</source>
         <comment>adbwifi.pair.failed</comment>
         <translation>No se pudo vincular. Revisa la dirección y el código que muestra el teléfono.</translation>
+    </message>
+    <message>
+        <source>Scan with Wireless debugging &gt; Pair with QR code</source>
+        <comment>adbwifi.qr.help</comment>
+        <translation>Escanea en Depuración inalámbrica &gt; Vincular con código QR</translation>
+    </message>
+    <message>
+        <source>Pairing QR code</source>
+        <comment>adbwifi.qr.name</comment>
+        <translation>Código QR de vinculación</translation>
+    </message>
+    <message>
+        <source>QR code scanned. Pairing...</source>
+        <comment>adbwifi.qr.pairing</comment>
+        <translation>Código escaneado. Vinculando...</translation>
+    </message>
+    <message>
+        <source>Pairing failed. Scan the new QR code again.</source>
+        <comment>adbwifi.qr.failed</comment>
+        <translation>Falló la vinculación. Escanea el nuevo código QR.</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <comment>adbwifi.close</comment>
+        <translation>Cerrar</translation>
     </message>
 </context>
 <context>

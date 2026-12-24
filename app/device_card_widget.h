@@ -22,7 +22,8 @@ class SpringAnimation;
 /// integration builds these from Device / DevicesManager and pushes them in.
 struct DeviceInfoSnapshot
 {
-    enum class Transport { None, Usb, Tcp };
+    /// Usb: cable. Tcp: adb over Wi-Fi. Link: only the FUP Wi-Fi link, there is no adb.
+    enum class Transport { None, Usb, Tcp, Link };
 
     QString id;                       ///< adb serial
     QString modelHint;                ///< model reported by adb, used when the user never renamed it
@@ -82,6 +83,16 @@ public:
     void setHovered(bool hovered, const QPointF &pos = QPointF());
     void setPressed(bool pressed);
 
+    /// Small "link adb" button of a phone that is only linked over FUP Wi-Fi (no adb). Rectangle in
+    /// card coordinates (empty when the card does not show it); the list watcher hit-tests it.
+    QRectF adbWifiRect() const;
+    /// Emits adbWifiRequested for this card's device (after the event that triggered it returned).
+    void requestAdbWifi();
+
+signals:
+    void adbWifiRequested(const QString &id);
+
+public:
     /// Base color of a brand id of brand_catalog (aproximate, see the design doc); invalid for
     /// unknown brands.
     static QColor brandColor(const QString &brandId);
