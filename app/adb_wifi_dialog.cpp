@@ -59,6 +59,17 @@ QPixmap qrPixmap(const QString &text, int modulePx)
     return QPixmap::fromImage(image);
 }
 
+QStringList onlineSerials(const QString &devicesOutput)
+{
+    QStringList serials;
+    for (const QString &line : devicesOutput.split(QLatin1Char('\n'))) {
+        const QStringList parts = line.simplified().split(QLatin1Char(' '));
+        if (parts.size() >= 2 && parts.at(1) == QLatin1String("device"))
+            serials << parts.at(0);
+    }
+    return serials;
+}
+
 } // namespace
 
 AdbWifiDialog::AdbWifiDialog(const QString &adbPath, const QString &phoneAddress,
@@ -158,21 +169,7 @@ void AdbWifiDialog::pollQrService()
         qrTimer->stop();
         setBusy(true);
         setStatus(tr("QR code scanned. Pairing...", "adbwifi.qr.pairing"));
-        runAdb({QStringLiteral("pair"), endpoint, password}, [this, endpoint](int, const QString &paired) {
-            if (!paired.contains(QStringLiteral("Successfully paired"))) {
-                setBusy(false);
-                setStatus(tr("Pairing failed. Scan the new QR code again.", "adbwifi.qr.failed"), true);
-                startQrPairing();
-                return;
-            }
-            runAdb({QStringLiteral("mdns"), QStringLiteral("services")}, [this, endpoint](int, const QString &services) {
-                const QString host = endpoint.section(QLatin1Char(':'), 0, 0);
-                connectServices = servicesFor(services, QStringLiteral("_adb-tls-connect._tcp"), host);
-                if (phone.isEmpty())
-                    phone = host;
-                connectAutomatically();
-            });
-        });
+        pairThenConnect(endpoint, password, true);
     });
 }
 
@@ -270,17 +267,68 @@ void AdbWifiDialog::pairWithCode()
     }
     setBusy(true);
     setStatus(tr("Pairing...", "adbwifi.pairing"));
-    runAdb({QStringLiteral("pair"), address, code}, [this, address](int, const QString &output) {
-        if (!output.contains(QStringLiteral("Successfully paired"))) {
+    pairThenConnect(address, code, false);
+}
+
+void AdbWifiDialog::pairThenConnect(const QString &endpoint, const QString &secret, bool fromQr)
+{
+    // Serials already online, to tell the phone that appears after pairing from the others.
+    runAdb({QStringLiteral("devices")}, [this, endpoint, secret, fromQr](int, const QString &devices) {
+        const QStringList before = onlineSerials(devices);
+        runAdb({QStringLiteral("pair"), endpoint, secret},
+               [this, endpoint, before, fromQr](int, const QString &paired) {
+            if (!paired.contains(QStringLiteral("Successfully paired"))) {
+                setBusy(false);
+                if (fromQr) {
+                    setStatus(tr("Pairing failed. Scan the new QR code again.", "adbwifi.qr.failed"), true);
+                    startQrPairing();
+                } else {
+                    setStatus(tr("Pairing failed. Check the address and code shown on the phone.",
+                                 "adbwifi.pair.failed"), true);
+                }
+                return;
+            }
+            const QString host = endpoint.section(QLatin1Char(':'), 0, 0);
+            if (phone.isEmpty())
+                phone = host;
+            setStatus(tr("Paired. Connecting...", "adbwifi.paired"));
+            awaitConnection(host, before, 12);
+        });
+    });
+}
+
+void AdbWifiDialog::awaitConnection(const QString &host, const QStringList &before, int attemptsLeft)
+{
+    // After pairing adb connects to the phone by itself once mDNS shows it; help it with `adb connect`
+    // and finish as soon as a new device is online. A late answer is not an error.
+    runAdb({QStringLiteral("devices")}, [this, host, before, attemptsLeft](int, const QString &devices) {
+        for (const QString &serial : onlineSerials(devices)) {
+            if (!before.contains(serial) || serial.startsWith(host + QLatin1Char(':'))) {
+                setBusy(false);
+                setStatus(tr("Connected. The phone will appear in FUP in a few seconds.", "adbwifi.connected.any"));
+                QTimer::singleShot(2000, this, &QDialog::accept);
+                return;
+            }
+        }
+        if (attemptsLeft <= 0) {
             setBusy(false);
-            setStatus(tr("Pairing failed. Check the address and code shown on the phone.", "adbwifi.pair.failed"), true);
+            setStatus(tr("Paired, but the phone did not connect. Try Connect adb over Wi-Fi.", "adbwifi.paired.noconnect"),
+                      true);
             return;
         }
-        // Paired: Wireless debugging now advertises its connect port.
-        runAdb({QStringLiteral("mdns"), QStringLiteral("services")}, [this, address](int, const QString &services) {
-            const QString host = phone.isEmpty() ? address.section(QLatin1Char(':'), 0, 0) : phone;
-            connectServices = servicesFor(services, QStringLiteral("_adb-tls-connect._tcp"), host);
-            connectAutomatically();
+        runAdb({QStringLiteral("mdns"), QStringLiteral("services")},
+               [this, host, before, attemptsLeft](int, const QString &services) {
+            const QStringList targets = servicesFor(services, QStringLiteral("_adb-tls-connect._tcp"), host);
+            auto next = [this, host, before, attemptsLeft]() {
+                QTimer::singleShot(1000, this, [this, host, before, attemptsLeft]() {
+                    awaitConnection(host, before, attemptsLeft - 1);
+                });
+            };
+            if (targets.isEmpty()) {
+                next();
+                return;
+            }
+            runAdb({QStringLiteral("connect"), targets.first()}, [next](int, const QString &) { next(); });
         });
     });
 }

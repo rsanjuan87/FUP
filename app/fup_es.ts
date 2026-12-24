@@ -4295,6 +4295,21 @@ Solo toma un minuto.</translation>
         <translation>No se pudo vincular. Revisa la dirección y el código que muestra el teléfono.</translation>
     </message>
     <message>
+        <source>Paired. Connecting...</source>
+        <comment>adbwifi.paired</comment>
+        <translation>Vinculado. Conectando...</translation>
+    </message>
+    <message>
+        <source>Connected. The phone will appear in FUP in a few seconds.</source>
+        <comment>adbwifi.connected.any</comment>
+        <translation>Conectado. El teléfono aparecerá en FUP en unos segundos.</translation>
+    </message>
+    <message>
+        <source>Paired, but the phone did not connect. Try Connect adb over Wi-Fi.</source>
+        <comment>adbwifi.paired.noconnect</comment>
+        <translation>Vinculado, pero el teléfono no se conectó. Prueba Conectar adb por Wi-Fi.</translation>
+    </message>
+    <message>
         <source>Scan with Wireless debugging &gt; Pair with QR code</source>
         <comment>adbwifi.qr.help</comment>
         <translation>Escanea en Depuración inalámbrica &gt; Vincular con código QR</translation>
