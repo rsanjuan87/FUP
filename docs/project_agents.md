@@ -3,7 +3,7 @@
 Agents are global and generic. Every agent called for this repository reads
 its own section here before starting.
 
-## valeria
+## valentina
 
 ### Android Kotlin Agent
 
@@ -189,7 +189,7 @@ if (device->nulled()) {
 - A popup must not take focus when a notification arrives (it must not steal keystrokes); the code activates it only when the user opens the reply field or chooses "Show notifications"
 - Commands and the token never go through free text in broadcast extras
 
-## lucia
+## laura
 
 ### Protocol & API Agent
 

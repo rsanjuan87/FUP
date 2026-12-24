@@ -165,6 +165,24 @@ QString DeviceProfiles::lastConnection(const QString &id) const {
     return readValue(_settingsPath, id, "lastConnection").toString();
 }
 
+QString DeviceProfiles::avdName(const QString &id) const {
+    return readValue(_settingsPath, id, "avdName").toString();
+}
+
+void DeviceProfiles::setAvdName(const QString &id, const QString &avd) {
+    if (!validId(id) || avd.isEmpty() || avd == avdName(id))
+        return;
+    prepareFile(_settingsPath);
+    {
+        QSettings set(_settingsPath, QSettings::IniFormat);
+        set.beginGroup(kGroup);
+        set.setValue(encodeId(id) + "/avdName", avd);
+        set.endGroup();
+        set.sync();
+    }
+    restrictFile(_settingsPath);
+}
+
 QStringList DeviceProfiles::knownDeviceIds() const {
     if (!QFileInfo::exists(_settingsPath))
         return {};
@@ -281,7 +299,7 @@ void DeviceProfiles::noteSeen(const QString &id, const QString &modelHintValue, 
             set.setValue(base + "modelHint", hint);
             wrote = true;
         }
-        if ((lastConnectionValue == "usb" || lastConnectionValue == "tcp")
+        if ((lastConnectionValue == "usb" || lastConnectionValue == "tcp" || lastConnectionValue == "link")
             && set.value(base + "lastConnection").toString() != lastConnectionValue) {
             set.setValue(base + "lastConnection", lastConnectionValue);
             wrote = true;

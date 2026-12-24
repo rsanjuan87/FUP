@@ -27,6 +27,7 @@
         <file alias="icons/laptop.svg">../imgs/ui/laptop.svg</file>
         <file alias="icons/launcher-add.svg">../imgs/ui/launcher-add.svg</file>
         <file alias="icons/link.svg">../imgs/ui/link.svg</file>
+        <file alias="icons/link-broken.svg">../imgs/ui/link-broken.svg</file>
         <file alias="icons/list.svg">../imgs/ui/list.svg</file>
         <file alias="icons/menu-compact.svg">../imgs/ui/menu-compact.svg</file>
         <file alias="icons/minus.svg">../imgs/ui/minus.svg</file>
@@ -35,6 +36,7 @@
         <file alias="icons/phone.svg">../imgs/ui/phone.svg</file>
         <file alias="icons/pin.svg">../imgs/ui/pin.svg</file>
         <file alias="icons/pin-off.svg">../imgs/ui/pin-off.svg</file>
+        <file alias="icons/play.svg">../imgs/ui/play.svg</file>
         <file alias="icons/plus.svg">../imgs/ui/plus.svg</file>
         <file alias="icons/power.svg">../imgs/ui/power.svg</file>
         <file alias="icons/refresh.svg">../imgs/ui/refresh.svg</file>

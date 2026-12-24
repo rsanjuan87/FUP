@@ -7,10 +7,12 @@
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QTimer;
 
 /// Shown when an app is launched from a phone that is only linked over FUP Wi-Fi: mirroring and
 /// launching apps need adb. Offers `adb connect` to the phone's port 5555 (and to the port the
-/// phone advertises with Wireless debugging) and pairing with the code shown by Wireless debugging.
+/// phone advertises with Wireless debugging), pairing with the code shown by Wireless debugging and
+/// pairing by scanning a QR code (`WIFI:T:ADB;S:<name>;P:<password>;;`) with the phone.
 class AdbWifiDialog : public QDialog
 {
     Q_OBJECT
@@ -28,6 +30,8 @@ private:
     void tryTargets(QStringList targets);
     void pairWithCode();
     void discoverServices();
+    void startQrPairing();
+    void pollQrService();
     void setStatus(const QString &text, bool error = false);
     void setBusy(bool busy);
 
@@ -39,6 +43,11 @@ private:
     QPushButton *connectButton = nullptr;
     QPushButton *pairButton = nullptr;
     QStringList connectServices;
+    QLabel *qrLabel = nullptr;
+    QTimer *qrTimer = nullptr;
+    QString qrName;
+    QString qrPassword;
+    bool qrPairing = false;
 };
 
 #endif // ADB_WIFI_DIALOG_H

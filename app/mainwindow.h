@@ -24,6 +24,10 @@
 #include "WrapLayout.h"
 #include "apk_installer.h"
 #include "device_maintenance.h"
+#include "adb_wifi_connector.h"
+#include <QDateTime>
+#include <QHash>
+#include <QPointer>
 #include "install_progress_dialog.h"
 #include "phone_app_actions.h"
 #include "config.h"
@@ -339,6 +343,11 @@ private:
     void refreshHomeLauncherUi(const QString &deviceId);
     void forgetDevice(const QString &deviceId);
     void reconnectDevice(const QString &deviceId);
+    /// Opens the adb Wi-Fi linker (connect, QR or code) for a phone that has no adb.
+    void openAdbWifiLinker(const QString &deviceId);
+    /// Tries `adb connect` to a phone linked only over FUP Wi-Fi; `force` skips the retry backoff.
+    void tryAdbWifi(const QString &deviceId, bool force);
+    void autoAdbWifiTick();
     void ensureDeviceCenter();
     LaunchpadWindow *ensureLaunchpad(const QString &deviceId);
     void fillLaunchpad(const QString &deviceId);
@@ -397,9 +406,10 @@ private:
     FupBadge *viewState = nullptr;
     FupBadge *viewTransport = nullptr;
     FupButton *viewReconnect = nullptr;
-    FupButton *viewPair = nullptr;
-    FupButton *viewHomeLauncher = nullptr;
     QAction *actionHomeLauncher = nullptr;
+    QAction *actionPair = nullptr;
+    QAction *actionEmulator = nullptr;      // Start / Stop of an emulator
+    QAction *actionEmulatorAlt = nullptr;   // menu only: start without window / kill
     FupLabel *listSummary = nullptr;
     DeviceSettingsPanel *devicePanel = nullptr;
     QLineEdit *deviceNameEdit = nullptr;
@@ -453,8 +463,21 @@ private:
     QAction *actionClearTmp = nullptr;
     QAction *actionWipe = nullptr;
     QAction *actionReboot = nullptr;
+    struct AutoAdb {
+        QPointer<AdbWifiConnector> run;
+        QDateTime next;      ///< earliest next automatic attempt
+        int failures = 0;
+    };
+    QHash<QString, AutoAdb> autoAdb;
+    QTimer *autoAdbTimer = nullptr;
     DeviceMaintenance *maintenance = nullptr;
     void runMaintenance(DeviceMaintenance::Action action);
+    DeviceMaintenance *maintenanceService();
+    void emulatorPower(bool alternate);
+    void refreshDeviceActions(const QString &id, const DeviceInfoSnapshot &s);
+    void rememberAvdName(const QString &id);
+    bool emulatorToggleBusy = false;
+    QString avdQueryId;
     void refreshMaintenanceActions();
     /// Device actions stay disabled until the phone answered a check after it was selected (or came back).
     bool deviceVerified(Device *dev);

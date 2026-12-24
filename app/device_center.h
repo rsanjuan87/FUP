@@ -51,6 +51,8 @@ public:
 signals:
     void reconnectRequested(const QString &id);
     void pairRequested(const QString &id);
+    /// "Link adb over Wi-Fi": opens the adb Wi-Fi linker for a phone that has no adb.
+    void adbWifiRequested(const QString &id);
     void unpairRequested(const QString &id);
     void openHomeRequested(const QString &id);
     void addHomeLauncherRequested(const QString &id);
@@ -115,6 +117,7 @@ private:
     FupLabel *connValue, *pairValue, *appValue, *seenValue, *idValue;
     FupButton *copyIdButton;
     QTimer *copyTimer;
+    FupButton *adbWifiButton = nullptr;
     FupButton *reconnectButton, *pairButton, *openHomeButton, *homeLauncherButton, *configureHomeButton,
         *addAllButton, *removeAllButton, *forgetButton;
     QWidget *homeGroup;

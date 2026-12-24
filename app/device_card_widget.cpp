@@ -20,6 +20,7 @@
 #include <QPointer>
 #include <QRadialGradient>
 #include <QStyledItemDelegate>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QtMath>
 
@@ -95,6 +96,13 @@ public:
         case QEvent::MouseButtonRelease:
             if (hovered)
                 hovered->setPressed(false);
+            if (watched == view->viewport()) {
+                auto *mouse = static_cast<QMouseEvent *>(event);
+                QListWidgetItem *item = mouse->button() == Qt::LeftButton ? view->itemAt(mouse->pos()) : nullptr;
+                auto *card = item ? qobject_cast<DeviceCardWidget *>(view->itemWidget(item)) : nullptr;
+                if (card && card->adbWifiRect().contains(card->mapFrom(view->viewport(), mouse->pos())))
+                    card->requestAdbWifi();
+            }
             break;
         case QEvent::Leave:
             if (watched == view->viewport())
@@ -304,7 +312,8 @@ QString DeviceCardWidget::connectionText(const DeviceInfoSnapshot &snapshot)
         return tr("Offline", "cc.conn.offline");
     switch (snapshot.transport) {
     case DeviceInfoSnapshot::Transport::Usb: return tr("USB", "cc.conn.usb");
-    case DeviceInfoSnapshot::Transport::Tcp: return tr("Wi-Fi (TCP)", "cc.conn.tcp");
+    case DeviceInfoSnapshot::Transport::Tcp: return tr("adb Wi-Fi", "cc.conn.adbwifi");
+    case DeviceInfoSnapshot::Transport::Link: return tr("Wi-Fi (no adb)", "cc.conn.link");
     case DeviceInfoSnapshot::Transport::None: break;
     }
     return tr("Offline", "cc.conn.offline");
@@ -437,6 +446,22 @@ void DeviceCardWidget::setPressed(bool value)
     } else if (press->value() != 1.0 || press->target() != 1.0) {
         press->animateTo(1.0);
     }
+}
+
+QRectF DeviceCardWidget::adbWifiRect() const
+{
+    if (!snap.connected || snap.transport != DeviceInfoSnapshot::Transport::Link)
+        return QRectF();
+    const QRectF slot = bodyRectFor(rect());
+    const qreal width = chip(nullptr, 0, 0, QStringLiteral("link"), Qt::white, QPixmap(), QString(), 100, true);
+    const qreal chipY = slot.bottom() - kPad + 2 - 24;
+    return QRectF(slot.right() - kPad - width, chipY, width, 24);
+}
+
+void DeviceCardWidget::requestAdbWifi()
+{
+    const QString id = snap.id;
+    QTimer::singleShot(0, this, [this, id]() { emit adbWifiRequested(id); });
 }
 
 void DeviceCardWidget::changeEvent(QEvent *event)
@@ -587,8 +612,11 @@ void DeviceCardWidget::paintEvent(QPaintEvent *)
     qreal rightWidth = 0;
     if (snap.connected && snap.transport != DeviceInfoSnapshot::Transport::None) {
         const bool usb = snap.transport == DeviceInfoSnapshot::Transport::Usb;
+        const QString chipText = usb ? tr("USB", "cc.conn.usb")
+                                 : snap.transport == DeviceInfoSnapshot::Transport::Tcp ? tr("adb Wi-Fi", "cc.conn.adbwifi.short")
+                                                                                        : tr("Wi-Fi", "cc.conn.wifi.short");
         rightWidth = chip(&p, innerRight, top, usb ? QStringLiteral("usb-cable") : QStringLiteral("wifi"), Qt::white,
-                          QPixmap(), usb ? tr("USB", "cc.conn.usb") : tr("Wi-Fi", "cc.conn.wifi.short"), innerWidth * 0.5, true);
+                          QPixmap(), chipText, innerWidth * 0.5, true);
     }
     const QString brandText = brandName;
     chip(&p, innerLeft, top, logo.isNull() ? QStringLiteral("phone") : QString(), Qt::white, logo, brandText,
@@ -624,7 +652,12 @@ void DeviceCardWidget::paintEvent(QPaintEvent *)
     case FupBadge::Tone::Accent: glyph = FupTheme::color(T::Accent).lighter(135); break;
     case FupBadge::Tone::Neutral: break;
     }
-    const qreal stateWidth = chip(&p, innerLeft, chipY, style.icon, glyph, QPixmap(), style.text, innerWidth, false);
+    const QRectF linkRect = adbWifiRect();
+    const qreal stateWidth = chip(&p, innerLeft, chipY, style.icon, glyph, QPixmap(), style.text,
+                                  linkRect.isEmpty() ? innerWidth : innerWidth - linkRect.width() - 8, false);
+    if (!linkRect.isEmpty())
+        chip(&p, linkRect.right(), linkRect.top(), QStringLiteral("link"), Qt::white, QPixmap(), QString(), linkRect.width(),
+             true, 1.0, 0.72);
     // Offline: the last connection, in white 70 %, next to the chip.
     if (offline) {
         const QString last = compactLastSeenText(snap, seen);

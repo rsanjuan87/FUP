@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 /// Housekeeping of a whole phone (or emulator) over adb: clear the cache of every app, empty the
 /// temporary folder, and wipe an emulator. Plain C++/Qt without UI; the caller asks before the
@@ -15,7 +16,7 @@ class DeviceMaintenance : public QObject
 {
     Q_OBJECT
 public:
-    enum class Action { ClearCache, ClearTmp, WipeEmulator, Reboot };
+    enum class Action { ClearCache, ClearTmp, WipeEmulator, Reboot, StartEmulator, StopEmulator, KillEmulator };
 
     struct Result {
         bool ok = false;
@@ -33,7 +34,14 @@ public:
     /// Path of the emulator program (ANDROID_SDK_ROOT / ANDROID_HOME, the usual SDK folders, PATH).
     static QString findEmulator();
 
+    /// True for a name `emulator -avd` accepts (letters, digits, dot, underscore, dash, space).
+    static bool validAvdName(const QString &avd);
+
     void run(const QString &adbPath, const QString &serial, Action action);
+    /// Starts the virtual device `avd` (an emulator that is off); `headless` adds -no-window. Emits finished() with StartEmulator.
+    void startEmulator(const QString &avd, bool headless = false);
+    /// Names of the virtual devices the SDK knows (`emulator -list-avds`); empty when there is no emulator program.
+    static QStringList listAvds();
 
 signals:
     void finished(const DeviceMaintenance::Result &result);
@@ -43,6 +51,7 @@ private:
     void clearTmp(const QString &adb, const QString &serial);
     void wipeEmulator(const QString &adb, const QString &serial);
     void reboot(const QString &adb, const QString &serial);
+    void stopEmulator(const QString &adb, const QString &serial, bool force);
 };
 
 Q_DECLARE_METATYPE(DeviceMaintenance::Result)

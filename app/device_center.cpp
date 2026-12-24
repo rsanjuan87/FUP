@@ -635,7 +635,10 @@ DeviceCenter::DeviceCenter(DeviceProfiles *profilesArg, Config *configArg, QWidg
                                    FupButton::Variant::Secondary, detailContent);
     pairButton = actionButton(tr("Pair", "cc.act.pair"), QStringLiteral("link"), FupButton::Variant::Secondary,
                               detailContent);
-    d->addWidget(actionGroup(tr("Connection", "cc.group.connection"), {reconnectButton, pairButton}, detailContent));
+    adbWifiButton = actionButton(tr("Link adb over Wi-Fi...", "cc.act.adbwifi_link"), QStringLiteral("link"),
+                                 FupButton::Variant::Secondary, detailContent);
+    d->addWidget(actionGroup(tr("Connection", "cc.group.connection"), {reconnectButton, pairButton, adbWifiButton},
+                             detailContent));
 
     openHomeButton = actionButton(tr("Open Home", "cc.act.open_home"), QStringLiteral("home"),
                                   FupButton::Variant::Secondary, detailContent);
@@ -706,7 +709,8 @@ DeviceCenter::DeviceCenter(DeviceProfiles *profilesArg, Config *configArg, QWidg
     setTabOrder(iconTile, changeIconButton);
     setTabOrder(changeIconButton, reconnectButton);
     setTabOrder(reconnectButton, pairButton);
-    setTabOrder(pairButton, openHomeButton);
+    setTabOrder(pairButton, adbWifiButton);
+    setTabOrder(adbWifiButton, openHomeButton);
     setTabOrder(openHomeButton, homeLauncherButton);
     setTabOrder(homeLauncherButton, configureHomeButton);
     setTabOrder(configureHomeButton, addAllButton);
@@ -741,6 +745,7 @@ DeviceCenter::DeviceCenter(DeviceProfiles *profilesArg, Config *configArg, QWidg
         else
             emit pairRequested(currentId);
     });
+    connect(adbWifiButton, &FupButton::clicked, this, [this] { emit adbWifiRequested(currentId); });
     connect(openHomeButton, &FupButton::clicked, this, [this] { emit openHomeRequested(currentId); });
     connect(configureHomeButton, &FupButton::clicked, this, [this] { emit configureHomeRequested(currentId); });
     connect(homeLauncherButton, &FupButton::clicked, this, [this] {
@@ -879,6 +884,7 @@ void DeviceCenter::rebuild()
         item->setData(Qt::UserRole, s.id);
         item->setSizeHint(QSize(0, DeviceCardWidget::kHeight));
         auto *card = new DeviceCardWidget(list);
+        connect(card, &DeviceCardWidget::adbWifiRequested, this, &DeviceCenter::adbWifiRequested);
         list->setItemWidget(item, card);
         refreshRow(item);
     }
@@ -997,8 +1003,8 @@ void DeviceCenter::refreshDetail()
     transportBadge->setVisible(s.connected);
     if (s.connected) {
         transportBadge->setText(DeviceCardWidget::connectionText(s));
-        transportBadge->setIconName(s.transport == DeviceInfoSnapshot::Transport::Tcp ? QStringLiteral("wifi")
-                                                                                      : QStringLiteral("usb-cable"));
+        transportBadge->setIconName(s.transport == DeviceInfoSnapshot::Transport::Usb ? QStringLiteral("usb-cable")
+                                                                                      : QStringLiteral("wifi"));
     }
 
     setValue(connValue, DeviceCardWidget::connectionText(s));
@@ -1015,10 +1021,12 @@ void DeviceCenter::refreshDetail()
 
     const QString offlineTip = tr("Connect the device to use this", "cc.tip.offline");
     pairButton->setText(s.paired ? tr("Unpair", "cc.act.unpair") : tr("Pair", "cc.act.pair"));
-    pairButton->setIconName(s.paired ? QStringLiteral("x-circle") : QStringLiteral("link"));
+    pairButton->setIconName(s.paired ? QStringLiteral("link-broken") : QStringLiteral("link"));
     pairButton->setEnabled(!busy && s.connected);
     pairButton->setToolTip(s.connected ? QString() : offlineTip);
     reconnectButton->setEnabled(!busy);
+    adbWifiButton->setVisible(s.connected && s.transport == DeviceInfoSnapshot::Transport::Link);
+    adbWifiButton->setEnabled(!busy);
     openHomeButton->setEnabled(!busy);
     configureHomeButton->setEnabled(!busy);
     homeLauncherButton->setText(s.hasHomeLauncher ? tr("Remove Home launcher", "cc.act.remove_home")

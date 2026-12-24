@@ -8,6 +8,7 @@ INCLUDEPATH += $$PWD/ui
 SOURCES += \
     wifi_pairing.cpp \
     companion_apk.cpp \
+    adb_wifi_connector.cpp \
     adb_wifi_dialog.cpp \
     qrcodegen.cpp \
     ui/fup_accessible.cpp \
@@ -88,6 +89,7 @@ SOURCES += \
 HEADERS += \
     wifi_pairing.h \
     companion_apk.h \
+    adb_wifi_connector.h \
     adb_wifi_dialog.h \
     qrcodegen.hpp \
     ui/fup_badge.h \
