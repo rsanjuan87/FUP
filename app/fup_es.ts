@@ -919,6 +919,12 @@ Use it only if you need a sharper picture in big windows.</source>
         <translation>Wi-Fi (sin adb)</translation>
     </message>
     <message>
+        <location filename="mainwindow.cpp" line="640"/>
+        <source>This phone has no adb. Pair it again with a new code from the phone.</source>
+        <comment>pair.network</comment>
+        <translation>Este teléfono no tiene adb. Vuélvelo a emparejar con un código nuevo desde el teléfono.</translation>
+    </message>
+    <message>
         <location filename="device_card_widget.cpp" line="600"/>
         <source>adb Wi-Fi</source>
         <comment>cc.conn.adbwifi.short</comment>

@@ -138,7 +138,7 @@ void DeviceStatusWidget::onAction()
         break;
     case Action::PairAgain:
     case Action::Pair:
-        current->sendPair(true);
+        current->pairFromUser();
         break;
     case Action::None:
         break;

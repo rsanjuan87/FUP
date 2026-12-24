@@ -1022,8 +1022,10 @@ void DeviceCenter::refreshDetail()
     const QString offlineTip = tr("Connect the device to use this", "cc.tip.offline");
     pairButton->setText(s.paired ? tr("Unpair", "cc.act.unpair") : tr("Pair", "cc.act.pair"));
     pairButton->setIconName(s.paired ? QStringLiteral("link-broken") : QStringLiteral("link"));
-    pairButton->setEnabled(!busy && s.connected);
-    pairButton->setToolTip(s.connected ? QString() : offlineTip);
+    // Never disabled after unpairing: closing the command channel drops a Wi-Fi phone to "offline".
+    const bool pairUsable = s.connected || !s.paired;
+    pairButton->setEnabled(!busy && pairUsable);
+    pairButton->setToolTip(pairUsable ? QString() : offlineTip);
     reconnectButton->setEnabled(!busy);
     adbWifiButton->setVisible(s.connected && s.transport == DeviceInfoSnapshot::Transport::Link);
     adbWifiButton->setEnabled(!busy);

@@ -618,6 +618,11 @@ void MainWindow::addDevice(Device* dev){
         connect(autoAdbTimer, &QTimer::timeout, this, &MainWindow::autoAdbWifiTick);
         autoAdbTimer->start();
     }
+    // A phone without adb cannot be paired again from here: it needs a new code (Wi-Fi pairing).
+    connect(dev, &Device::networkPairingNeeded, this, [this](const QString &) {
+        showTrayInfo(tr("This phone has no adb. Pair it again with a new code from the phone.", "pair.network"));
+        openWifiPairing();
+    });
     connect(dev, &Device::identityChanged, this, [this, deviceId, dev]() {
         if (!dev->deviceName().isEmpty())
             profiles->setPhoneName(deviceId, dev->deviceName());
@@ -3044,7 +3049,7 @@ void MainWindow::ensureDeviceCenter()
     connect(center, &DeviceCenter::adbWifiRequested, this, &MainWindow::openAdbWifiLinker);
     connect(center, &DeviceCenter::pairRequested, this, [this](const QString &id) {
         if (Device *dev = devicesManager->get(id))
-            dev->sendPair(true);
+            dev->pairFromUser();
         else
             showTrayInfo(tr("Connect the device to use this", "cc.tip.offline"));
     });
@@ -3965,7 +3970,7 @@ void MainWindow::buildCenterPages(QWidget *parent)
             if (dev->pairingState() == Device::PairingState::Paired)
                 dev->unpair();
             else
-                dev->sendPair(true);
+                dev->pairFromUser();
         }
     });
     connRow->addWidget(devicePairButton);
@@ -4165,7 +4170,8 @@ void MainWindow::refreshDeviceActions(const QString &id, const DeviceInfoSnapsho
     actionPair->setToolTip(s.paired ? tr("Unpair this phone", "cc.tip.unpair")
                                     : tr("Pair this phone", "cc.tip.pair"));
     actionPair->setIcon(FupIcon::icon(s.paired ? QStringLiteral("link-broken") : QStringLiteral("link"), 18, fg));
-    actionPair->setEnabled(s.connected);
+    // Never disabled after unpairing: closing the command channel drops a Wi-Fi phone to "offline".
+    actionPair->setEnabled(s.connected || !s.paired);
     // Emulator power: starts the virtual device when it is off, stops it when it is on.
     const bool emulator = DeviceMaintenance::isEmulatorSerial(id);
     const bool on = s.connected;
@@ -4227,7 +4233,7 @@ void MainWindow::refreshDeviceView(const QString &id, const DeviceInfoSnapshot &
     }
     if (devicePairButton != nullptr) {
         devicePairButton->setText(s.paired ? tr("Unpair", "cc.act.unpair") : tr("Pair", "cc.act.pair"));
-        devicePairButton->setEnabled(s.connected);
+        devicePairButton->setEnabled(s.connected || !s.paired);
     }
     if (devicePanel != nullptr)
         devicePanel->setDevice(id, s.connected);
