@@ -4086,6 +4086,16 @@ void MainWindow::refreshMainCenterCard(const QString &deviceId)
         QListWidgetItem *item = centerList->item(i);
         if (item->data(Qt::UserRole).toString() == deviceId) {
             updateCenterRow(item);
+            // Connected phones stay on top: a phone that came or went moves, so rebuild in that case.
+            bool seenOffline = false;
+            for (int j = 0; j < centerList->count(); ++j) {
+                const bool connected = deviceSnapshot(centerList->item(j)->data(Qt::UserRole).toString()).connected;
+                if (connected && seenOffline) {
+                    rebuildDeviceList();
+                    return;
+                }
+                seenOffline = seenOffline || !connected;
+            }
             return;
         }
     }
