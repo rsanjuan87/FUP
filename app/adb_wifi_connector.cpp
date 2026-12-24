@@ -1,5 +1,6 @@
 #include "adb_wifi_connector.h"
 
+#include <QDebug>
 #include <QHostAddress>
 #include <QPointer>
 #include <QProcess>
@@ -170,6 +171,7 @@ void AdbWifiConnector::tryTargets(QStringList targets)
     }
     const QString target = targets.takeFirst();
     runAdb({QStringLiteral("connect"), target}, [this, target, targets](const QString &output) {
+        qInfo() << "adb wifi: connect" << target << "->" << output.simplified();
         if (connectSucceeded(output))
             finish(true, target);
         else
