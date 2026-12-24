@@ -18,10 +18,13 @@ class AdbWifiDialog : public QDialog
     Q_OBJECT
 public:
     AdbWifiDialog(const QString &adbPath, const QString &phoneAddress, const QString &deviceName,
-                  QWidget *parent = nullptr);
+                  QWidget *parent = nullptr, int preferredPort = 0);
 
     /// Port that `adb tcpip` opens on the phone while it is connected by USB.
     static constexpr int kTcpipPort = 5555;
+
+    /// "ip:port" of the last successful `adb connect` (empty if none).
+    QString connectedTarget() const { return lastTarget; }
 
 private:
     /// Runs adb with `args`; `done(output)` fires on the GUI thread. Arguments are never shell-parsed.
@@ -39,12 +42,14 @@ private:
 
     QString adb;
     QString phone;
+    QString lastTarget;
     QLabel *status = nullptr;
     QLineEdit *pairAddress = nullptr;
     QLineEdit *pairCode = nullptr;
     QPushButton *connectButton = nullptr;
     QPushButton *pairButton = nullptr;
     QStringList connectServices;
+    int preferredPort = 0;
     QLabel *qrLabel = nullptr;
     QTimer *qrTimer = nullptr;
     QString qrName;

@@ -74,8 +74,8 @@ QStringList onlineSerials(const QString &devicesOutput)
 } // namespace
 
 AdbWifiDialog::AdbWifiDialog(const QString &adbPath, const QString &phoneAddress,
-                             const QString &deviceName, QWidget *parent)
-    : QDialog(parent), adb(adbPath), phone(phoneAddress)
+                             const QString &deviceName, QWidget *parent, int preferredPort)
+    : QDialog(parent), adb(adbPath), phone(phoneAddress), preferredPort(preferredPort)
 {
     const bool generic = deviceName.isEmpty();
     setWindowTitle(generic ? tr("Connect adb over Wi-Fi", "adbwifi.connect") : tr("adb is needed", "adbwifi.title"));
@@ -222,8 +222,11 @@ void AdbWifiDialog::discoverServices()
 void AdbWifiDialog::connectAutomatically()
 {
     QStringList targets;
-    if (!phone.isEmpty())
+    if (!phone.isEmpty()) {
+        if (preferredPort > 0 && preferredPort != kTcpipPort)
+            targets << QStringLiteral("%1:%2").arg(phone).arg(preferredPort);
         targets << QStringLiteral("%1:%2").arg(phone).arg(kTcpipPort);
+    }
     targets << connectServices;
     if (targets.isEmpty()) {
         setStatus(tr("FUP does not know the phone's address yet. Pair with a code instead.", "adbwifi.noaddress"), true);
@@ -261,6 +264,7 @@ void AdbWifiDialog::tryTargets(QStringList targets)
             tryTargets(targets);
             return;
         }
+        lastTarget = target;
         setBusy(false);
         setStatus(tr("Connected to %1. The phone will appear in FUP in a few seconds.", "adbwifi.connected").arg(target));
         QTimer::singleShot(2500, this, &QDialog::accept);

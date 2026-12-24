@@ -2950,8 +2950,10 @@ void MainWindow::openAdbWifiLinker(const QString &deviceId)
     Device *dev = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
     if (dev == nullptr)
         return;
-    AdbWifiDialog dialog(config.adbPath(), dev->peerAddress(), deviceDisplayName(deviceId), this);
+    AdbWifiDialog dialog(config.adbPath(), dev->peerAddress(), deviceDisplayName(deviceId), this,
+                         config.deviceSetting(deviceId, QStringLiteral("lastAdbWifiPort"), 0).toInt());
     dialog.exec();
+    rememberAdbWifiPort(deviceId, dialog.connectedTarget());
     // A connection made in the dialog shows up on the next adb poll; look sooner than that.
     loadDevices();
 }
@@ -2976,8 +2978,10 @@ void MainWindow::tryAdbWifi(const QString &deviceId, bool force)
     if (!state.run.isNull())
         state.run->deleteLater();
     state.run = new AdbWifiConnector(adbBinary, dev->peerAddress(), this);
-    connect(state.run, &AdbWifiConnector::finished, this, [this, deviceId](bool ok, const QString &) {
+    state.run->setPreferredPort(config.deviceSetting(deviceId, QStringLiteral("lastAdbWifiPort"), 0).toInt());
+    connect(state.run, &AdbWifiConnector::finished, this, [this, deviceId](bool ok, const QString &target) {
         AutoAdb &st = autoAdb[deviceId];
+        rememberAdbWifiPort(deviceId, target);
         // Retries back off (30 s, 2 min, 10 min, then every 10 min) so the network is not flooded.
         static const int delays[] = {30, 120, 600};
         st.failures = ok ? 0 : st.failures + 1;
@@ -2986,6 +2990,14 @@ void MainWindow::tryAdbWifi(const QString &deviceId, bool force)
             loadDevices();  // adb now lists the phone: merge it without waiting for the next poll
     });
     state.run->start();
+}
+
+void MainWindow::rememberAdbWifiPort(const QString &deviceId, const QString &target)
+{
+    bool ok = false;
+    const int port = target.section(QLatin1Char(':'), 1, 1).toInt(&ok);
+    if (ok && port > 0 && port < 65536)
+        config.setDeviceSetting(deviceId, QStringLiteral("lastAdbWifiPort"), port);
 }
 
 void MainWindow::autoAdbWifiTick()
