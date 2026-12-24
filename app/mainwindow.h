@@ -348,6 +348,7 @@ private:
     /// Tries `adb connect` to a phone linked only over FUP Wi-Fi; `force` skips the retry backoff.
     void tryAdbWifi(const QString &deviceId, bool force);
     void autoAdbWifiTick();
+    void rememberAdbWifiPort(const QString &deviceId, const QString &target);
     void ensureDeviceCenter();
     LaunchpadWindow *ensureLaunchpad(const QString &deviceId);
     void fillLaunchpad(const QString &deviceId);

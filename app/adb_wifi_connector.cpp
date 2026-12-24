@@ -103,13 +103,22 @@ void AdbWifiConnector::start()
             const QStringList stale = offlineSerials(devices, phone);
             if (!stale.isEmpty()) {
                 runAdb({QStringLiteral("disconnect"), stale.first()}, [this](const QString &) {
-                    tryTargets({QStringLiteral("%1:%2").arg(phone).arg(kTcpipPort)});
+                    tryTargets(firstTargets());
                 });
                 return;
             }
-            tryTargets({QStringLiteral("%1:%2").arg(phone).arg(kTcpipPort)});
+            tryTargets(firstTargets());
         });
     });
+}
+
+QStringList AdbWifiConnector::firstTargets() const
+{
+    QStringList targets;
+    if (preferredPort > 0 && preferredPort < 65536 && preferredPort != kTcpipPort)
+        targets << QStringLiteral("%1:%2").arg(phone).arg(preferredPort);
+    targets << QStringLiteral("%1:%2").arg(phone).arg(kTcpipPort);
+    return targets;
 }
 
 void AdbWifiConnector::runAdb(const QStringList &args, std::function<void(const QString &)> done)

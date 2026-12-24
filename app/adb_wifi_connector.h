@@ -31,6 +31,8 @@ public:
     /// True when the output of `adb connect` says the connection is up.
     static bool connectSucceeded(const QString &output);
 
+    /// Port that worked last time for this phone (Wireless debugging changes it); tried before 5555.
+    void setPreferredPort(int port) { preferredPort = port; }
     bool running() const { return active; }
     void start();
 
@@ -41,12 +43,14 @@ signals:
 private:
     void runAdb(const QStringList &args, std::function<void(const QString &)> done);
     void tryTargets(QStringList targets);
+    QStringList firstTargets() const;
     void finish(bool ok, const QString &target);
 
     QString adb;
     QString phone;
     bool active = false;
     bool mdnsTried = false;
+    int preferredPort = 0;
 };
 
 #endif // ADB_WIFI_CONNECTOR_H
