@@ -411,24 +411,7 @@ void Device::connectDevice(){
            << (timePattern.match(time).hasMatch() ? time : QStringLiteral("1"));
     logcat.start(config->adbPath(), params);
 
-    // Every permission in one adb call, before the phone is paired so the app starts with them.
-    // Failures are ignored (some ROMs refuse a grant); the call dialog covers what is missing.
-    {
-        const QString pkg = Defs::KEY_PACKAGE_ID;
-        QStringList cmds;
-        for (const char *perm : {"POST_NOTIFICATIONS", "READ_PHONE_STATE", "READ_CALL_LOG",
-                                 "READ_CONTACTS", "ANSWER_PHONE_CALLS",
-                                 "READ_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES"})
-            cmds << "pm grant " + pkg + " android.permission." + perm;
-        cmds << "cmd notification allow_listener " + pkg + "/" + pkg + ".NotificationService";
-        cmds << "cmd deviceidle whitelist +" + pkg;
-        // Lets the companion open Android's package installer for updates delivered over Wi-Fi.
-        cmds << "appops set " + pkg + " REQUEST_INSTALL_PACKAGES allow";
-        // Lets the installer dialog (updates, files sent over Wi-Fi) open by itself from the background.
-        cmds << "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow";
-        runBlocking(config->adbPath(), QStringList()
-                    << "-s" << adbSerial() << "shell" << cmds.join("; "));
-    }
+    grantCompanionPermissions();
 
     refreshIdentity();
 
@@ -453,12 +436,36 @@ void Device::openWifiAdbPort()
     startAdb(QStringList() << "-s" << adbSerial() << "tcpip" << "5555", [](QProcess *) {});
 }
 
+/// Every permission the companion needs, in one adb call, before the phone is paired so the app
+/// starts with them. Runs on every adb connect and every time the desktop opens, because a ROM
+/// can revoke them. Failures are ignored (some ROMs refuse a grant); the call dialog covers the rest.
+void Device::grantCompanionPermissions()
+{
+    if (nulled() || isRemote())
+        return;
+    const QString pkg = Defs::KEY_PACKAGE_ID;
+    QStringList cmds;
+    for (const char *perm : {"POST_NOTIFICATIONS", "READ_PHONE_STATE", "READ_CALL_LOG",
+                             "READ_CONTACTS", "ANSWER_PHONE_CALLS",
+                             "READ_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES"})
+        cmds << "pm grant " + pkg + " android.permission." + perm;
+    cmds << "cmd notification allow_listener " + pkg + "/" + pkg + ".NotificationService";
+    cmds << "cmd deviceidle whitelist +" + pkg;
+    // Lets the companion open Android's package installer for updates delivered over Wi-Fi.
+    cmds << "appops set " + pkg + " REQUEST_INSTALL_PACKAGES allow";
+    // Lets the installer dialog (updates, files sent over Wi-Fi) open by itself from the background.
+    cmds << "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow";
+    runBlocking(config->adbPath(), QStringList()
+                << "-s" << adbSerial() << "shell" << cmds.join("; "));
+}
+
 void Device::resumeHelper()
 {
     if (nulled() || isRemote())
         return;
 
     ensureCompanionInstalled(config->adbPath(), adbSerial());
+    grantCompanionPermissions();
 
     // Recreate both adb reverse tunnels on every desktop open. This also repairs sessions
     // lost after adb reconnect or phone unlock while FUP stayed running.
@@ -1659,6 +1666,18 @@ void Device::sendPair(bool force)
     QMap<QString, int> intExtras;
     intExtras.insert("contract", 2);
     requestAction("pair", extras, intExtras, nullptr);
+}
+
+void Device::pairFromUser()
+{
+    if (nulled())
+        return;
+    if (isRemote()) {
+        unpairedByUser = false;
+        emit networkPairingNeeded(id());
+        return;
+    }
+    sendPair(true);
 }
 
 void Device::sendWifiLocation()

@@ -145,6 +145,10 @@ public:
     /// Sends the pairing token with the DUMP-protected broadcast. Unless force is true it is
     /// rate limited to once per 30 seconds (used when a request came with a bad token).
     void sendPair(bool force);
+    /// "Pair" pressed by the user. With adb it sends the token to the phone; a phone that is only
+    /// reachable over the network cannot receive an adb broadcast, so it needs a new code instead
+    /// (emits networkPairingNeeded).
+    void pairFromUser();
     /// Re-creates the two `adb reverse` rules (HTTP and WebSocket) when the phone lost them, for
     /// example after an adb server restart. Asynchronous and throttled to one check per 30 s.
     void ensureReverseRules();
@@ -232,6 +236,8 @@ public slots:
     void connectDevice();
     void openWifiAdbPort();
     void resumeHelper();
+    /// Grants the companion's permissions over adb (notifications, calls, listener, install, overlay).
+    void grantCompanionPermissions();
     void disconnectDevice();
     void requestAction(QString action, std::function<void(QProcess*)> onAdbFinished = nullptr);
     void requestAction(QString action, QMap<QString, QString> extras, std::function<void (QProcess *)> onAdbFinished = nullptr);
@@ -325,6 +331,7 @@ signals:
     void deviceUpdated(QString id);
     /// Pairing state or WebSocket state changed (see pairingState(), commandChannelUp()).
     void pairingChanged();
+    void networkPairingNeeded(const QString &id);
     /// The name, manufacturer, brand or model read from the phone changed.
     void identityChanged();
     /// The cached wallpaper of the phone was created or replaced.
