@@ -2312,6 +2312,10 @@ void MainWindow::hookDevice(Device *dev)
         }
         stack->post(dev, entry);
     });
+    // The phone just linked over FUP Wi-Fi: try adb over Wi-Fi at once too (the 15 s tick only retries).
+    connect(dev, &Device::helloReceived, this, [this, id]() {
+        QTimer::singleShot(500, this, [this, id]() { tryAdbWifi(id, false); });
+    });
     connect(dev, &Device::notificationRemoved, stack, &NotificationStack::remove);
     connect(dev, &Device::notificationRemoved, this, [this](const QString &identity) {
         if (macNotifications != nullptr)
@@ -4463,7 +4467,7 @@ QList<mac_effects::ToolbarItem> MainWindow::macToolbarItems() const
     button(QStringLiteral("clear_tmp"), actionClearTmp, QStringLiteral("folder.badge.minus"), QString());
     space(Kind::Space);
     const bool paired = actionPair->text() == tr("Unpair", "cc.act.unpair");
-    button(QStringLiteral("pair"), actionPair, paired ? QStringLiteral("xmark.circle") : QStringLiteral("link"), QString());
+    button(QStringLiteral("pair"), actionPair, paired ? QStringLiteral("fup.link-broken") : QStringLiteral("link"), QString());  // unknown SF name: the action SVG (broken link) is drawn instead
     space(Kind::Space);
     const bool emuOn = actionEmulator->text() == tr("Stop", "cc.act.emu_stop");
     button(QStringLiteral("emulator"), actionEmulator, emuOn ? QStringLiteral("stop.fill") : QStringLiteral("play.fill"), QString());
