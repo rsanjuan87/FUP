@@ -2319,7 +2319,11 @@ void MainWindow::hookDevice(Device *dev)
     });
     // The phone just linked over FUP Wi-Fi: try adb over Wi-Fi at once too (the 15 s tick only retries).
     connect(dev, &Device::helloReceived, this, [this, id]() {
-        QTimer::singleShot(500, this, [this, id]() { tryAdbWifi(id, false); });
+        // A fresh link ignores the backoff of earlier failures (the phone may be on another network now).
+        QTimer::singleShot(500, this, [this, id]() {
+            autoAdb[id].next = QDateTime();
+            tryAdbWifi(id, false);
+        });
     });
     connect(dev, &Device::notificationRemoved, stack, &NotificationStack::remove);
     connect(dev, &Device::notificationRemoved, this, [this](const QString &identity) {
