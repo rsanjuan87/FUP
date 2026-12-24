@@ -22,6 +22,12 @@ public:
     static bool validHost(const QString &host);
     /// Lines of `adb mdns services` of `kind` (e.g. _adb-tls-connect._tcp) on `host`: "ip:port".
     static QStringList servicesFor(const QString &output, const QString &kind, const QString &host);
+    /// True when the phone at `host` is already online in adb: as "host:port" or through Wireless debugging
+    /// ("<mdns name>._adb-tls-connect._tcp"). A second `adb connect` to the same phone makes adb drop one of
+    /// the two transports (offline), which breaks scrcpy.
+    static bool alreadyConnected(const QString &devicesOutput, const QString &mdnsOutput, const QString &host);
+    /// "host:port" serials of `host` that adb lists as offline (stale transports).
+    static QStringList offlineSerials(const QString &devicesOutput, const QString &host);
     /// True when the output of `adb connect` says the connection is up.
     static bool connectSucceeded(const QString &output);
 

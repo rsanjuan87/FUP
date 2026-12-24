@@ -46,6 +46,38 @@ QStringList AdbWifiConnector::servicesFor(const QString &output, const QString &
     return found;
 }
 
+bool AdbWifiConnector::alreadyConnected(const QString &devicesOutput, const QString &mdnsOutput, const QString &host)
+{
+    QStringList online;
+    for (const QString &line : devicesOutput.split(QLatin1Char('\n'))) {
+        const QStringList parts = line.simplified().split(QLatin1Char(' '));
+        if (parts.size() >= 2 && parts.at(1) == QLatin1String("device"))
+            online << parts.at(0);
+    }
+    for (const QString &serial : online)
+        if (serial.startsWith(host + QLatin1Char(':')))
+            return true;
+    for (const QString &line : mdnsOutput.split(QLatin1Char('\n'))) {
+        const QStringList parts = line.simplified().split(QLatin1Char(' '));
+        if (parts.size() >= 3 && parts.at(1) == QLatin1String("_adb-tls-connect._tcp")
+            && parts.at(2).section(QLatin1Char(':'), 0, 0) == host
+            && online.contains(parts.at(0) + QStringLiteral("._adb-tls-connect._tcp")))
+            return true;
+    }
+    return false;
+}
+
+QStringList AdbWifiConnector::offlineSerials(const QString &devicesOutput, const QString &host)
+{
+    QStringList found;
+    for (const QString &line : devicesOutput.split(QLatin1Char('\n'))) {
+        const QStringList parts = line.simplified().split(QLatin1Char(' '));
+        if (parts.size() >= 2 && parts.at(1) == QLatin1String("offline") && parts.at(0).startsWith(host + QLatin1Char(':')))
+            found << parts.at(0);
+    }
+    return found;
+}
+
 bool AdbWifiConnector::connectSucceeded(const QString &output)
 {
     return output.contains(QStringLiteral("connected to")) && !output.contains(QStringLiteral("failed"))
@@ -61,7 +93,23 @@ void AdbWifiConnector::start()
         QTimer::singleShot(0, this, [this]() { finish(false, QString()); });
         return;
     }
-    tryTargets({QStringLiteral("%1:%2").arg(phone).arg(kTcpipPort)});
+    // Never open a second transport to a phone adb already has.
+    runAdb({QStringLiteral("devices")}, [this](const QString &devices) {
+        runAdb({QStringLiteral("mdns"), QStringLiteral("services")}, [this, devices](const QString &mdns) {
+            if (alreadyConnected(devices, mdns, phone)) {
+                finish(true, phone);
+                return;
+            }
+            const QStringList stale = offlineSerials(devices, phone);
+            if (!stale.isEmpty()) {
+                runAdb({QStringLiteral("disconnect"), stale.first()}, [this](const QString &) {
+                    tryTargets({QStringLiteral("%1:%2").arg(phone).arg(kTcpipPort)});
+                });
+                return;
+            }
+            tryTargets({QStringLiteral("%1:%2").arg(phone).arg(kTcpipPort)});
+        });
+    });
 }
 
 void AdbWifiConnector::runAdb(const QStringList &args, std::function<void(const QString &)> done)
