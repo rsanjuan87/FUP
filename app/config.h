@@ -181,6 +181,10 @@ public:
     /// Coherence mode of a phone: its own "on"/"off" setting, else the global `coherenceMode`.
     bool coherenceEnabled(const QString &devId);
     bool notificationsEnabled(const QString &devId);
+    /// Apps whose notifications are not shown for this device (deviceSetting "notifBlocked", comma separated package ids).
+    QStringList notificationBlockedApps(const QString &devId);
+    bool appNotificationsEnabled(const QString &devId, const QString &pkgId);
+    void setAppNotificationsEnabled(const QString &devId, const QString &pkgId, bool enabled);
     bool callsEnabled(const QString &devId);
     /// Virtual desktop: "auto" (FUP's own desktop only when the phone has none), "system" (never
     /// replace the phone's desktop) or "fup" (workaround: always FUP's desktop, freeform enabled).

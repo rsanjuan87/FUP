@@ -172,7 +172,7 @@ void NotificationHelper::handleElement(const QJsonObject &object, const QString 
 
     // A popup card needs the raw phone key (the actions are addressed with it).
     const bool hasOtp = entry.otp.confidence != OtpConfidence::Low && !entry.otp.code.isEmpty();
-    Route route = router ? router(hasOtp) : Route::Tray;
+    Route route = router ? router(hasOtp, entry.pkgId) : Route::Tray;
     if (route == Route::Popup && key.isEmpty())
         route = Route::Tray;
     entry.popup = showToast && !entry.silent && route == Route::Popup;

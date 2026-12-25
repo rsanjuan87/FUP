@@ -1,12 +1,14 @@
 #ifndef DEVICE_SETTINGS_PANEL_H
 #define DEVICE_SETTINGS_PANEL_H
 
+#include <functional>
 #include <QString>
 #include "preferences_tabs.h"
 
 class Config;
 class QCheckBox;
 class QComboBox;
+class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -36,6 +38,11 @@ public:
     /// Index order: apps, alerts, display/audio, device.
     QWidget *takePage(int index);
 
+public:
+    struct AppEntry { QString pkgId; QString label; };
+    /// Apps of a device (id) that the notification list shows; set once by the main window.
+    static void setAppProvider(std::function<QList<AppEntry>(const QString &deviceId)> provider);
+
 signals:
     void configureHomeRequested(const QString &id);
     void reconnectRequested(const QString &id);
@@ -56,6 +63,7 @@ private:
     QWidget *buildDisplayPage();
     QWidget *buildAudioPage();
     QWidget *buildAlertsPage();
+    void refreshNotifApps();
     QWidget *buildHomePage();
     QWidget *buildDevicePage();
     QWidget *buildAdvancedPage();
@@ -85,6 +93,9 @@ private:
     QLabel *sizeError, *audioHint, *homeSummary;
     QCheckBox *notifCheck, *callsCheck, *reconnectCheck;
     QComboBox *otpCombo = nullptr;
+    QLineEdit *notifAppFilter = nullptr;
+    QListWidget *notifApps = nullptr;
+    QGroupBox *notifAppsBox = nullptr;
     QPushButton *homeButton, *reconnectNow, *resetButton, *forgetButton;
 };
 

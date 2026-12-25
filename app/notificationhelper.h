@@ -56,7 +56,7 @@ public:
 
     /// Where a new notification goes. Decided by the device when the notification arrives.
     enum class Route { Popup, Tray, Native, Silent };
-    using Router = std::function<Route(bool hasOtp)>;
+    using Router = std::function<Route(bool hasOtp, const QString &pkgId)>;
     void setRouter(Router value) { router = std::move(value); }
 
     NotificationHelper(QString devId, QSystemTrayIcon *t, QObject *parent = nullptr);

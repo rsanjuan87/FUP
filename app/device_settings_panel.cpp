@@ -5,7 +5,11 @@
 #include "config.h"
 #include "launchpad_settings.h"
 
+#include <algorithm>
 #include <QCheckBox>
+#include <QIcon>
+#include <QPixmap>
+#include <QSignalBlocker>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -290,6 +294,54 @@ QWidget *DeviceSettingsPanel::buildAudioPage()
     return page;
 }
 
+namespace {
+std::function<QList<DeviceSettingsPanel::AppEntry>(const QString &)> &appProvider()
+{
+    static std::function<QList<DeviceSettingsPanel::AppEntry>(const QString &)> provider;
+    return provider;
+}
+} // namespace
+
+void DeviceSettingsPanel::setAppProvider(std::function<QList<AppEntry>(const QString &deviceId)> provider)
+{
+    appProvider() = std::move(provider);
+}
+
+// One checkable row per app of the phone (plus apps already switched off that the phone no longer lists).
+void DeviceSettingsPanel::refreshNotifApps()
+{
+    if (notifApps == nullptr)
+        return;
+    const QSignalBlocker blocker(notifApps);
+    notifApps->clear();
+    if (id.isEmpty())
+        return;
+    QList<AppEntry> apps = appProvider() ? appProvider()(id) : QList<AppEntry>();
+    const QStringList blocked = config->notificationBlockedApps(id);
+    for (const QString &pkg : blocked) {
+        const bool known = std::any_of(apps.cbegin(), apps.cend(), [&](const AppEntry &a) { return a.pkgId == pkg; });
+        if (!known)
+            apps.append({pkg, pkg});
+    }
+    std::sort(apps.begin(), apps.end(), [](const AppEntry &a, const AppEntry &b) {
+        return a.label.compare(b.label, Qt::CaseInsensitive) < 0;
+    });
+    const QString filter = notifAppFilter != nullptr ? notifAppFilter->text().trimmed() : QString();
+    for (const AppEntry &app : apps) {
+        if (!filter.isEmpty() && !app.label.contains(filter, Qt::CaseInsensitive)
+                && !app.pkgId.contains(filter, Qt::CaseInsensitive))
+            continue;
+        auto *item = new QListWidgetItem(app.label, notifApps);
+        item->setData(Qt::UserRole, app.pkgId);
+        item->setToolTip(app.pkgId);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(blocked.contains(app.pkgId) ? Qt::Unchecked : Qt::Checked);
+        QPixmap icon(Defs::localIconsPath(id) + QLatin1Char('/') + app.pkgId);
+        if (Defs::isSafePathComponent(app.pkgId) && !icon.isNull())
+            item->setIcon(QIcon(icon));
+    }
+}
+
 QWidget *DeviceSettingsPanel::buildAlertsPage()
 {
     auto *page = new QWidget;
@@ -309,6 +361,47 @@ QWidget *DeviceSettingsPanel::buildAlertsPage()
     layout->addLayout(otpForm);
     bindOverrideCombo(otpCombo, "otpAutoCopy");
     layout->addWidget(hint(tr("Popup style, position and motion are in the global Settings.", "cc.set.alerts.hint"), box));
+    root->addWidget(box);
+
+    // Per-app switch: only the checked apps show their notifications on the computer.
+    notifAppsBox = new QGroupBox(tr("Apps that show notifications", "cc.set.notif_apps"), page);
+    auto *appsLayout = new QVBoxLayout(notifAppsBox);
+    notifAppFilter = new QLineEdit(notifAppsBox);
+    notifAppFilter->setClearButtonEnabled(true);
+    notifAppFilter->setPlaceholderText(tr("Search apps", "cc.set.notif_apps.search"));
+    notifApps = new QListWidget(notifAppsBox);
+    notifApps->setMinimumHeight(260);
+    auto *allNone = new QHBoxLayout;
+    auto *selectAll = new QPushButton(tr("Select all", "cc.set.notif_apps.all"), notifAppsBox);
+    auto *selectNone = new QPushButton(tr("Select none", "cc.set.notif_apps.none"), notifAppsBox);
+    allNone->addWidget(selectAll);
+    allNone->addWidget(selectNone);
+    allNone->addStretch(1);
+    appsLayout->addWidget(notifAppFilter);
+    appsLayout->addWidget(notifApps);
+    appsLayout->addLayout(allNone);
+    appsLayout->addWidget(hint(tr("Unchecked apps never show their notifications on the computer. They still show on the phone.", "cc.set.notif_apps.hint"), notifAppsBox));
+    connect(notifAppFilter, &QLineEdit::textChanged, this, [this] { refreshNotifApps(); });
+    connect(notifApps, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
+        if (loading || id.isEmpty())
+            return;
+        config->setAppNotificationsEnabled(id, item->data(Qt::UserRole).toString(), item->checkState() == Qt::Checked);
+        changed("notifBlocked");
+    });
+    const auto setVisibleApps = [this](bool on) {
+        if (id.isEmpty())
+            return;
+        for (int i = 0; i < notifApps->count(); ++i) {
+            QListWidgetItem *item = notifApps->item(i);
+            config->setAppNotificationsEnabled(id, item->data(Qt::UserRole).toString(), on);
+        }
+        refreshNotifApps();
+        changed("notifBlocked");
+    };
+    connect(selectAll, &QPushButton::clicked, this, [setVisibleApps] { setVisibleApps(true); });
+    connect(selectNone, &QPushButton::clicked, this, [setVisibleApps] { setVisibleApps(false); });
+    connect(notifCheck, &QCheckBox::toggled, notifAppsBox, &QWidget::setEnabled);
+    root->addWidget(notifAppsBox);
     connect(notifCheck, &QCheckBox::toggled, this, [this](bool on) {
         if (loading) return;
         config->setDeviceSetting(id, "notifications", on ? QVariant() : QVariant(false));
@@ -319,7 +412,6 @@ QWidget *DeviceSettingsPanel::buildAlertsPage()
         config->setDeviceSetting(id, "calls", on ? QVariant() : QVariant(false));
         changed("calls");
     });
-    root->addWidget(box);
     root->addStretch(1);
     return page;
 }
@@ -447,9 +539,11 @@ void DeviceSettingsPanel::reload()
                            ? tr("Global setting: the app windows are silent.", "cc.set.audio.global_off")
                            : tr("Global setting: the app windows play sound.", "cc.set.audio.global_on"));
     notifCheck->setChecked(id.isEmpty() || config->notificationsEnabled(id));
+    notifAppsBox->setEnabled(notifCheck->isChecked());
     callsCheck->setChecked(id.isEmpty() || config->callsEnabled(id));
     reconnectCheck->setChecked(id.isEmpty() || config->autoReconnect(id));
     loading = false;
+    refreshNotifApps();
     refreshAppSizes();
     refreshHome();
 }
