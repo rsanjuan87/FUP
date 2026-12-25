@@ -18,6 +18,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMouseEvent>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -61,6 +62,52 @@ QLabel *hint(const QString &text, QWidget *parent) {
     label->setPalette(p);
     return label;
 }
+/// One row of the "Apps that show notifications" list: check box, large icon and name, all centered
+/// on the same line. A click anywhere on the row flips the check box.
+class NotifAppRow : public QWidget
+{
+public:
+    NotifAppRow(const QString &pkg, const QString &name, const QPixmap &icon, bool checked, QWidget *parent)
+        : QWidget(parent)
+    {
+        setProperty("pkgId", pkg);
+        setProperty("label", name);
+        setToolTip(pkg);
+        setMinimumHeight(52);
+        auto *row = new QHBoxLayout(this);
+        row->setContentsMargins(8, 4, 8, 4);
+        row->setSpacing(12);
+        box = new QCheckBox(this);
+        box->setChecked(checked);
+        box->setAccessibleName(name);
+        row->addWidget(box, 0, Qt::AlignVCenter);
+        auto *iconLabel = new QLabel(this);
+        iconLabel->setFixedSize(40, 40);
+        iconLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        if (!icon.isNull())
+            iconLabel->setPixmap(icon.scaled(QSize(40, 40) * devicePixelRatioF(), Qt::KeepAspectRatio,
+                                             Qt::SmoothTransformation));
+        row->addWidget(iconLabel, 0, Qt::AlignVCenter);
+        auto *text = new QLabel(name, this);
+        text->setTextFormat(Qt::PlainText);
+        text->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        row->addWidget(text, 1, Qt::AlignVCenter);
+    }
+
+    QCheckBox *checkBox() const { return box; }
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton && rect().contains(event->pos()))
+            box->toggle();
+        QWidget::mouseReleaseEvent(event);
+    }
+
+private:
+    QCheckBox *box = nullptr;
+};
+
 } // namespace
 
 DeviceSettingsPanel::DeviceSettingsPanel(Config *configArg, QWidget *parent)
@@ -336,12 +383,13 @@ void DeviceSettingsPanel::refreshNotifApps()
             shown.append(app);
     }
     // Nothing changed: leave the list alone, so scroll and a click in progress survive.
-    auto rowBox = [this](int i) { return qobject_cast<QCheckBox *>(notifApps->itemWidget(notifApps->item(i))); };
+    auto rowAt = [this](int i) { return dynamic_cast<NotifAppRow *>(notifApps->itemWidget(notifApps->item(i))); };
     bool same = notifApps->count() == shown.size();
     for (int i = 0; same && i < shown.size(); ++i) {
-        const QCheckBox *box = rowBox(i);
-        same = box != nullptr && box->property("pkgId").toString() == shown.at(i).pkgId
-               && box->text() == shown.at(i).label && box->isChecked() == !blocked.contains(shown.at(i).pkgId);
+        const NotifAppRow *row = rowAt(i);
+        same = row != nullptr && row->property("pkgId").toString() == shown.at(i).pkgId
+               && row->property("label").toString() == shown.at(i).label
+               && row->checkBox()->isChecked() == !blocked.contains(shown.at(i).pkgId);
     }
     if (same)
         return;
@@ -352,25 +400,19 @@ void DeviceSettingsPanel::refreshNotifApps()
         auto *item = new QListWidgetItem(notifApps);
         item->setSizeHint(QSize(0, 52));
         item->setFlags(Qt::ItemIsEnabled);
-        // A real check box per row: the whole row is the click target, the icon is large and the
-        // box is drawn like every other check box of the panel.
-        auto *box = new QCheckBox(app.label, notifApps);
-        box->setProperty("pkgId", app.pkgId);
-        box->setToolTip(app.pkgId);
-        box->setIconSize(QSize(40, 40));
-        box->setMinimumHeight(52);
-        box->setChecked(!blocked.contains(app.pkgId));
-        QPixmap icon(Defs::localIconsPath(id) + QLatin1Char('/') + app.pkgId);
-        if (Defs::isSafePathComponent(app.pkgId) && !icon.isNull())
-            box->setIcon(QIcon(icon));
+        // A custom row: the check box, the large icon and the name share one centered line.
+        QPixmap icon;
+        if (Defs::isSafePathComponent(app.pkgId))
+            icon = QPixmap(Defs::localIconsPath(id) + QLatin1Char('/') + app.pkgId);
+        auto *row = new NotifAppRow(app.pkgId, app.label, icon, !blocked.contains(app.pkgId), notifApps);
         const QString pkg = app.pkgId;
-        connect(box, &QCheckBox::toggled, this, [this, device, pkg](bool on) {
+        connect(row->checkBox(), &QCheckBox::toggled, this, [this, device, pkg](bool on) {
             if (loading || device != id)
                 return;
             config->setAppNotificationsEnabled(device, pkg, on);
             changed("notifBlocked");
         });
-        notifApps->setItemWidget(item, box);
+        notifApps->setItemWidget(item, row);
     }
     notifApps->verticalScrollBar()->setValue(scroll);
 }
@@ -422,9 +464,9 @@ QWidget *DeviceSettingsPanel::buildAlertsPage()
         if (id.isEmpty())
             return;
         for (int i = 0; i < notifApps->count(); ++i) {
-            const auto *box = qobject_cast<QCheckBox *>(notifApps->itemWidget(notifApps->item(i)));
-            if (box != nullptr)
-                config->setAppNotificationsEnabled(id, box->property("pkgId").toString(), on);
+            const QWidget *row = notifApps->itemWidget(notifApps->item(i));
+            if (row != nullptr)
+                config->setAppNotificationsEnabled(id, row->property("pkgId").toString(), on);
         }
         refreshNotifApps();
         changed("notifBlocked");
