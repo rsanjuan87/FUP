@@ -3987,6 +3987,15 @@ void MainWindow::buildCenterPages(QWidget *parent)
     deviceLayout->addWidget(pages, 1);
 
     // Device-specific tabs live in the settings dialog, not beside the Home content.
+    DeviceSettingsPanel::setAppProvider([this](const QString &deviceId) {
+        QList<DeviceSettingsPanel::AppEntry> apps;
+        Device *dev = devicesManager != nullptr ? devicesManager->get(deviceId) : nullptr;
+        if (dev != nullptr) {
+            foreach (LauncherInfo *info, dev->launchers())
+                apps.append({info->pkgId, info->label});
+        }
+        return apps;
+    });
     devicePanel = new DeviceSettingsPanel(&config, this);
     devicePanel->hide();
     connect(devicePanel, &DeviceSettingsPanel::configureHomeRequested, this, &MainWindow::configureHome);

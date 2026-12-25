@@ -362,6 +362,25 @@ bool Config::notificationsEnabled(const QString &devId) {
     return deviceSetting(devId, "notifications", true).toBool();
 }
 
+QStringList Config::notificationBlockedApps(const QString &devId) {
+    return deviceSetting(devId, "notifBlocked").toString().split(QLatin1Char(','), Qt::SkipEmptyParts);
+}
+
+bool Config::appNotificationsEnabled(const QString &devId, const QString &pkgId) {
+    return !notificationBlockedApps(devId).contains(pkgId);
+}
+
+void Config::setAppNotificationsEnabled(const QString &devId, const QString &pkgId, bool enabled) {
+    if (pkgId.isEmpty() || pkgId.contains(QLatin1Char(',')))
+        return;
+    QStringList blocked = notificationBlockedApps(devId);
+    blocked.removeAll(pkgId);
+    if (!enabled)
+        blocked << pkgId;
+    blocked.sort();
+    setDeviceSetting(devId, "notifBlocked", blocked.join(QLatin1Char(',')));
+}
+
 bool Config::callsEnabled(const QString &devId) {
     return deviceSetting(devId, "calls", true).toBool();
 }

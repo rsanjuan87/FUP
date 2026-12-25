@@ -139,7 +139,7 @@ Device::Device(QString line, Config *conf, QSystemTrayIcon *t, QObject *parent)
             this, &Device::notificationPosted);
     connect(notifHelper.get(), &NotificationHelper::notificationRemoved,
             this, &Device::notificationRemoved);
-    notifHelper->setRouter([this](bool hasOtp) { return notificationRoute(hasOtp); });
+    notifHelper->setRouter([this](bool hasOtp, const QString &pkgId) { return notificationRoute(hasOtp, pkgId); });
     init();
 }
 
@@ -1964,7 +1964,7 @@ void Device::unpair()
     refreshPairing();
 }
 
-NotificationHelper::Route Device::notificationRoute(bool hasOtp)
+NotificationHelper::Route Device::notificationRoute(bool hasOtp, const QString &pkgId)
 {
     if (nulled())
         return NotificationHelper::Route::Tray;
@@ -1973,6 +1973,9 @@ NotificationHelper::Route Device::notificationRoute(bool hasOtp)
     // Notifications switched off for this device: kept for the helper's bookkeeping, never shown
     // (no popup card, no native or tray message).
     if (!config->notificationsEnabled(id()))
+        return NotificationHelper::Route::Silent;
+    // Apps the user switched off in the device settings.
+    if (!pkgId.isEmpty() && !config->appNotificationsEnabled(id(), pkgId))
         return NotificationHelper::Route::Silent;
     if (config->notificationStyle() == QLatin1String("system")) {
 #ifdef Q_OS_MACOS
