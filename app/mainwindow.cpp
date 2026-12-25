@@ -3182,7 +3182,10 @@ void MainWindow::openDeviceSettings(const QString &deviceId)
     if (id.isEmpty() || devicePanel == nullptr)
         return;
 
-    showControlCenter();
+    // Only bring the window up when it is not already in front (Launchpad, tray): showControlCenter
+    // also moves it to the active desktop, which sent it to another monitor from its own toolbar.
+    if (!(isVisible() && !isMinimized() && isActiveWindow()))
+        showControlCenter();
     if (boundDeviceId != id)
         enterDevice(id);
 
