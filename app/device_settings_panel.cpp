@@ -23,6 +23,7 @@
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -313,9 +314,10 @@ void DeviceSettingsPanel::refreshNotifApps()
     if (notifApps == nullptr)
         return;
     const QSignalBlocker blocker(notifApps);
-    notifApps->clear();
-    if (id.isEmpty())
+    if (id.isEmpty()) {
+        notifApps->clear();
         return;
+    }
     QList<AppEntry> apps = appProvider() ? appProvider()(id) : QList<AppEntry>();
     const QStringList blocked = config->notificationBlockedApps(id);
     for (const QString &pkg : blocked) {
@@ -327,11 +329,29 @@ void DeviceSettingsPanel::refreshNotifApps()
         return a.label.compare(b.label, Qt::CaseInsensitive) < 0;
     });
     const QString filter = notifAppFilter != nullptr ? notifAppFilter->text().trimmed() : QString();
+    QList<AppEntry> shown;
     for (const AppEntry &app : apps) {
-        if (!filter.isEmpty() && !app.label.contains(filter, Qt::CaseInsensitive)
-                && !app.pkgId.contains(filter, Qt::CaseInsensitive))
-            continue;
+        if (filter.isEmpty() || app.label.contains(filter, Qt::CaseInsensitive)
+                || app.pkgId.contains(filter, Qt::CaseInsensitive))
+            shown.append(app);
+    }
+    // Nothing changed: leave the list alone, so scroll, selection and a click in progress survive.
+    bool same = notifApps->count() == shown.size();
+    for (int i = 0; same && i < shown.size(); ++i) {
+        const QListWidgetItem *existing = notifApps->item(i);
+        same = existing->data(Qt::UserRole).toString() == shown.at(i).pkgId
+               && existing->text() == shown.at(i).label
+               && (existing->checkState() == Qt::Checked) == !blocked.contains(shown.at(i).pkgId);
+    }
+    if (same)
+        return;
+    const int scroll = notifApps->verticalScrollBar()->value();
+    const QString current = notifApps->currentItem() != nullptr
+                                ? notifApps->currentItem()->data(Qt::UserRole).toString() : QString();
+    notifApps->clear();
+    for (const AppEntry &app : shown) {
         auto *item = new QListWidgetItem(app.label, notifApps);
+        item->setSizeHint(QSize(0, 52));
         item->setData(Qt::UserRole, app.pkgId);
         item->setToolTip(app.pkgId);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
@@ -339,7 +359,10 @@ void DeviceSettingsPanel::refreshNotifApps()
         QPixmap icon(Defs::localIconsPath(id) + QLatin1Char('/') + app.pkgId);
         if (Defs::isSafePathComponent(app.pkgId) && !icon.isNull())
             item->setIcon(QIcon(icon));
+        if (!current.isEmpty() && app.pkgId == current)
+            notifApps->setCurrentItem(item);
     }
+    notifApps->verticalScrollBar()->setValue(scroll);
 }
 
 QWidget *DeviceSettingsPanel::buildAlertsPage()
@@ -371,6 +394,9 @@ QWidget *DeviceSettingsPanel::buildAlertsPage()
     notifAppFilter->setPlaceholderText(tr("Search apps", "cc.set.notif_apps.search"));
     notifApps = new QListWidget(notifAppsBox);
     notifApps->setMinimumHeight(260);
+    notifApps->setIconSize(QSize(40, 40));
+    notifApps->setUniformItemSizes(true);
+    notifApps->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     auto *allNone = new QHBoxLayout;
     auto *selectAll = new QPushButton(tr("Select all", "cc.set.notif_apps.all"), notifAppsBox);
     auto *selectNone = new QPushButton(tr("Select none", "cc.set.notif_apps.none"), notifAppsBox);
@@ -505,9 +531,18 @@ void DeviceSettingsPanel::setCombo(QComboBox *combo, const QString &value)
 void DeviceSettingsPanel::setDevice(const QString &deviceId, bool connected)
 {
     Q_UNUSED(connected)
+    const bool sameDevice = deviceId == id;
     id = deviceId;
     for (int i = 1; i < count(); ++i)
         widget(i)->setEnabled(!id.isEmpty());
+    // The window refreshes the panel on every state change: for the same phone only the app list
+    // (it may have arrived) and the Home summary change. A full reload would rebuild the lists
+    // and overwrite half-typed values while the user is working on them.
+    if (sameDevice && !id.isEmpty()) {
+        refreshNotifApps();
+        refreshHome();
+        return;
+    }
     reload();
 }
 
