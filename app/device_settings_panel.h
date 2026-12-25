@@ -12,6 +12,7 @@ class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class LaunchpadSettingsPanel;
 class QPushButton;
 class QSpinBox;
 
@@ -43,8 +44,15 @@ public:
     /// Apps of a device (id) that the notification list shows; set once by the main window.
     static void setAppProvider(std::function<QList<AppEntry>(const QString &deviceId)> provider);
 
+    /// Launcher section of the Home settings: hidden unless `supported`, Add or Remove by `exists`.
+    void setHomeLauncherState(bool supported, bool exists);
+
 signals:
     void configureHomeRequested(const QString &id);
+    /// The Home settings of the Apps tab were saved (the open Launchpad of the device reloads them).
+    void homeSettingsApplied(const QString &id);
+    /// The desktop launcher button of the Home settings: add or remove it.
+    void homeLauncherRequested(const QString &id);
     void reconnectRequested(const QString &id);
     /// The "Forget device..." button; the center asks for confirmation.
     void forgetClicked(const QString &id);
@@ -90,7 +98,8 @@ private:
     QListWidget *appSizes;
     QLineEdit *appPkg, *appSize;
     QPushButton *appAdd, *appRemove;
-    QLabel *sizeError, *audioHint, *homeSummary;
+    QLabel *sizeError, *audioHint;
+    LaunchpadSettingsPanel *homePanel = nullptr;
     QCheckBox *notifCheck, *callsCheck, *reconnectCheck;
     QComboBox *otpCombo = nullptr;
     QLineEdit *notifAppFilter = nullptr;
@@ -99,7 +108,7 @@ private:
     void updateNotifToggleAll();
     QListWidget *notifApps = nullptr;
     QGroupBox *notifAppsBox = nullptr;
-    QPushButton *homeButton, *reconnectNow, *resetButton, *forgetButton;
+    QPushButton *reconnectNow, *resetButton, *forgetButton;
 };
 
 #endif // DEVICE_SETTINGS_PANEL_H

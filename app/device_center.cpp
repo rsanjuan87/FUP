@@ -674,6 +674,13 @@ DeviceCenter::DeviceCenter(DeviceProfiles *profilesArg, Config *configArg, QWidg
         configureHomeButton->hide(); // lives in the Home tab
         forgetHolder->hide();        // lives in the Advanced tab
         connect(settings, &DeviceSettingsPanel::configureHomeRequested, this, &DeviceCenter::configureHomeRequested);
+        connect(settings, &DeviceSettingsPanel::homeSettingsApplied, this, &DeviceCenter::homeSettingsApplied);
+        connect(settings, &DeviceSettingsPanel::homeLauncherRequested, this, [this](const QString &deviceId) {
+            if (snapshotFor(deviceId).hasHomeLauncher)
+                emit removeHomeLauncherRequested(deviceId);
+            else
+                emit addHomeLauncherRequested(deviceId);
+        });
         connect(settings, &DeviceSettingsPanel::reconnectRequested, this, &DeviceCenter::reconnectRequested);
         connect(settings, &DeviceSettingsPanel::forgetClicked, this, [this] { confirmForget(); });
     } else {
@@ -1036,6 +1043,8 @@ void DeviceCenter::refreshDetail()
     homeLauncherButton->setIconName(s.hasHomeLauncher ? QStringLiteral("minus") : QStringLiteral("launcher-add"));
     homeLauncherButton->setEnabled(!busy);
     homeLauncherButton->setVisible(s.launchersSupported);
+    if (settings)
+        settings->setHomeLauncherState(s.launchersSupported, s.hasHomeLauncher);
     appsGroup->setVisible(s.launchersSupported);
     addAllButton->setEnabled(!busy);
     removeAllButton->setEnabled(!busy);

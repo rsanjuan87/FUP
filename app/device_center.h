@@ -58,6 +58,8 @@ signals:
     void addHomeLauncherRequested(const QString &id);
     void removeHomeLauncherRequested(const QString &id);
     void configureHomeRequested(const QString &id);
+    /// The Home settings of the Apps tab were saved: the open Launchpad of the device reloads them.
+    void homeSettingsApplied(const QString &id);
     void addAllLaunchersRequested(const QString &id);
     void removeAllLaunchersRequested(const QString &id);
     /// Emitted only after the user confirmed. DeviceProfiles::forget() is already done.

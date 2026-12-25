@@ -104,14 +104,18 @@ private:
     LaunchpadStyle m_style = LaunchpadStyle::Grid;
 };
 
-LaunchpadSettingsDialog::LaunchpadSettingsDialog(const QString &deviceId, QWidget *parent)
-    : QDialog(parent), m_deviceId(deviceId), m_settings(deviceId)
+LaunchpadSettingsPanel::LaunchpadSettingsPanel(const QString &deviceId, QWidget *parent)
+    : QWidget(parent), m_deviceId(deviceId), m_settings(deviceId)
 {
-    setWindowTitle(tr("Home settings", "launchpad.settings.title"));
-    setModal(true);
-    m_settings.load();
+    if (!deviceId.isEmpty())
+        m_settings.load();
+    build();
+}
 
+void LaunchpadSettingsPanel::build()
+{
     auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
     auto *top = new QHBoxLayout();
 
     // Style choices with a one-line description each.
@@ -219,24 +223,28 @@ LaunchpadSettingsDialog::LaunchpadSettingsDialog(const QString &deviceId, QWidge
     root->addWidget(m_launcherRow);
     setHomeLauncherState(false, false);
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("OK", "launchpad.settings.ok"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel", "launchpad.settings.cancel"));
-    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    root->addWidget(buttons);
+    // Any edit: refresh the preview and, when embedded, save it at once.
+    const auto notify = [this]() { edited(); };
+    for (QRadioButton *r : m_styleButtons)
+        connect(r, &QRadioButton::toggled, this, notify);
+    connect(m_iconSize, &QSlider::valueChanged, this, notify);
+    connect(m_sort, QOverload<int>::of(&QComboBox::currentIndexChanged), this, notify);
+    connect(m_showLabels, &QCheckBox::toggled, this, notify);
+    connect(m_closeOnOpen, &QCheckBox::toggled, this, notify);
+    connect(m_clearPinned, &QPushButton::clicked, this, notify);
+    connect(m_clearRecents, &QPushButton::clicked, this, notify);
 
     updatePreview();
 }
 
-void LaunchpadSettingsDialog::setHomeLauncherState(bool supported, bool exists)
+void LaunchpadSettingsPanel::setHomeLauncherState(bool supported, bool exists)
 {
     m_launcherRow->setVisible(supported);
     m_launcherButton->setText(exists ? tr("Remove desktop launcher", "launchpad.settings.launcher.remove")
                                      : tr("Add desktop launcher", "launchpad.settings.launcher.add"));
 }
 
-void LaunchpadSettingsDialog::updatePreview()
+void LaunchpadSettingsPanel::updatePreview()
 {
     for (QRadioButton *r : m_styleButtons) {
         if (r->isChecked()) {
@@ -246,8 +254,10 @@ void LaunchpadSettingsDialog::updatePreview()
     }
 }
 
-void LaunchpadSettingsDialog::accept()
+void LaunchpadSettingsPanel::apply()
 {
+    if (m_deviceId.isEmpty())
+        return;
     // Re-read first: only the fields of this dialog change, nothing else is overwritten.
     LaunchpadSettings s(m_deviceId);
     s.load();
@@ -267,6 +277,85 @@ void LaunchpadSettingsDialog::accept()
         s.recents.clear();
     s.normalize();
     s.save();
+    m_settings = s;
+    m_pinnedCleared = false;
+    m_recentsCleared = false;
+    m_clearPinned->setEnabled(!s.pinned.isEmpty());
+    m_clearRecents->setEnabled(!s.recents.isEmpty());
     emit settingsApplied(m_deviceId);
+}
+
+void LaunchpadSettingsPanel::edited()
+{
+    if (m_loading)
+        return;
+    updatePreview();
+    if (m_autoApply)
+        apply();
+}
+
+void LaunchpadSettingsPanel::refreshClearButtons()
+{
+    if (m_deviceId.isEmpty() || m_pinnedCleared || m_recentsCleared)
+        return;
+    LaunchpadSettings s(m_deviceId);
+    s.load();
+    m_clearPinned->setEnabled(!s.pinned.isEmpty());
+    m_clearRecents->setEnabled(!s.recents.isEmpty());
+}
+
+void LaunchpadSettingsPanel::setDevice(const QString &deviceId)
+{
+    if (deviceId == m_deviceId && !deviceId.isEmpty())
+        return;
+    m_deviceId = deviceId;
+    m_settings = LaunchpadSettings(deviceId);
+    if (!deviceId.isEmpty())
+        m_settings.load();
+    m_loading = true;
+    for (QRadioButton *r : m_styleButtons)
+        r->setChecked(LaunchpadStyle(r->property("style").toInt()) == m_settings.style);
+    m_iconSize->setValue(m_settings.iconSize);
+    m_iconSizeValue->setText(QString::number(m_settings.iconSize) + QStringLiteral(" px"));
+    m_sort->setCurrentIndex(qMax(0, m_sort->findData(m_settings.sort)));
+    m_showLabels->setChecked(m_settings.showLabels);
+    m_closeOnOpen->setChecked(m_settings.closeOnOpen);
+    m_pinnedCleared = false;
+    m_recentsCleared = false;
+    m_clearPinned->setEnabled(!m_settings.pinned.isEmpty());
+    m_clearRecents->setEnabled(!m_settings.recents.isEmpty());
+    m_loading = false;
+    updatePreview();
+    setEnabled(!deviceId.isEmpty());
+}
+
+// ---- dialog ----------------------------------------------------------------------------------
+
+LaunchpadSettingsDialog::LaunchpadSettingsDialog(const QString &deviceId, QWidget *parent)
+    : QDialog(parent)
+{
+    setWindowTitle(tr("Home settings", "launchpad.settings.title"));
+    setModal(true);
+    auto *root = new QVBoxLayout(this);
+    m_panel = new LaunchpadSettingsPanel(deviceId, this);
+    root->addWidget(m_panel);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("OK", "launchpad.settings.ok"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel", "launchpad.settings.cancel"));
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    root->addWidget(buttons);
+    connect(m_panel, &LaunchpadSettingsPanel::homeLauncherRequested, this, &LaunchpadSettingsDialog::homeLauncherRequested);
+    connect(m_panel, &LaunchpadSettingsPanel::settingsApplied, this, &LaunchpadSettingsDialog::settingsApplied);
+}
+
+void LaunchpadSettingsDialog::setHomeLauncherState(bool supported, bool exists)
+{
+    m_panel->setHomeLauncherState(supported, exists);
+}
+
+void LaunchpadSettingsDialog::accept()
+{
+    m_panel->apply();
     QDialog::accept();
 }
