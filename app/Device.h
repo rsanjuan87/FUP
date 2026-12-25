@@ -318,6 +318,13 @@ private:
     void startAdb(const QStringList &params, std::function<void(QProcess*)> onAdbFinished);
     /// Reads the density of the main display without blocking.
     void loadDpiAsync();
+    /// While an app (or the phone screen) is shown in a window the phone must not turn its screen
+    /// off and lock: the screen timeout is raised and "stay on while plugged in" set, and the
+    /// phone's own values come back when the last window closes (they are kept in the per-device
+    /// settings meanwhile, so a crash of FUP does not leave the phone awake for good).
+    void updateKeepAwake(bool blocking = false);
+    int shownWindowCount() const;
+    bool _keepAwakeApplied = false;
 signals:
     void addLauncher(LauncherInfo*, QString );
     void launchersClearred(QString );

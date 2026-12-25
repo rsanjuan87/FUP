@@ -196,6 +196,7 @@ Device::~Device(){
             delete p;
         }
     }
+    updateKeepAwake(true);
     QObject::disconnect(&logcat, nullptr, this, nullptr);
     if (logcat.state() != QProcess::NotRunning) {
         logcat.kill();
@@ -388,6 +389,9 @@ void Device::connectDevice(){
     ensureCompanionInstalled(config->adbPath(), adbSerial());
     _screenDpi.clear();
     loadDpiAsync();
+    // A previous run that ended without restoring the phone's screen timeout: do it now.
+    _keepAwakeApplied = false;
+    updateKeepAwake();
 
     QStringList params;
     // HTTP port, and the WebSocket command channel (contract v2) next to it.
@@ -704,6 +708,74 @@ QProcess::ProcessState Device::scrcpyStatus(QString pkgId){
 }
 
 
+int Device::shownWindowCount() const
+{
+    int n = 0;
+    for (auto it = scrcpyProcess.constBegin(); it != scrcpyProcess.constEnd(); ++it)
+        if (!isAudioKey(it.key()))
+            ++n;
+    return n;
+}
+
+namespace {
+const QRegularExpression &settingInt()
+{
+    static const QRegularExpression re(QRegularExpression::anchoredPattern(QStringLiteral("-?\\d{1,10}")));
+    return re;
+}
+const char *const kAwakeTimeoutKey = "awakeRestoreTimeout";
+const char *const kAwakeStayOnKey = "awakeRestoreStayOn";
+} // namespace
+
+void Device::updateKeepAwake(bool blocking)
+{
+    if (nulled() || isRemote() || id().startsWith(QLatin1String("wifi-")))
+        return;
+    const bool want = shownWindowCount() > 0 && config->deviceSetting(id(), "keepAwake", true).toBool();
+    if (want) {
+        if (_keepAwakeApplied)
+            return;
+        _keepAwakeApplied = true;
+        // Reads the phone's own values first (kept to restore them), then raises them.
+        const QString script = QStringLiteral(
+            "t=$(settings get system screen_off_timeout); s=$(settings get global stay_on_while_plugged_in); "
+            "echo FUPAWAKE $t $s; settings put system screen_off_timeout 2147483647; "
+            "settings put global stay_on_while_plugged_in 7");
+        startAdb(QStringList() << "-s" << adbSerial() << "shell" << script, [this](QProcess *p) {
+            const QStringList lines = QString::fromUtf8(p->readAll()).split(QLatin1Char('\n'));
+            for (const QString &line : lines) {
+                const QStringList parts = line.simplified().split(QLatin1Char(' '));
+                if (parts.size() == 3 && parts.at(0) == QLatin1String("FUPAWAKE")
+                        && settingInt().match(parts.at(1)).hasMatch() && settingInt().match(parts.at(2)).hasMatch()
+                        && !config->deviceSetting(id(), kAwakeTimeoutKey).isValid()
+                        && parts.at(1) != QLatin1String("2147483647")) {
+                    // An earlier run that did not restore keeps its saved values: they are the phone's own.
+                    config->setDeviceSetting(id(), kAwakeTimeoutKey, parts.at(1));
+                    config->setDeviceSetting(id(), kAwakeStayOnKey, parts.at(2));
+                }
+            }
+            // The last window closed while the values were still being read: restore now.
+            if (shownWindowCount() == 0)
+                updateKeepAwake(false);
+        });
+        return;
+    }
+    const QString timeout = config->deviceSetting(id(), kAwakeTimeoutKey).toString();
+    const QString stayOn = config->deviceSetting(id(), kAwakeStayOnKey).toString();
+    _keepAwakeApplied = false;
+    if (!settingInt().match(timeout).hasMatch() || !settingInt().match(stayOn).hasMatch())
+        return;
+    config->setDeviceSetting(id(), kAwakeTimeoutKey, QVariant());
+    config->setDeviceSetting(id(), kAwakeStayOnKey, QVariant());
+    const QString script = QStringLiteral("settings put system screen_off_timeout %1; "
+                                          "settings put global stay_on_while_plugged_in %2").arg(timeout, stayOn);
+    const QStringList args = QStringList() << "-s" << adbSerial() << "shell" << script;
+    if (blocking)
+        runBlocking(config->adbPath(), args);
+    else
+        startAdb(args, nullptr);
+}
+
 void Device::stopScrcpy(QString pkgId){
     if(scrcpyProcess.contains(pkgId)){
         QProcess *p = scrcpyProcess.take(pkgId);
@@ -714,6 +786,7 @@ void Device::stopScrcpy(QString pkgId){
             else
                 p->deleteLater();
         }
+        updateKeepAwake();
     }
     if (!isAudioKey(pkgId) && config->coherenceEnabled(id()) &&
         scrcpyProcess.count() <= 1)
@@ -799,6 +872,7 @@ void Device::killScrcpy()
         p->waitForFinished(1000);
         delete p;
     }
+    updateKeepAwake(true);
 }
 
 void Device::releaseScrcpy()
@@ -812,6 +886,8 @@ void Device::releaseScrcpy()
         // Never deleted: the QProcess destructor would kill the window. FUP exits right after.
         p->setParent(nullptr);
     }
+    // FUP exits: the phone gets its own screen timeout back (nothing would restore it later).
+    updateKeepAwake(true);
 }
 
 // A per-app window closes by itself when the app leaves its virtual display. The display id comes
@@ -1207,6 +1283,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
     scrcpy->setProcessChannelMode(QProcess::MergedChannels);
     scrcpy->setProperty("scrcpyOutput", QByteArray());
     scrcpyProcess.insert(pkgId, scrcpy);
+    updateKeepAwake();
     QPointer<QProcess> scrcpyGuard = scrcpy;
     connect(scrcpy, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this, scrcpyGuard, pkgId](int, QProcess::ExitStatus){
@@ -1221,6 +1298,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
 
             readScrcpyOutput(scrcpy, pkgId, true);
             scrcpyProcess.remove(pkgId);
+            updateKeepAwake();
             qDebug() << scrcpy->exitCode()<< scrcpy->exitStatus();
             // A scrcpy that dies with an error right after starting did not mirror anything.
             const qint64 aliveMs = QDateTime::currentMSecsSinceEpoch()
@@ -1249,6 +1327,7 @@ void Device::runScrcpy(QString pkgId, QString title, QStringList params, QString
                     return;
                 readScrcpyOutput(scrcpy, pkgId, true);
                 scrcpyProcess.remove(pkgId);
+                updateKeepAwake();
                 emit scrcpyFailed(id(), pkgId, scrcpy->errorString());
                 if (!isAudioKey(pkgId) && config->coherenceEnabled(id()) &&
                     scrcpyProcess.count() <= 1)
