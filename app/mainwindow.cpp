@@ -4809,7 +4809,11 @@ void MainWindow::updateMainState()
         state = MainState::Grid;
 
     // The status strip lives hidden: the device header carries the connection state now.
-    searchEdit->setVisible(state == MainState::Grid || state == MainState::NoResults);
+    // The filter is always there on a device's apps view; it only works once the apps are listed.
+    const bool appsView = state == MainState::Grid || state == MainState::NoResults || state == MainState::Loading
+                          || state == MainState::NoApps || state == MainState::Offline;
+    searchEdit->setVisible(appsView);
+    searchEdit->setEnabled(state == MainState::Grid || state == MainState::NoResults);
     // A device that is listed but disconnected cannot do anything either.
     const bool deviceUsable = deviceVerified(dev);
     actionHome->setEnabled(deviceUsable);
@@ -4951,7 +4955,7 @@ void MainWindow::applyEmptyState(MainState state, const QString &query)
 
 void MainWindow::focusSearch()
 {
-    if (!searchEdit->isVisible())
+    if (!searchEdit->isVisible() || !searchEdit->isEnabled())
         return;
     searchEdit->setFocus(Qt::ShortcutFocusReason);
     searchEdit->selectAll();
@@ -5051,7 +5055,7 @@ bool MainWindow::handleAppKey(AppButton *button, QKeyEvent *event)
     }
     // Typing a letter jumps to the search field and starts the search.
     if ((mods == Qt::NoModifier || mods == Qt::ShiftModifier) && !event->text().isEmpty()
-        && event->text().at(0).isPrint() && !event->text().at(0).isSpace() && searchEdit->isVisible()) {
+        && event->text().at(0).isPrint() && !event->text().at(0).isSpace() && searchEdit->isVisible() && searchEdit->isEnabled()) {
         searchEdit->setFocus(Qt::OtherFocusReason);
         searchEdit->insert(event->text());
         return true;
@@ -5086,7 +5090,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
             searchEdit->clear();
             applyFilter();
             searchEdit->setFocus();
-        } else if (dynamic_cast<AppButton *>(focusWidget()) != nullptr && searchEdit->isVisible()) {
+        } else if (dynamic_cast<AppButton *>(focusWidget()) != nullptr && searchEdit->isVisible() && searchEdit->isEnabled()) {
             searchEdit->setFocus();
         } else {
             close();  // to the tray; the app keeps running
