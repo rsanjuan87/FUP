@@ -1739,6 +1739,36 @@ Use it only if you need a sharper picture in big windows.</source>
         <comment>cc.set.apps.empty</comment>
         <translation>Ninguna app tiene un tamaño propio. Agrega una abajo.</translation>
     </message>
+    <message>
+        <location filename="device_settings_panel.cpp" line="1"/>
+        <source>Apps that show notifications</source>
+        <comment>cc.set.notif_apps</comment>
+        <translation>Apps que muestran notificaciones</translation>
+    </message>
+    <message>
+        <location filename="device_settings_panel.cpp" line="1"/>
+        <source>Search apps</source>
+        <comment>cc.set.notif_apps.search</comment>
+        <translation>Buscar apps</translation>
+    </message>
+    <message>
+        <location filename="device_settings_panel.cpp" line="1"/>
+        <source>Select all</source>
+        <comment>cc.set.notif_apps.all</comment>
+        <translation>Seleccionar todas</translation>
+    </message>
+    <message>
+        <location filename="device_settings_panel.cpp" line="1"/>
+        <source>Select none</source>
+        <comment>cc.set.notif_apps.none</comment>
+        <translation>Quitar todas</translation>
+    </message>
+    <message>
+        <location filename="device_settings_panel.cpp" line="1"/>
+        <source>Unchecked apps never show their notifications on the computer. They still show on the phone.</source>
+        <comment>cc.set.notif_apps.hint</comment>
+        <translation>Las apps sin marcar nunca muestran sus notificaciones en el ordenador. En el teléfono se siguen viendo.</translation>
+    </message>
 </context>
 <context>
     <name>DeviceStatusWidget</name>
