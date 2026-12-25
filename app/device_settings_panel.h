@@ -94,6 +94,9 @@ private:
     QCheckBox *notifCheck, *callsCheck, *reconnectCheck;
     QComboBox *otpCombo = nullptr;
     QLineEdit *notifAppFilter = nullptr;
+    QPushButton *notifToggleAll = nullptr;
+    bool notifAllChecked() const;
+    void updateNotifToggleAll();
     QListWidget *notifApps = nullptr;
     QGroupBox *notifAppsBox = nullptr;
     QPushButton *homeButton, *reconnectNow, *resetButton, *forgetButton;

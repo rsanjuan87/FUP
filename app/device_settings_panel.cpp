@@ -355,6 +355,27 @@ void DeviceSettingsPanel::setAppProvider(std::function<QList<AppEntry>(const QSt
     appProvider() = std::move(provider);
 }
 
+bool DeviceSettingsPanel::notifAllChecked() const
+{
+    if (notifApps == nullptr || notifApps->count() == 0)
+        return false;
+    for (int i = 0; i < notifApps->count(); ++i) {
+        const auto *row = dynamic_cast<const NotifAppRow *>(notifApps->itemWidget(notifApps->item(i)));
+        if (row != nullptr && !row->checkBox()->isChecked())
+            return false;
+    }
+    return true;
+}
+
+void DeviceSettingsPanel::updateNotifToggleAll()
+{
+    if (notifToggleAll == nullptr)
+        return;
+    notifToggleAll->setEnabled(notifApps != nullptr && notifApps->count() > 0);
+    notifToggleAll->setText(notifAllChecked() ? tr("Select none", "cc.set.notif_apps.none")
+                                              : tr("Select all", "cc.set.notif_apps.all"));
+}
+
 // One checkable row per app of the phone (plus apps already switched off that the phone no longer lists).
 void DeviceSettingsPanel::refreshNotifApps()
 {
@@ -363,6 +384,7 @@ void DeviceSettingsPanel::refreshNotifApps()
     const QSignalBlocker blocker(notifApps);
     if (id.isEmpty()) {
         notifApps->clear();
+        updateNotifToggleAll();
         return;
     }
     QList<AppEntry> apps = appProvider() ? appProvider()(id) : QList<AppEntry>();
@@ -391,8 +413,10 @@ void DeviceSettingsPanel::refreshNotifApps()
                && row->property("label").toString() == shown.at(i).label
                && row->checkBox()->isChecked() == !blocked.contains(shown.at(i).pkgId);
     }
-    if (same)
+    if (same) {
+        updateNotifToggleAll();
         return;
+    }
     const int scroll = notifApps->verticalScrollBar()->value();
     notifApps->clear();
     const QString device = id;
@@ -411,10 +435,12 @@ void DeviceSettingsPanel::refreshNotifApps()
                 return;
             config->setAppNotificationsEnabled(device, pkg, on);
             changed("notifBlocked");
+            updateNotifToggleAll();
         });
         notifApps->setItemWidget(item, row);
     }
     notifApps->verticalScrollBar()->setValue(scroll);
+    updateNotifToggleAll();
 }
 
 QWidget *DeviceSettingsPanel::buildAlertsPage()
@@ -449,15 +475,14 @@ QWidget *DeviceSettingsPanel::buildAlertsPage()
     notifApps->setIconSize(QSize(40, 40));
     notifApps->setUniformItemSizes(true);
     notifApps->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    auto *allNone = new QHBoxLayout;
-    auto *selectAll = new QPushButton(tr("Select all", "cc.set.notif_apps.all"), notifAppsBox);
-    auto *selectNone = new QPushButton(tr("Select none", "cc.set.notif_apps.none"), notifAppsBox);
-    allNone->addWidget(selectAll);
-    allNone->addWidget(selectNone);
-    allNone->addStretch(1);
-    appsLayout->addWidget(notifAppFilter);
+    // One button that alternates: "Select all" until every listed app is checked, then "Select none".
+    notifToggleAll = new QPushButton(tr("Select all", "cc.set.notif_apps.all"), notifAppsBox);
+    auto *searchRow = new QHBoxLayout;
+    searchRow->setSpacing(8);
+    searchRow->addWidget(notifAppFilter, 1);
+    searchRow->addWidget(notifToggleAll);
+    appsLayout->addLayout(searchRow);
     appsLayout->addWidget(notifApps);
-    appsLayout->addLayout(allNone);
     appsLayout->addWidget(hint(tr("Unchecked apps never show their notifications on the computer. They still show on the phone.", "cc.set.notif_apps.hint"), notifAppsBox));
     connect(notifAppFilter, &QLineEdit::textChanged, this, [this] { refreshNotifApps(); });
     const auto setVisibleApps = [this](bool on) {
@@ -471,8 +496,10 @@ QWidget *DeviceSettingsPanel::buildAlertsPage()
         refreshNotifApps();
         changed("notifBlocked");
     };
-    connect(selectAll, &QPushButton::clicked, this, [setVisibleApps] { setVisibleApps(true); });
-    connect(selectNone, &QPushButton::clicked, this, [setVisibleApps] { setVisibleApps(false); });
+    connect(notifToggleAll, &QPushButton::clicked, this, [this, setVisibleApps] {
+        // After the click the text flips: what is offered is what the next click does.
+        setVisibleApps(!notifAllChecked());
+    });
     connect(notifCheck, &QCheckBox::toggled, notifAppsBox, &QWidget::setEnabled);
     root->addWidget(notifAppsBox);
     connect(notifCheck, &QCheckBox::toggled, this, [this](bool on) {
