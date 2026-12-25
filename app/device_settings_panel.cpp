@@ -72,8 +72,7 @@ public:
     {
         setProperty("pkgId", pkg);
         setProperty("label", name);
-        setToolTip(pkg);
-        setMinimumHeight(52);
+        setMinimumHeight(56);
         auto *row = new QHBoxLayout(this);
         row->setContentsMargins(8, 4, 8, 4);
         row->setSpacing(12);
@@ -84,14 +83,35 @@ public:
         auto *iconLabel = new QLabel(this);
         iconLabel->setFixedSize(40, 40);
         iconLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        if (!icon.isNull())
-            iconLabel->setPixmap(icon.scaled(QSize(40, 40) * devicePixelRatioF(), Qt::KeepAspectRatio,
-                                             Qt::SmoothTransformation));
+        if (!icon.isNull()) {
+            // Device pixels: a 40 pt label on a 2x screen needs an 80 px pixmap marked as such,
+            // otherwise it is drawn at 80 pt and cropped.
+            const qreal dpr = devicePixelRatioF();
+            QPixmap scaled = icon.scaled(QSize(qRound(40 * dpr), qRound(40 * dpr)), Qt::KeepAspectRatio,
+                                         Qt::SmoothTransformation);
+            scaled.setDevicePixelRatio(dpr);
+            iconLabel->setPixmap(scaled);
+        }
         row->addWidget(iconLabel, 0, Qt::AlignVCenter);
+        // Name with the package id as a smaller, dimmer subtitle; the pair is centered as a block.
+        auto *textColumn = new QVBoxLayout;
+        textColumn->setContentsMargins(0, 0, 0, 0);
+        textColumn->setSpacing(1);
         auto *text = new QLabel(name, this);
         text->setTextFormat(Qt::PlainText);
         text->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        row->addWidget(text, 1, Qt::AlignVCenter);
+        auto *subtitle = new QLabel(pkg, this);
+        subtitle->setTextFormat(Qt::PlainText);
+        subtitle->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        QFont small = subtitle->font();
+        small.setPointSizeF(qMax<qreal>(8.0, small.pointSizeF() - 2.0));
+        subtitle->setFont(small);
+        QPalette dim = subtitle->palette();
+        dim.setColor(QPalette::WindowText, dim.color(QPalette::Disabled, QPalette::WindowText));
+        subtitle->setPalette(dim);
+        textColumn->addWidget(text);
+        textColumn->addWidget(subtitle);
+        row->addLayout(textColumn, 1);
     }
 
     QCheckBox *checkBox() const { return box; }
@@ -422,7 +442,7 @@ void DeviceSettingsPanel::refreshNotifApps()
     const QString device = id;
     for (const AppEntry &app : shown) {
         auto *item = new QListWidgetItem(notifApps);
-        item->setSizeHint(QSize(0, 52));
+        item->setSizeHint(QSize(0, 56));
         item->setFlags(Qt::ItemIsEnabled);
         // A custom row: the check box, the large icon and the name share one centered line.
         QPixmap icon;
