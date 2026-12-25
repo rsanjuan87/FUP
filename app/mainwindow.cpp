@@ -3204,10 +3204,7 @@ void MainWindow::openDeviceSettings(const QString &deviceId)
     devicePanel->setParent(&dialog);
     layout->addWidget(devicePanel, 1);
     devicePanel->show();
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
-    buttons->button(QDialogButtonBox::Close)->setText(tr("Close", "cc.dialog.close"));
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addWidget(buttons);
+    // No Close button: every change is saved at once; the window's own close button and Esc close it.
 
     dialog.exec();
     devicePanel->hide();
