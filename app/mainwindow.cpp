@@ -3133,6 +3133,10 @@ void MainWindow::ensureDeviceCenter()
     connect(center, &DeviceCenter::addHomeLauncherRequested, this, &MainWindow::addHomeLauncher);
     connect(center, &DeviceCenter::removeHomeLauncherRequested, this, &MainWindow::removeHomeLauncher);
     connect(center, &DeviceCenter::configureHomeRequested, this, &MainWindow::configureHome);
+    connect(center, &DeviceCenter::homeSettingsApplied, this, [this](const QString &deviceId) {
+        if (LaunchpadWindow *home = launchpads.value(deviceId).data())
+            home->reloadSettings();
+    });
     connect(center, &DeviceCenter::addAllLaunchersRequested, this, &MainWindow::createLaunchersFor);
     connect(center, &DeviceCenter::removeAllLaunchersRequested, this, &MainWindow::removeLaunchersFor);
     connect(center, &DeviceCenter::forgetRequested, this, &MainWindow::forgetDevice);
@@ -4002,6 +4006,12 @@ void MainWindow::buildCenterPages(QWidget *parent)
     devicePanel = new DeviceSettingsPanel(&config, this);
     devicePanel->hide();
     connect(devicePanel, &DeviceSettingsPanel::configureHomeRequested, this, &MainWindow::configureHome);
+    connect(devicePanel, &DeviceSettingsPanel::homeSettingsApplied, this, [this](const QString &deviceId) {
+        if (LaunchpadWindow *home = launchpads.value(deviceId).data())
+            home->reloadSettings();
+    });
+    connect(devicePanel, &DeviceSettingsPanel::homeLauncherRequested, this,
+            [this](const QString &deviceId) { toggleHomeLauncher(deviceId); });
     connect(devicePanel, &DeviceSettingsPanel::reconnectRequested, this, &MainWindow::reconnectDevice);
     connect(devicePanel, &DeviceSettingsPanel::forgetClicked, this, &MainWindow::confirmForgetDevice);
 
@@ -4317,8 +4327,10 @@ void MainWindow::refreshDeviceView(const QString &id, const DeviceInfoSnapshot &
         devicePairButton->setText(s.paired ? tr("Unpair", "cc.act.unpair") : tr("Pair", "cc.act.pair"));
         devicePairButton->setEnabled(s.connected || !s.paired);
     }
-    if (devicePanel != nullptr)
+    if (devicePanel != nullptr) {
         devicePanel->setDevice(id, s.connected);
+        devicePanel->setHomeLauncherState(s.launchersSupported, s.hasHomeLauncher);
+    }
 }
 
 void MainWindow::commitDeviceName()

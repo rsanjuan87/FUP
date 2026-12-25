@@ -4,6 +4,7 @@
 #include "Defs.h"
 #include "config.h"
 #include "launchpad_settings.h"
+#include "launchpad_settings_dialog.h"
 
 #include <algorithm>
 #include <QCheckBox>
@@ -540,15 +541,16 @@ QWidget *DeviceSettingsPanel::buildHomePage()
 {
     auto *page = new QWidget;
     auto *root = pageLayout(page);
+    // The Home (launchpad) settings live here as content; the Launchpad also opens them in its own dialog.
     auto *box = new QGroupBox(tr("Home", "cc.group.home"), page);
     auto *layout = new QVBoxLayout(box);
-    homeSummary = new QLabel(box);
-    homeSummary->setWordWrap(true);
-    homeSummary->setTextFormat(Qt::PlainText);
-    homeButton = new QPushButton(tr("Home settings...", "cc.act.configure_home"), box);
-    layout->addWidget(homeSummary);
-    layout->addWidget(homeButton, 0, Qt::AlignLeft);
-    connect(homeButton, &QPushButton::clicked, this, [this] { emit configureHomeRequested(id); });
+    homePanel = new LaunchpadSettingsPanel(QString(), box);
+    homePanel->setAutoApply(true);
+    layout->addWidget(homePanel);
+    connect(homePanel, &LaunchpadSettingsPanel::settingsApplied, this,
+            [this](const QString &deviceId) { emit homeSettingsApplied(deviceId); });
+    connect(homePanel, &LaunchpadSettingsPanel::homeLauncherRequested, this,
+            [this](const QString &deviceId) { emit homeLauncherRequested(deviceId); });
     root->addWidget(box);
     root->addStretch(1);
     return page;
@@ -752,20 +754,18 @@ void DeviceSettingsPanel::removeAppSize()
 
 void DeviceSettingsPanel::refreshHome()
 {
-    if (id.isEmpty()) {
-        homeSummary->clear();
+    // Same device: nothing to reload (every change is saved at once), only the clear buttons follow
+    // the pins and recents that the Launchpad changes.
+    if (homePanel == nullptr)
         return;
-    }
-    LaunchpadSettings home(id);
-    home.load();
-    QString style;
-    switch (home.style) {
-    case LaunchpadStyle::Grid: style = tr("Large grid", "cc.home.style.grid"); break;
-    case LaunchpadStyle::Start: style = tr("Compact menu", "cc.home.style.start"); break;
-    case LaunchpadStyle::List: style = tr("List", "cc.home.style.list"); break;
-    case LaunchpadStyle::Search: style = tr("Search first", "cc.home.style.search"); break;
-    }
-    homeSummary->setText(tr("Style: %1. Pinned apps: %2.", "cc.home.summary").arg(style).arg(home.pinned.size()));
+    homePanel->setDevice(id);
+    homePanel->refreshClearButtons();
+}
+
+void DeviceSettingsPanel::setHomeLauncherState(bool supported, bool exists)
+{
+    if (homePanel != nullptr)
+        homePanel->setHomeLauncherState(supported, exists);
 }
 
 void DeviceSettingsPanel::resetDevice()
