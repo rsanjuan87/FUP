@@ -335,32 +335,42 @@ void DeviceSettingsPanel::refreshNotifApps()
                 || app.pkgId.contains(filter, Qt::CaseInsensitive))
             shown.append(app);
     }
-    // Nothing changed: leave the list alone, so scroll, selection and a click in progress survive.
+    // Nothing changed: leave the list alone, so scroll and a click in progress survive.
+    auto rowBox = [this](int i) { return qobject_cast<QCheckBox *>(notifApps->itemWidget(notifApps->item(i))); };
     bool same = notifApps->count() == shown.size();
     for (int i = 0; same && i < shown.size(); ++i) {
-        const QListWidgetItem *existing = notifApps->item(i);
-        same = existing->data(Qt::UserRole).toString() == shown.at(i).pkgId
-               && existing->text() == shown.at(i).label
-               && (existing->checkState() == Qt::Checked) == !blocked.contains(shown.at(i).pkgId);
+        const QCheckBox *box = rowBox(i);
+        same = box != nullptr && box->property("pkgId").toString() == shown.at(i).pkgId
+               && box->text() == shown.at(i).label && box->isChecked() == !blocked.contains(shown.at(i).pkgId);
     }
     if (same)
         return;
     const int scroll = notifApps->verticalScrollBar()->value();
-    const QString current = notifApps->currentItem() != nullptr
-                                ? notifApps->currentItem()->data(Qt::UserRole).toString() : QString();
     notifApps->clear();
+    const QString device = id;
     for (const AppEntry &app : shown) {
-        auto *item = new QListWidgetItem(app.label, notifApps);
+        auto *item = new QListWidgetItem(notifApps);
         item->setSizeHint(QSize(0, 52));
-        item->setData(Qt::UserRole, app.pkgId);
-        item->setToolTip(app.pkgId);
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(blocked.contains(app.pkgId) ? Qt::Unchecked : Qt::Checked);
+        item->setFlags(Qt::ItemIsEnabled);
+        // A real check box per row: the whole row is the click target, the icon is large and the
+        // box is drawn like every other check box of the panel.
+        auto *box = new QCheckBox(app.label, notifApps);
+        box->setProperty("pkgId", app.pkgId);
+        box->setToolTip(app.pkgId);
+        box->setIconSize(QSize(40, 40));
+        box->setMinimumHeight(52);
+        box->setChecked(!blocked.contains(app.pkgId));
         QPixmap icon(Defs::localIconsPath(id) + QLatin1Char('/') + app.pkgId);
         if (Defs::isSafePathComponent(app.pkgId) && !icon.isNull())
-            item->setIcon(QIcon(icon));
-        if (!current.isEmpty() && app.pkgId == current)
-            notifApps->setCurrentItem(item);
+            box->setIcon(QIcon(icon));
+        const QString pkg = app.pkgId;
+        connect(box, &QCheckBox::toggled, this, [this, device, pkg](bool on) {
+            if (loading || device != id)
+                return;
+            config->setAppNotificationsEnabled(device, pkg, on);
+            changed("notifBlocked");
+        });
+        notifApps->setItemWidget(item, box);
     }
     notifApps->verticalScrollBar()->setValue(scroll);
 }
@@ -408,18 +418,13 @@ QWidget *DeviceSettingsPanel::buildAlertsPage()
     appsLayout->addLayout(allNone);
     appsLayout->addWidget(hint(tr("Unchecked apps never show their notifications on the computer. They still show on the phone.", "cc.set.notif_apps.hint"), notifAppsBox));
     connect(notifAppFilter, &QLineEdit::textChanged, this, [this] { refreshNotifApps(); });
-    connect(notifApps, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
-        if (loading || id.isEmpty())
-            return;
-        config->setAppNotificationsEnabled(id, item->data(Qt::UserRole).toString(), item->checkState() == Qt::Checked);
-        changed("notifBlocked");
-    });
     const auto setVisibleApps = [this](bool on) {
         if (id.isEmpty())
             return;
         for (int i = 0; i < notifApps->count(); ++i) {
-            QListWidgetItem *item = notifApps->item(i);
-            config->setAppNotificationsEnabled(id, item->data(Qt::UserRole).toString(), on);
+            const auto *box = qobject_cast<QCheckBox *>(notifApps->itemWidget(notifApps->item(i)));
+            if (box != nullptr)
+                config->setAppNotificationsEnabled(id, box->property("pkgId").toString(), on);
         }
         refreshNotifApps();
         changed("notifBlocked");
